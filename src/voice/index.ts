@@ -10,7 +10,7 @@ export { createAgentDriver, createHostAgentDriver, createSpokenOutput } from './
 export type { AgentDriver, AgentDriverInput, AgentVoiceCapabilities } from './agent-driver.js';
 export { createSpeechParser } from './speech.js';
 export { createVoiceToolBridge } from './bridge.js';
-export type { AgentDelegation, EligibleVoiceCall } from './bridge.js';
+export type { AgentDelegation, EligibleVoiceCall, VoiceTaskOutcome } from './bridge.js';
 export { voiceStageLatency, voiceTelemetry } from './telemetry.js';
 export type { VoiceStageTime } from './telemetry.js';
 export { boundedJson as copyVoiceJson, integer as voiceInteger } from './validation.js';

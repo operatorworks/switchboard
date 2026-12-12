@@ -152,12 +152,12 @@ interface Collected {
 }
 
 function collectEvents(events: readonly PiHostModelEvent[], names: ReadonlySet<string>, answered: (id: string) => boolean): Collected {
-  let text = '';
+  const text = events.filter((event) => event.kind === 'text').map(event => event.text).join('');
   let usage: Collected['usage'];
   const calls: Collected['calls'][number][] = [];
   const ids = new Set<string>();
   for (const event of events) {
-    if (event.kind === 'text') text += event.text;
+    if (event.kind === 'text') continue;
     else if (event.kind === 'usage') usage = { input: event.input, output: event.output };
     else {
       const argumentsValue = jsonObject(event.arguments);
@@ -300,7 +300,7 @@ function modelMessage(): AssistantMessage {
 async function eventsFromStream(stream: PiHostModelStream, body: PiHostRouteBody, signal: AbortSignal,
   text: (delta: string) => void): Promise<readonly PiHostModelEvent[]> {
   const events: PiHostModelEvent[] = [];
-  let bytes = 0;
+  let bytes = 0; let textBytes = 0;
   const iterator = stream({ instructions: body.instructions, turns: body.turns, tools: body.tools, signal })[Symbol.asyncIterator]();
   let abort: (() => void) | undefined;
   const cancelled = new Promise<never>((_, reject) => {
@@ -318,6 +318,8 @@ async function eventsFromStream(stream: PiHostModelStream, body: PiHostRouteBody
       if (bytes > piHostLimits.maxText * 4 || events.length >= 4096) throw new Error('Model stream limit.');
       if (event.kind === 'text') {
         if (typeof event.text !== 'string' || event.text.length > piHostLimits.maxText) throw new Error('Invalid model text.');
+        textBytes += Buffer.byteLength(event.text);
+        if (textBytes > piHostLimits.maxText) throw new Error('Model text limit.');
         text(event.text);
       }
       events.push(event);

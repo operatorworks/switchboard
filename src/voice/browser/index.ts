@@ -25,20 +25,20 @@ export class VoiceResampler {
 }
 export function createBrowserVoiceClient(options: {
   port: Pick<MessagePort, 'postMessage' | 'addEventListener' | 'removeEventListener' | 'start'>;
-  onAck(ack: BrowserPlayedAck): void; onCapture(samples: Int16Array, startSample: number): void;
+  onAck(ack: BrowserPlayedAck): void; onCapture(samples: Int16Array, startSample: number, source: Omit<BrowserVoiceIdentity, 'generation'>): void;
   onGap(reason: string): void; now(): number; deviceRate: number; inputRate: 16000 | 24000;
   aecQualified: boolean;
 }) {
-  const resampler = new VoiceResampler(options.deviceRate, options.inputRate);
+  let resampler = new VoiceResampler(options.deviceRate, options.inputRate);
   type Generation = { identity: BrowserVoiceIdentity; issued: number; offset: number;
-    status: BrowserPlayedAck['status']; retiredAt: number | null };
+    pendingEnds: number[]; released: boolean; status: BrowserPlayedAck['status']; retiredAt: number | null };
   const generations = new Map<string, Generation>(); const seen = new Set<string>();
   let current: Generation | null = null; let attachment: Omit<BrowserVoiceIdentity, 'generation'> | null = null;
   let muted = false; let speaking = false; let allowed = false; let startSample = 0;
-  let closedAt: number | null = null; let epoch = 0; let pendingEnds: number[] = [];
+  let closedAt: number | null = null; let epoch = 0;
   function prune() {
     const retired = [...generations.values()].filter(g => g.retiredAt !== null);
-    for (const [index, g] of retired.entries()) if (options.now() - g.retiredAt! > 30000 || index < retired.length - 64) generations.delete(g.identity.generation);
+    for (const [index, g] of retired.entries()) if (g.released && (options.now() - g.retiredAt! > 30000 || index < retired.length - 64)) generations.delete(g.identity.generation);
     if (closedAt !== null && (options.now() - closedAt >= 30000 || [...generations.values()].every(g => g.status !== 'playing'))) {
       options.port.removeEventListener('message', listener as EventListener);
     }
@@ -48,17 +48,22 @@ export function createBrowserVoiceClient(options: {
     if (e?.kind === 'ack') {
       const g = generations.get(e.generation);
       if (!g || e.mediaEpoch !== g.identity.mediaEpoch) return;
+      if (e.renderRate !== options.deviceRate) { allowed = false; attachment = null; stop(); options.onGap('worklet-rate-mismatch'); return; }
       if (!Number.isSafeInteger(e.offset) || e.offset < 0 || e.offset > g.issued
         || !['playing', 'stopped', 'drained'].includes(e.status) || (e.status === 'drained' && e.offset !== g.issued)) { options.onGap('invalid-worklet-ack'); return; }
+      if (e.status !== 'playing') g.released = true;
+      g.pendingEnds = g.pendingEnds.filter(end => end > e.offset);
       g.offset = Math.max(g.offset, e.offset); if (g.status === 'playing') g.status = e.status;
-      if (g === current) { pendingEnds = pendingEnds.filter(end => end > g.offset); speaking = g.status === 'playing' && g.offset < g.issued; }
+      if (g === current) { speaking = g.status === 'playing' && g.offset < g.issued; }
       options.onAck({ ...g.identity, offset: g.offset, renderRate: options.deviceRate, status: g.status,
         evidence: 'sample-rendered', clockDomain: `renderer:${g.identity.rendererId}`, timestamp: options.now() });
       prune();
     } else if (e?.kind === 'capture' && e.samples instanceof Float32Array) {
-      try { if (closedAt === null && !muted && (options.aecQualified || (!speaking && e.outputActive !== true))) {
-        const pcm = resampler.process(e.samples); options.onCapture(pcm, startSample); startSample += pcm.length;
+      try { if (closedAt === null && attachment && e.mediaEpoch === attachment.mediaEpoch && !muted && (options.aecQualified || (!speaking && e.outputActive !== true))) {
+        const pcm = resampler.process(e.samples); options.onCapture(pcm, startSample, { ...attachment }); startSample += pcm.length;
       } } finally { options.port.postMessage({ kind: 'capture-consumed', samples: e.samples.length }); }
+    } else if (e?.kind === 'attached') {
+      if (attachment && e.mediaEpoch === attachment.mediaEpoch && e.renderRate !== options.deviceRate) { stop(); attachment = null; options.onGap('worklet-rate-mismatch'); }
     } else if (e?.kind === 'gap') options.onGap('worklet-overflow');
   };
   options.port.addEventListener('message', listener as EventListener); options.port.start();
@@ -69,8 +74,8 @@ export function createBrowserVoiceClient(options: {
   function begin(generation: string) {
     if (closedAt !== null || !attachment || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(generation) || seen.has(generation) || seen.size >= 4096) throw new Error('Invalid or reused renderer generation.');
     stop(); if (current) current.retiredAt = options.now();
-    current = { identity: { ...attachment, generation }, issued: 0, offset: 0, status: 'playing', retiredAt: null };
-    generations.set(generation, current); seen.add(generation); pendingEnds = []; allowed = true;
+    current = { identity: { ...attachment, generation }, issued: 0, offset: 0, pendingEnds: [], released: false, status: 'playing', retiredAt: null };
+    generations.set(generation, current); seen.add(generation); allowed = true;
     options.port.postMessage({ kind: 'generation', generation, mediaEpoch: attachment.mediaEpoch }); prune();
   }
   return {
@@ -78,21 +83,22 @@ export function createBrowserVoiceClient(options: {
       if (closedAt !== null || !Number.isSafeInteger(next.mediaEpoch) || next.mediaEpoch <= epoch
         || !Number.isSafeInteger(next.rendererLease) || next.rendererLease < 1 || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(next.rendererId)) throw new Error('Stale browser voice attachment.');
       stop(); if (current) current.retiredAt = options.now(); current = null;
+      resampler = new VoiceResampler(options.deviceRate, options.inputRate); startSample = 0;
       epoch = next.mediaEpoch; attachment = { rendererId: next.rendererId, rendererLease: next.rendererLease, mediaEpoch: epoch };
       options.port.postMessage({ kind: 'attach', identity: attachment, aecQualified: options.aecQualified }); begin(next.generation);
     },
     beginGeneration: begin,
     enqueue(pcm: Int16Array, generation: string): boolean {
-      if (closedAt !== null || !allowed || !current || !pcm.length || pendingEnds.length >= 256 || generation !== current.identity.generation
-        || pcm.length > options.deviceRate * 2 || current.issued - current.offset + pcm.length > options.deviceRate * 2) return false;
-      current.issued += pcm.length; pendingEnds.push(current.issued); speaking = true;
+      if (closedAt !== null || !allowed || !current || current.status !== 'playing' || current.released || !pcm.length || [...generations.values()].reduce((n, g) => n + (g.released ? 0 : g.pendingEnds.length), 0) >= 256 || generation !== current.identity.generation
+        || pcm.length > options.deviceRate * 2 || [...generations.values()].reduce((n, g) => n + (g.released ? 0 : g.issued - g.offset), 0) + pcm.length > options.deviceRate * 2) return false;
+      current.issued += pcm.length; current.pendingEnds.push(current.issued); speaking = true;
       options.port.postMessage({ kind: 'audio', generation, mediaEpoch: current.identity.mediaEpoch, pcm: pcm.slice() }); return true;
     },
-    finish() { if (current) options.port.postMessage({ kind: 'finish', generation: current.identity.generation, mediaEpoch: current.identity.mediaEpoch }); },
+    finish() { allowed = false; if (current) options.port.postMessage({ kind: 'finish', generation: current.identity.generation, mediaEpoch: current.identity.mediaEpoch }); },
     interrupt: stop,
     mute(value: boolean) { muted = value; options.port.postMessage({ kind: 'mute', value }); },
-    disconnect() { stop(); if (current) current.retiredAt = options.now(); current = null; attachment = null; },
-    close() { stop(); if (current) current.retiredAt = options.now(); current = null; attachment = null; closedAt = options.now(); },
+    disconnect() { stop(); if (current) current.retiredAt = options.now(); current = null; attachment = null; options.port.postMessage({ kind: 'detach' }); },
+    close() { stop(); if (current) current.retiredAt = options.now(); current = null; attachment = null; options.port.postMessage({ kind: 'detach' }); closedAt = options.now(); },
     tick: prune,
   };
 }

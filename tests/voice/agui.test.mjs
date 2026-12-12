@@ -2,6 +2,7 @@ import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { appendFileSync } from 'node:fs';
 import { EventSchema } from '@ag-ui/core/schemas';
 const { createVoiceProjection, voiceConversationSnapshot, voiceEnvelope, createAguiProjection } = await import('../../dist/agui/index.js');
 const bounds = { maxEntities: 256, maxPayloadBytes: 100000, maxJsonDepth: 32, maxJsonNodes: 10000 };
@@ -22,6 +23,7 @@ test('multiplexed orchestration and native sources validate independently with a
   envelopes.push(voiceEnvelope(++sequence, 'voice', 'voice-run', snapshot));
   feed(voice, 'voice', 'voice-run', { kind: 'voice', name: 'voice.transcript.revised', data: { messageId: assistant, heard: [], uncertain: true } });
   feed(voice, 'voice', 'voice-run', { kind: 'run-finished', outcome: 'success' });
+  if (process.env.AGUI_COLLECTOR_PATH) for (const [i, row] of envelopes.entries()) appendFileSync(process.env.AGUI_COLLECTOR_PATH, JSON.stringify({ path: `voice/${i}`, definition: 'Event', value: row.event, expected: true, ts: true, py: true, origin: 'switchboard-projection' }) + '\n');
   function reduce(rows) { let cursor = 0; let result = []; const runs = new Map();
     for (const row of rows) { if (row.sequence <= cursor) continue; cursor = row.sequence;
       const e = row.event; if (e.type === 'RUN_STARTED') { assert(!runs.has(row.sourceKey)); runs.set(row.sourceKey, true); }

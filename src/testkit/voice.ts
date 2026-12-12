@@ -25,6 +25,14 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
     tail = run.catch(() => {}); return run;
   }
   const journal: VoiceJournal = {
+    withFence: async (fence, write) => {
+      const entry = tail.then(() => {
+        if (state.fence !== fence) throw new VoiceLeaseLostError('Stale host lease.');
+        return { result: write() };
+      });
+      tail = entry.then(() => {}, () => {});
+      return (await entry).result;
+    },
     read: async () => { await tail; return boundedJson(state, maxBytes); },
     transact: (fence, reduce) => atomic(fence, reduce),
     replay: async (after, limit) => {

@@ -13,7 +13,7 @@ const settings = { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 5
 test('cascade synthetic audio and ACK occur before agent gate release', async () => {
   const stt = transport(); const tts = transport(); const gaps = []; let received = 0; let acked = 0; let done = false;
   let release; let first; const held = new Promise(r => { release = r; }); const rendered = new Promise(r => { first = r; });
-  const cascade = createDeepgramCascade({ stt, tts, replaceTts: async () => transport(), mode: 'flux', epoch: 1, now: () => 0,
+  const cascade = createDeepgramCascade({ captureStartSample: 0, confirmedRanges: [], stt, tts, replaceTts: async () => transport(), mode: 'flux', epoch: 1, now: () => 0,
     onAudio: pcm => { received += pcm.length; acked += pcm.length / 2; first(); }, onPartial() {}, onTurn() {}, onSpeechStart() {}, onGap: r => gaps.push(r) });
   tts.send = async data => { const event = JSON.parse(data); tts.sent.push(event);
     if (event.type === 'Flush') { cascade.aura.receive(syntheticPcm('two-tone', 24000, 2400)); cascade.aura.receive({ type: 'Flushed', sequence_id: 0 }); } };
@@ -41,11 +41,11 @@ test('Aura enforces rolling quotas, reserves completion Flush and retires Clear 
   aura.receive(new Uint8Array(100), 2); assert.equal(audio, 100); assert(Array.isArray(pressure));
 });
 test('Flux eager/interim causes no dispatch; duplicate confirmed boundary converges', async () => {
-  const turns = []; const stt = createDeepgramStt({ mode: 'flux', epoch: 1, transport: transport(), now: () => 0, onPartial() {}, onTurn: t => turns.push(t), onSpeechStart() {}, onGap() {} });
+  const turns = []; const stt = createDeepgramStt({ captureStartSample: 0, confirmedRanges: [], mode: 'flux', epoch: 1, transport: transport(), now: () => 0, onPartial() {}, onTurn: t => turns.push(t), onSpeechStart() {}, onGap() {} });
   await stt.capture(new Uint8Array(5120));
   const event = { type: 'TurnInfo', turn_index: 0, sequence_id: 0, audio_window_start: 0, audio_window_end: 0.16, transcript: 'hello' };
   stt.receive({ ...event, event: 'EagerEndOfTurn' }); assert.equal(turns.length, 0);
-  stt.receive({ ...event, event: 'EndOfTurn' }); stt.receive({ ...event, sequence_id: 1, event: 'EndOfTurn' }); assert.equal(turns.length, 1);
+  stt.receive({ ...event, sequence_id: 1, event: 'EndOfTurn' }); stt.receive({ ...event, sequence_id: 2, event: 'EndOfTurn' }); assert.equal(turns.length, 1);
 });
 test('Realtime committed audio admits without ASR; WS truncation maps 48000 Hz renderer to 1500 ms', async () => {
   const t = transport(); const j = store(); const calls = []; const gaps = [];
@@ -68,9 +68,9 @@ test('Realtime does not execute cancelled or eligibility-unknown calls', async (
   await r.receive({ ...event, item: { ...event.item, call_id: 'next' } }); time = 2001; await r.tick(); assert(gaps.includes('tool-eligibility-unknown')); assert.equal(calls.length, 0);
 });
 test('grant consumption is durable: duplicate new call IDs inspect, changed payload and no-grant reject', async () => {
-  const j = store(); await j.journal.transact(1, s => { s.acceptedTurns.turn = 'request'; s.operations['response:1:turn'] = { id: 'response:1:turn', payload: '{}', status: 'accepted', effect: 'complete', delivery: 'delivered', result: { responseId: 'r' } }; return { state: s, events: [], value: null }; });
+  const j = store(); await j.journal.transact(1, s => { s.acceptedTurns.turn = 'request'; s.operations['response:1:turn'] = { id: 'response:1:turn', payload: '{}', status: 'accepted', effect: 'complete', delivery: 'delivered', result: { responseId: 'r', status: 'active' } }; return { state: s, events: [], value: null }; });
   let executions = 0;
-  const bridge = createVoiceToolBridge({ journal: j.journal, fence: 1, authorize: id => id === 'agent', execute: async () => { executions++; return { answer: 'done' }; }, wait: p => p });
+  const bridge = createVoiceToolBridge({ journal: j.journal, fence: 1, authorize: id => id === 'agent', execute: async () => { executions++; return { status: 'completed', effect: 'complete', result: { answer: 'done' } }; }, wait: p => p });
   await bridge.grant({ requestRef: 'grant', turn: 'turn', responseRef: 'response:1:turn', epoch: 1, targets: ['agent'] });
   const args = { requestRef: 'grant', agentId: 'agent', request: 'do work' }; const call = { epoch: 1, responseId: 'r', callId: 'c', name: 'run_agent', status: 'completed', arguments: JSON.stringify(args) };
   const op = await bridge.invoke(call); assert.equal(op.effect, 'complete'); await bridge.invoke({ ...call, callId: 'another' }); assert.equal(executions, 1);

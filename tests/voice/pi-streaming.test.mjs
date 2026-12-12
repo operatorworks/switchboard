@@ -56,10 +56,10 @@ test('real Pi-host through Aura and worklet persists rendered ACK before complet
   const store = kit.createVoiceTestJournal(voice.initialVoiceState(descriptor, 1, 0));
   const transport = { bufferedAmount: 0, send: async () => {}, close: async () => {} }; let cascade; let sequence = 0;
   const tts = { ...transport, send: async raw => { if (JSON.parse(raw).type === 'Flush') { cascade.aura.receive(kit.syntheticPcm('two-tone', 24000, 2400)); cascade.aura.receive({ type: 'Flushed', sequence_id: sequence++ }); } } };
-  cascade = createDeepgramCascade({ stt: transport, tts, replaceTts: async () => transport, mode: 'flux', epoch: 1, now: () => 0,
+  cascade = createDeepgramCascade({ captureStartSample: 0, confirmedRanges: [], stt: transport, tts, replaceTts: async () => transport, mode: 'flux', epoch: 1, now: () => 0,
     onAudio: pcm => { audio.push(pcm); firstAudio.release(); }, onPartial() {}, onTurn() {}, onSpeechStart() {}, onGap() {} });
   const session = voice.createVoiceSession({ descriptor, fence: 1, journal: store.journal, strategy: { kind: 'cascade', model: 'synthetic', voice: 'synthetic', connect: async () => cascade.connection },
-    budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 }, clock: { now: () => 0, utc: () => 0 }, aecQualified: false, stopRenderer() {}, reconcile: async () => true });
+    captureRate: 16000, budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 }, clock: { now: () => 0, utc: () => 0 }, aecQualified: false, stopRenderer() {}, reconcile: async () => true });
   const media = { rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, renderRate: 24000 };
   await session.open(); await session.attachMedia(media); await session.acceptTurn({ id: 'input', text: 'hello', source: { kind: 'manual' } });
   const rendered = voiceRenderer(createBrowserVoiceClient, { onAck: ack => writes.push(session.played(ack)) }); rendered.client.attach({ ...media, generation: 'speech-operation' });
@@ -85,4 +85,16 @@ test('Pi-host empty delta before a tool cannot open an empty SDK text stream', a
   const first = sdkEvents.length; const adapter = await open(async function* () { yield { kind: 'text', text: '' }; yield { kind: 'tool-call', id: 'call', name: 'unknown', arguments: {} }; });
   await adapter.run({ hostOperationId: 'empty', prompt: 'hello', signal: new AbortController().signal, recordIntent: async () => {} });
   assert.equal(sdkEvents.slice(first).filter(e => e.type === 'text_start').length, 0); await adapter.close();
+});
+test('malformed tool before text closes the actual streamed text once without tool entry', async () => {
+  const before = sdkEvents.length;
+  const adapter = await open(async function* () { yield { kind: 'text', text: 'Before! ' }; yield { kind: 'tool-call', id: 'bad', name: 'unknown', arguments: [] }; yield { kind: 'text', text: 'After!' }; });
+  const observations = []; const result = await adapter.run({ hostOperationId: 'malformed-late', prompt: 'hello', recordIntent: async () => {}, signal: new AbortController().signal, onObservation: e => observations.push(e) });
+  const events = sdkEvents.slice(before); assert.equal(result.kind, 'failed'); assert.equal(events.filter(e => e.type === 'text_end').length, 1); assert.equal(events.find(e => e.type === 'text_end').content, 'Before! After!'); assert.equal(observations.filter(e => e.kind === 'tool').length, 0); await adapter.close();
+});
+test('cumulative streamed text stops at the published export bound', async () => {
+  const before = sdkEvents.length;
+  const adapter = await open(async function* () { for (let i = 0; i < 12; i++) yield { kind: 'text', text: 'x'.repeat(10000) }; });
+  const result = await adapter.run({ hostOperationId: 'text-limit', prompt: 'hello', recordIntent: async () => {}, signal: new AbortController().signal });
+  assert.equal(result.kind, 'failed'); const events = sdkEvents.slice(before); assert(events.filter(e => e.type === 'text_delta').reduce((n, e) => n + e.delta.length, 0) <= 100000); assert.equal(events.filter(e => e.type === 'text_end').length, 1); await adapter.close();
 });

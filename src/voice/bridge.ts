@@ -3,11 +3,12 @@ import { boundedJson, canonical, identifier, integer } from './validation.js';
 export interface AgentDelegation { requestRef: string; agentId: string; request: string; operationRef?: string; }
 export interface EligibleVoiceCall { epoch: number; responseId: string; callId: string; name: 'run_agent'; status: 'completed'; arguments: string; }
 interface Grant { turn: string; responseRef: string; epoch: number; targets: string[]; operation: string | null; payload: string | null; revoked: boolean; }
+export type VoiceTaskOutcome = { status: 'completed'; effect: 'complete'; result: VoiceJson } | { status: 'pending' | 'failed'; effect: 'unknown' | 'none'; result: VoiceJson };
 /** Durable grants and operations live in the same host transaction domain as turn admission. */
 export function createVoiceToolBridge(options: {
   journal: VoiceJournal; fence: number;
   authorize(agentId: string): boolean;
-  execute(operationId: string, request: AgentDelegation): Promise<VoiceJson>;
+  execute(operationId: string, request: AgentDelegation): Promise<VoiceTaskOutcome>;
   /** Injected bounded race: returns null when work is still pending (normally 1 s). */
   wait(work: Promise<VoiceJson>): Promise<VoiceJson | null>;
 }) {
@@ -15,7 +16,22 @@ export function createVoiceToolBridge(options: {
   function op(id: string, payload: string, result: VoiceJson): VoiceOperation {
     return { id, payload, status: 'intent', effect: 'unknown', delivery: 'unknown', result };
   }
+  async function settle(id: string, outcome: VoiceTaskOutcome): Promise<VoiceJson> {
+    if (!outcome || !['completed', 'pending', 'failed'].includes(outcome.status) || (outcome.status === 'completed' ? outcome.effect !== 'complete' : !['none', 'unknown'].includes(outcome.effect))) throw new Error('Explicit task outcome required.');
+        const copy = boundedJson(outcome.result, 16000);
+        await journal.transact(fence, s => {
+          const operation = s.operations[id]; if (!operation || !id.startsWith('task:')) throw new Error('Unknown task.');
+          if (operation.effect === 'complete') { if (canonical(operation.result) !== canonical({ status: outcome.status, result: copy, taskRef: id })) throw new Error('Terminal task changed.'); return { state: s, events: [], value: null }; } operation.status = outcome.status === 'completed' || outcome.status === 'pending' ? 'accepted' : outcome.effect === 'none' ? 'rejected' : 'outcome-unknown'; operation.effect = outcome.effect; operation.result = { status: outcome.status, result: copy, taskRef: id };
+          if (outcome.status !== 'pending' && outcome.effect !== 'unknown') s.pendingTasks = s.pendingTasks.filter(task => task !== id);
+          s.backendWorking = s.pending.length > 0 || s.pendingTasks.length > 0;
+          const outboxId = `completion:${id}:1`;
+          if (outcome.status === 'completed') s.operations[outboxId] ??= { ...op(outboxId, id, { taskRef: id, revision: 1, result: copy, narrated: false }), status: 'accepted', effect: 'none' };
+          s.version++; return { state: s, events: [{ kind: 'voice.task', data: { taskRef: id, status: outcome.status } }], value: null };
+        });
+        return copy;
+  }
   return {
+    settleTask: (taskRef: string, outcome: VoiceTaskOutcome) => settle(identifier(taskRef), outcome),
     async grant(input: { requestRef: string; turn: string; responseRef: string; epoch: number; targets: string[] }): Promise<void> {
       const g = boundedJson(input); identifier(g.requestRef); identifier(g.turn); identifier(g.responseRef); integer(g.epoch, 1);
       if (!g.targets.length || g.targets.length > 16 || g.targets.some(t => !options.authorize(identifier(t)))) throw new Error('Delegation target rejected.');
@@ -39,9 +55,11 @@ export function createVoiceToolBridge(options: {
       const payload = canonical(args as unknown as VoiceJson);
       const admission = await journal.transact(fence, s => {
         if (s.providerEpoch !== call.epoch) throw new Error('Stale provider call.');
+        if (!Object.values(s.operations).some(op => op.id.startsWith(`response:${call.epoch}:`) && (op.result as { responseId?: string; status?: string } | null)?.responseId === call.responseId && (op.result as { status?: string }).status === 'active')) throw new Error('No eligible current response.');
         const callKey = `call:${call.epoch}:${call.callId}`;
         const prior = s.operations[callKey];
         if (prior && prior.payload !== payload) throw new Error('Provider call arguments changed.');
+        s.operations[callKey] ??= { ...op(callKey, payload, null), effect: 'none' };
         if (args.operationRef) {
           const existing = s.operations[identifier(args.operationRef)];
           const grant = s.operations[`grant:${args.requestRef}`]?.result as unknown as Grant | undefined;
@@ -55,22 +73,15 @@ export function createVoiceToolBridge(options: {
         if (grant.payload !== null && grant.payload !== payload) throw new Error('Delegation payload changed.');
         const id = grant.operation ?? `task:${args.requestRef}`;
         if (grant.operation) return { state: s, events: [], value: { fresh: false, operation: s.operations[id]! } };
-        grant.operation = id; grant.payload = payload;
+        grant.operation = id; grant.payload = payload; s.pendingTasks.push(id); s.backendWorking = true;
         const operation = op(id, payload, { taskRef: id, status: 'unknown' });
         s.operations[id] = operation; s.operations[callKey] = { ...op(callKey, payload, { taskRef: id }), effect: 'none' }; s.version++;
         return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: 'intent' } }], value: { fresh: true, operation } };
       });
       if (!admission.fresh) return admission.operation;
       const id = admission.operation.id;
-      const work = Promise.resolve().then(() => options.execute(id, args)).then(async result => {
-        const copy = boundedJson(result, 16000);
-        await journal.transact(fence, s => {
-          const operation = s.operations[id]!; operation.status = 'accepted'; operation.effect = 'complete'; operation.result = copy;
-          const outboxId = `completion:${id}:1`;
-          s.operations[outboxId] ??= { ...op(outboxId, id, { taskRef: id, revision: 1, result: copy, narrated: false }), status: 'accepted', effect: 'none' };
-          s.version++; return { state: s, events: [{ kind: 'voice.task', data: { taskRef: id, status: 'complete' } }], value: null };
-        });
-        return copy;
+      const work = journal.withFence(fence, () => options.execute(id, args)).then(async outcome => {
+        return settle(id, outcome);
       }).catch(async () => {
         const committed = (await journal.read()).operations[id];
         if (committed?.effect === 'complete' && committed.status === 'accepted') return committed.result;

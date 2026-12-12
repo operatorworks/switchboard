@@ -12,7 +12,7 @@ export function fixture() {
   const provider = { capabilities: { commitInput: cap, cancel: cap, clear: cap, truncate: cap, reattach: cap, playback: 'sample-rendered' },
     attach: async () => {}, capture: async () => { writes++; }, commitInput: async () => { writes++; }, cancel: async () => {}, clear: async () => { writes++; }, truncate: async () => {}, close: async () => {} };
   const session = createVoiceSession({ descriptor, fence: 1, journal: store.journal, strategy: { kind: 'cascade', model: 'synthetic', voice: 'synthetic', connect: async () => provider },
-    budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 },
+    captureRate: 16000, budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 },
     clock: { now: () => time, utc: () => time }, aecQualified: false, stopRenderer: () => { stopped++; }, reconcile: async () => true });
   return { store, session, advance: n => { time += n; }, writes: () => writes, stopped: () => stopped };
 }
@@ -23,7 +23,7 @@ test('ACKs survive unrelated revisions, interruption and terminal races', async 
   const f = fixture(); await f.session.open(); await f.session.attachMedia(media); await f.session.issuePlayback(generation);
   await f.session.played(ack(48000));
   const s = await f.store.journal.read();
-  const command = { kind: 'interrupt-speech', operationId: 'stop', fence: 1, version: s.version };
+  const command = { kind: 'interrupt-speech', operationId: 'stop', fence: 1, version: s.controlVersion };
   await f.session.command(command); await f.session.command(command); assert.equal(f.writes(), 1);
   await f.session.played(ack(72000, 'stopped'));
   await f.session.played(ack(60000));
@@ -37,9 +37,9 @@ test('ACKs survive unrelated revisions, interruption and terminal races', async 
 });
 test('lost commit notification and reconstruction never resend an unknown effect', async () => {
   const f = fixture(); await f.session.open(); const s = await f.store.journal.read();
-  const c = { kind: 'commit-input', operationId: 'input', fence: 1, version: s.version };
+  const c = { kind: 'commit-input', operationId: 'input', fence: 1, version: s.controlVersion };
   f.store.failNext('after-commit'); await assert.rejects(f.session.command(c)); assert.equal(f.writes(), 0);
-  const recovered = JSON.parse(await f.store.export()).state; assert.equal(recovered.operations.input.status, 'intent');
+  const recovered = JSON.parse(await f.store.export()).state; assert.equal(recovered.operations['control:input'].status, 'intent');
   await f.session.command(c); assert.equal(f.writes(), 0);
   await assert.rejects(f.session.command({ ...c, kind: 'interrupt-speech' }));
 });
@@ -62,7 +62,7 @@ test('silent microphone expires idle; finish preserves accepted work; lane overf
 });
 test('half duplex blocks provider capture during output and stale frames reject', async () => {
   const f = fixture(); await f.session.open(); await f.session.attachMedia(media); await f.session.issuePlayback(generation);
-  assert.equal(await f.session.capture(syntheticPcm('silence', 16000, 320)), false); assert.equal(f.writes(), 0);
+  assert.equal(await f.session.capture(syntheticPcm('silence', 16000, 320), { fence: 1, rendererId: 'renderer', rendererLease: 1, mediaEpoch: 1 }), false); assert.equal(f.writes(), 0);
   const header = { version: 1, direction: 'capture', stream: 'stream', fence: 1, mediaEpoch: 1, sequence: 0, generation: 'input', rate: 16000, channels: 1, samples: 320, start: 0, domain: 'provider-input' };
   const encoded = encodeVoiceFrame(header, syntheticPcm('impulse', 16000, 320));
   assert.equal(decodeVoiceFrame(encoded, header).pcm.length, 640);

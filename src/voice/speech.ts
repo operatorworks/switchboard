@@ -3,17 +3,19 @@ import { identifier } from './validation.js';
 /** Conservative prose parser. Host selection is required; this is not a secret detector. */
 export function createSpeechParser(messageId: string, revision: number, omission: (reason: string) => void, maxChars = 4096) {
   identifier(messageId);
-  let pending = ''; let offset = 0; let inFence = false; let omitted = false;
+  let pending = ''; let offset = 0; let inFence = false; let jsonBlock = false; let omitted = false;
   function take(final: boolean): SpeechClause[] {
     const result: SpeechClause[] = [];
     while (pending) {
       const newline = pending.indexOf('\n');
       // Markdown blocks/links/JSON/reasoning are withheld through their line boundary.
-      const unsafe = /[`[\]{}<>|#*]/u.test(pending.slice(0, newline < 0 ? undefined : newline));
-      if (inFence || unsafe) {
+      const unsafe = /[`~[\]{}<>|#*]/u.test(pending.slice(0, newline < 0 ? undefined : newline));
+      if (inFence || jsonBlock || unsafe) {
         if (newline < 0 && !final) break;
         const count = newline < 0 ? pending.length : newline + 1; const line = pending.slice(0, count);
-        if ((line.match(/```/gu)?.length ?? 0) % 2) inFence = !inFence;
+        if ((line.match(/```|~~~/gu)?.length ?? 0) % 2) inFence = !inFence;
+        if (!inFence && /^[ \t]*[[{]/u.test(line)) jsonBlock = true;
+        if (jsonBlock && /[\]}][,;]?\s*$/u.test(line)) jsonBlock = false;
         omission('non-prose'); pending = pending.slice(count); offset += count; continue;
       }
       // Periods require a following whitespace and uppercase next sentence, or final completion.

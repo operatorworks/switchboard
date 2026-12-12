@@ -7,7 +7,7 @@ export function makeSessionFixture(api, kit, extra = {}) {
     attach: async () => {}, capture: async () => { writes++; await extra.capture?.(); }, commitInput: async () => { writes++; }, cancel: async () => {}, clear: async () => { writes++; },
     truncate: async (...args) => { truncations.push(args); }, close: async () => {} };
   const session = api.createVoiceSession({ descriptor, fence: 1, journal: store.journal, strategy: { kind: 'cascade', model: 'synthetic', voice: 'synthetic', connect: async () => { connections++; await extra.connect?.(); return provider; } },
-    budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 },
+    captureRate: 16000, budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 },
     clock: extra.clock ?? { now: () => time, utc: () => time, schedule: extra.schedule }, aecQualified: extra.aecQualified ?? false,
     stopRenderer: () => { stopped++; }, reconcile: async () => true });
   return { store, session, provider, truncations, advance: n => { time += n; }, writes: () => writes, stopped: () => stopped, connections: () => connections };

@@ -703,7 +703,6 @@ void [sources, narrowed, label, readyRemedy, readyUnknown, blockedNull, blockedR
     assert(terminalCases.some(item => item.value.type === type && Array.isArray(item.value.usage)));
   }
   console.log(`Collected ${terminalCases.length} actual installed terminal-test events.`);
-  process.stdout.write(run(process.execPath, [join(root, 'scripts/verify-agui-matrix.mjs'), '--emitted-events', collected]));
   process.stdout.write(runNpm(['install', '--ignore-scripts', '--no-audit', '--no-fund', `zod@${manifest.devDependencies.zod}`], integration));
   const voiceTests = join(integration, 'tests/voice');
   cpSync(join(root, 'tests/voice'), voiceTests, { recursive: true });
@@ -713,7 +712,10 @@ void [sources, narrowed, label, readyRemedy, readyUnknown, blockedNull, blockedR
     const path = join(voiceTests, file);
     writeFileSync(path, readFileSync(path, 'utf8').replaceAll('../../dist/', '../../node_modules/@operatorworks/switchboard/dist/'));
   }
-  process.stdout.write(run(process.execPath, ['--import', './tests/support/native-sdk-tripwire.mjs', '--test', 'tests/voice/*.test.mjs'], integration));
+  process.stdout.write(run(process.execPath, ['--import', './tests/support/native-sdk-tripwire.mjs', '--test', 'tests/voice/*.test.mjs'], integration, { ...runtimeEnvironment, AGUI_COLLECTOR_PATH: collected }));
+  const voiceRows = readFileSync(collected, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.path.startsWith('voice/'));
+  assert(voiceRows.some(row => row.value.type === 'CUSTOM')); assert(voiceRows.some(row => row.value.type === 'MESSAGES_SNAPSHOT'));
+  process.stdout.write(run(process.execPath, [join(root, 'scripts/verify-agui-matrix.mjs'), '--emitted-events', collected]));
   console.log(`Verified ${manifest.name}@${manifest.version} with ${process.version} on ${process.platform}.`);
 } finally {
   rmSync(temporary, { recursive: true, force: true });

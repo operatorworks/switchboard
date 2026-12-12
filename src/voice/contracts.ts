@@ -20,6 +20,8 @@ export interface VoiceProviderConnection {
   commitInput(): Promise<void>;
   cancel(): Promise<void>;
   clear(): Promise<void>;
+  /** Release response promotion only after clear/truncate evidence is reconciled. */
+  finishInterrupt?(): Promise<void>;
   truncate(item: string, contentIndex: number, milliseconds: number): Promise<void>;
   close(): Promise<void>;
 }
@@ -28,6 +30,7 @@ export type SpeechPressure = 'accepted' | 'throttled' | 'omitted';
 export interface SpeechSink {
   submitClause(clause: SpeechClause): Promise<SpeechPressure>;
   finish(): Promise<SpeechPressure>;
+  /** Retire the generation before resolving; late submissions cannot reopen its sink. */
   clear(): Promise<void>;
 }
 export interface VoiceBudgets {
@@ -48,7 +51,7 @@ export interface PlayedAck extends MediaAttachment {
 }
 export interface PlaybackGeneration extends MediaAttachment {
   id: string; issued: number; offset: number; status: PlayedAck['status'];
-  retiredAt: number | null; uncertain: boolean; providerItem: string | null; contentIndex: number;
+  retiredAt: number | null; uncertain: boolean; missingTail?: boolean; providerItem: string | null; contentIndex: number;
   providerRate: number; sourceSamples: number;
 }
 export interface VoiceOperation {
@@ -58,7 +61,7 @@ export interface VoiceOperation {
 export interface VoiceEvent { kind: string; data: VoiceJson; }
 export interface VoiceEnvelope { sequence: number; sourceKey: string; runId: string; event: VoiceJson; }
 export interface VoiceState {
-  schema: 1; descriptor: VoiceDescriptor; fence: number; version: number; sequence: number;
+  schema: 1; descriptor: VoiceDescriptor; fence: number; version: number; controlVersion: number; sequence: number;
   connection: 'opening' | 'ready' | 'reconnecting' | 'closing' | 'closed' | 'failed';
   listening: boolean; speaking: boolean; backendWorking: boolean; muted: boolean;
   startedAt: number; lastActivityAt: number; lastHostTime: number; reconnectExpiresAt: number | null; reconnectAttempts: number;
@@ -66,7 +69,7 @@ export interface VoiceState {
   settings: VoiceJson; providerState: VoiceJson; generationIds: string[];
   retiredEvidence: Record<string, { offset: number; renderRate: number; uncertain: boolean }>;
   operations: Record<string, VoiceOperation>; generations: Record<string, PlaybackGeneration>;
-  acceptedTurns: Record<string, string>; pending: string[];
+  acceptedTurns: Record<string, string>; pending: string[]; pendingTasks: string[];
   /** Host materializer stores full conversation and open projector state, including unrelated sources. */
   materialized: VoiceJson;
 }
@@ -81,10 +84,15 @@ export interface VoiceCommit<T> { state: VoiceState; events: VoiceEvent[]; value
 export interface VoiceReplaySnapshot { schema: 1; sequence: number; materialized: VoiceJson; playback: Record<string, { offset: number; renderRate: number; uncertain: boolean }>; }
 export interface VoiceJournal {
   read(): Promise<VoiceState>;
+  /** Invoke write once under the live lease check, serialized with ownership changes.
+   * Never retry it. Release the journal lock after invocation, before awaiting its result.
+   * The host writer must itself fence any later asynchronous physical write entry. */
+  withFence<T>(fence: number, write: () => T | Promise<T>): Promise<T>;
   transact<T>(fence: number, reduce: (current: VoiceState) => VoiceCommit<T>): Promise<T>;
   replay(after: number, limit: number): Promise<{ snapshot: VoiceReplaySnapshot | null; envelopes: VoiceEnvelope[] }>;
   mergePlayedAck(fence: number, ack: PlayedAck, now: number): Promise<PlaybackGeneration>;
 }
+export interface VoiceCaptureSource { fence: number; rendererId: string; rendererLease: number; mediaEpoch: number; }
 export interface VoiceControl { operationId: string; fence: number; version: number; }
 export type VoiceCommand = VoiceControl & (
   | { kind: 'mute'; muted: boolean }
@@ -99,6 +107,7 @@ export interface VoiceStrategy {
 }
 export interface VoiceSessionOptions {
   descriptor: VoiceDescriptor; fence: number; journal: VoiceJournal; strategy: VoiceStrategy;
+  captureRate: 16000 | 24000;
   budgets: VoiceBudgets; clock: VoiceClock; aecQualified: boolean;
   stopRenderer(): void;
   requestTaskCancel?(taskRef: string): Promise<VoiceJson>;

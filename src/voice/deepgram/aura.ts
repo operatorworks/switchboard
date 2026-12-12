@@ -28,13 +28,13 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
   async function clear(): Promise<void> {
     const prior = transport; const wasActive = active; active = false;
     if (group) settle(group, 'omitted'); processing = [];
-    try { if (wasActive) await prior.send(JSON.stringify({ type: 'Clear' })); } finally { await prior.close(); }
+    try { if (wasActive) await withVoiceDeadline(Promise.resolve(prior.send(JSON.stringify({ type: 'Clear' }))), 2000, options.schedule); } finally { void Promise.resolve(prior.close()).catch(() => {}); }
   }
   async function flush(g: Group, final: boolean): Promise<SpeechPressure> {
     prune(); if (!current(g)) return 'omitted'; if (!g.written) return 'accepted';
     if (flushes.length >= options.limits.flushesPerMinute - (final ? 0 : 1)) { options.onPressure('flush-throttled'); return 'throttled'; }
     const target = transport; g.written = false; flushes.push(options.now()); processing.push(g);
-    try { await target.send(JSON.stringify({ type: 'Flush' })); }
+    try { await withVoiceDeadline(Promise.resolve(target.send(JSON.stringify({ type: 'Flush' }))), 2000, options.schedule); }
     catch { if (current(g)) { active = false; settle(g, 'omitted'); } void Promise.resolve(target.close()).catch(() => {}); throw new Error('Aura flush outcome unknown.'); }
     return current(g) || g.settled ? 'accepted' : 'omitted';
   }
@@ -49,7 +49,7 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
           || audioBytes >= options.limits.audioBytes || transport.bufferedAmount + size > options.limits.pendingBytes
           || (!g.earlyFlushed && flushes.length >= options.limits.flushesPerMinute - 1)) { options.onPressure('synthesis-throttled'); return 'throttled'; }
         const target = transport; pending += size; chars.push({ at: options.now(), count }); g.written = true;
-        try { await target.send(JSON.stringify({ type: 'Speak', text: clause.text })); }
+        try { await withVoiceDeadline(Promise.resolve(target.send(JSON.stringify({ type: 'Speak', text: clause.text }))), 2000, options.schedule); }
         catch { if (current(g)) { active = false; settle(g, 'omitted'); } void Promise.resolve(target.close()).catch(() => {}); throw new Error('Aura Speak outcome unknown.'); }
         finally { if (g.epoch === epoch) pending -= size; }
         if (!current(g)) return 'omitted';
@@ -59,12 +59,13 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
       async finish(): Promise<SpeechPressure> {
         if (!current(g)) return g.settled ? g.done : 'omitted';
         if (!g.finishing) {
-          g.finishing = true; const pressure = await flush(g, true);
+          g.finishing = true; let pressure: SpeechPressure;
+          try { pressure = await flush(g, true); } catch { options.onPressure('flush-boundary-unknown'); return 'omitted'; }
           if (pressure !== 'accepted') { settle(g, pressure); return pressure; }
           if (!processing.includes(g)) settle(g, 'accepted');
         }
         try { return await withVoiceDeadline(g.done, 2000, options.schedule); }
-        catch { options.onPressure('flush-boundary-unknown'); await clear(); return 'omitted'; }
+        catch { options.onPressure('flush-boundary-unknown'); void clear().catch(() => {}); return 'omitted'; }
 
       },
       clear: async () => { if (current(g)) await clear(); },

@@ -39,7 +39,7 @@ export class AudioQueue {
   }
   push(pcm: Uint8Array, bufferedAmount = 0): boolean {
     integer(bufferedAmount);
-    if (pcm.length % 2 || this.bytes + pcm.length + bufferedAmount > this.maxBytes
+    if (!pcm.length || this.chunks.length >= 256 || pcm.length % 2 || this.bytes + pcm.length + bufferedAmount > this.maxBytes
       || (this.bytes + pcm.length + bufferedAmount) / 2 / this.rate * 1000 > this.maxMs) return false;
     this.chunks.push(pcm.slice()); this.bytes += pcm.length; return true;
   }

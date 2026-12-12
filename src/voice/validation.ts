@@ -7,10 +7,10 @@ export function identifier(value: string): string {
   if (typeof value !== 'string' || ['__proto__', 'constructor', 'prototype'].includes(value) || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(value)) throw new TypeError('Invalid voice identifier.');
   return value;
 }
-export function boundedJson<T>(value: T, maxBytes = 100000): T {
+export function boundedJson<T>(value: T, maxBytes = 100000, maxNodes = 20000): T {
   let nodes = 0;
   function visit(node: unknown, depth: number): void {
-    if (++nodes > 20000 || depth > 32) throw new TypeError('Voice JSON exceeds bounds.');
+    if (++nodes > maxNodes || depth > 32) throw new TypeError('Voice JSON exceeds bounds.');
     if (node === null || typeof node === 'string' || typeof node === 'boolean') return;
     if (typeof node === 'number' && Number.isFinite(node)) return;
     if (typeof node !== 'object' || node === null) throw new TypeError('Invalid voice JSON.');

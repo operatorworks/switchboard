@@ -11,13 +11,13 @@ export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): 
     || g.renderRate !== ack.renderRate || ack.offset > g.issued || (ack.status === 'drained' && ack.offset !== g.issued)) {
     throw new Error('Played ACK identity or range rejected.');
   }
-  const uncertain = g.uncertain || (ack.status !== 'playing' && ack.offset < g.offset) || (g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset);
-  return { ...g, offset: Math.max(g.offset, ack.offset), uncertain,
+  const uncertain = (g.uncertain && !(g.missingTail === true && g.retiredAt !== null && ack.status === 'drained' && ack.offset === g.issued && g.status === 'playing')) || (ack.status !== 'playing' && ack.offset < g.offset) || (g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset);
+  return { ...g, offset: Math.max(g.offset, ack.offset), uncertain, ...(g.missingTail !== undefined ? { missingTail: g.missingTail && !(ack.status !== 'playing' && ack.offset < g.offset) && !(g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset) } : {}),
     status: g.status === 'playing' ? ack.status : g.status };
 }
 export function retirePlayback(state: VoiceState, now: number): void {
   for (const g of Object.values(state.generations)) if (g.retiredAt === null) {
-    g.retiredAt = now; g.uncertain = g.offset < g.issued || g.uncertain;
+    g.missingTail = !g.uncertain && g.offset < g.issued; g.retiredAt = now; g.uncertain = g.offset < g.issued || g.uncertain;
   }
   const retired = Object.values(state.generations).filter(g => g.retiredAt !== null).sort((a, b) => a.retiredAt! - b.retiredAt!);
   for (const g of retired) state.retiredEvidence[g.id] = { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain || g.offset < g.issued };
@@ -37,8 +37,10 @@ export function providerCutoff(g: PlaybackGeneration): number {
 /** Pure ACK transaction shared by real host journals and controlled stores. */
 export function applyVoicePlayedAck(state: VoiceState, ack: PlayedAck, now: number): VoiceCommit<PlaybackGeneration> {
   state.lastHostTime = Math.max(state.lastHostTime, now);
-  const previous = state.generations[ack.generation]?.offset ?? 0;
+  const prior = state.generations[ack.generation];
+  const previous = prior?.offset ?? 0;
   const generation = mergePlayedAck(state, ack, now);
+  if (prior && JSON.stringify(prior) === JSON.stringify(generation)) return { state, events: [], value: generation };
   state.generations[generation.id] = generation;
   if (generation.retiredAt !== null) state.retiredEvidence[generation.id] = { offset: generation.offset, renderRate: generation.renderRate, uncertain: generation.uncertain };
   state.speaking = Object.values(state.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset > 0 && g.offset < g.issued);

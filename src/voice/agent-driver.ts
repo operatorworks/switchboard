@@ -12,6 +12,7 @@ export interface AgentDriverInput {
   operationId: string; text: string; signal: AbortSignal;
   recordIntent: HostSegmentRequest['recordIntent'];
   onObservation: RunObservationListener;
+  onSpeechGap?(reason: string): void;
   onText(event: { messageId: string; text: string; delta: string; revision: number; revised: boolean }): void;
 }
 export interface AgentDriver<Result = unknown> {
@@ -34,22 +35,22 @@ export function createAgentDriver<Result>(options: {
       identifier(input.operationId);
       if (busy) throw new Error('Agent execution lane occupied.');
       busy = true; effectObserved = false;
-      const texts = new Map<string, { text: string; revision: number }>(); let bytes = 0;
+      const texts = new Map<string, { text: string; revision: number }>(); let bytes = 0; let speechFailed = false;
       try {
         return await options.execute(input, (event: RunObservation) => {
+          input.onObservation(event);
           if (event.kind === 'tool') effectObserved = true;
-          if (event.kind === 'text') {
+          if (event.kind === 'text' && !speechFailed) {
             identifier(event.messageId);
             const prior = texts.get(event.messageId) ?? { text: '', revision: 0 };
             const next = event.mode === 'delta' ? prior.text + event.text : event.text;
             bytes += new TextEncoder().encode(next).length - new TextEncoder().encode(prior.text).length;
-            if (bytes > max || texts.size >= 128 && !texts.has(event.messageId)) throw new Error('Agent text exceeds voice bounds.');
+            if (bytes > max || texts.size >= 128 && !texts.has(event.messageId)) { speechFailed = true; texts.clear(); input.onSpeechGap?.('agent-text-limit'); return; }
             const revised = !next.startsWith(prior.text);
             const revision = prior.revision + (revised ? 1 : 0);
             texts.set(event.messageId, { text: next, revision });
             input.onText({ messageId: event.messageId, text: next, delta: revised ? '' : next.slice(prior.text.length), revision, revised });
           }
-          input.onObservation(event);
         });
       } finally { busy = false; }
     },
@@ -87,6 +88,7 @@ export function createSpokenOutput(options: {
     pendingBytes += bytes;
     chain = chain.then(async () => { if (!fenced) {
       const pressure = await options.sink.submitClause(clause);
+      if (fenced) return;
       if (pressure !== 'accepted') options.onOmission(pressure); else options.onClause?.(clause);
     } }).catch(async error => { failure = error; fenced = true; options.onOmission('synthesis-failed'); await options.sink.clear(); }).finally(() => { pendingBytes -= bytes; });
     void chain.catch(() => {});
@@ -95,7 +97,7 @@ export function createSpokenOutput(options: {
     text(event: { messageId: string; delta: string; revision: number; revised: boolean }) {
       if (!options.select(event.messageId) || fenced) return;
       if (event.revised) { fenced = true; const cleared = options.sink.clear();
-        chain = Promise.all([chain, cleared]); void chain.catch(() => {}); options.onOmission('source-revision'); return; }
+        chain = Promise.all([chain, cleared]).then(() => options.sink.clear()); void chain.catch(() => {}); options.onOmission('source-revision'); return; }
       let parser = parsers.get(event.messageId);
       if (!parser) { if (parsers.size >= 128) { options.onOmission('message-limit'); return; }
         parser = createSpeechParser(event.messageId, event.revision, options.onOmission); parsers.set(event.messageId, parser); }
@@ -105,6 +107,6 @@ export function createSpokenOutput(options: {
       for (const parser of parsers.values()) for (const clause of parser.finish()) submit(clause);
       await chain; if (failure) throw failure; if (!fenced) await options.sink.finish();
     },
-    async interrupt() { fenced = true; await options.sink.clear(); },
+    async interrupt() { fenced = true; const pending = chain; await options.sink.clear(); await pending; await options.sink.clear(); },
   };
 }

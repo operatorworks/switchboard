@@ -1,6 +1,6 @@
 export { realtimeSessionUpdate, hostContextItem, realtimeEvent } from './protocol.js';
 export type { RealtimeSettings } from './protocol.js';
-export { createRealtimeConnection } from './session.js';
+export { createRealtimeConnection, replaceRealtimeEpoch } from './session.js';
 /** Host broker makes the authenticated POST /v1/realtime/calls and retains returned call ownership. */
 export async function brokerRealtimeSdp(offer: string, broker: (offer: string) => Promise<{ answer: string; callId: string }>) {
   if (typeof offer !== 'string' || !offer.startsWith('v=0') || offer.length > 100000) throw new TypeError('Invalid SDP offer.');

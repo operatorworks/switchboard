@@ -28,8 +28,8 @@ test('browser port enforces half duplex, local stop and two-second aggregate que
   const client = createBrowserVoiceClient({ port, onAck: e => acks.push(e), onCapture: () => { capture++; }, onGap() {}, now: () => 0, deviceRate: 48000, inputRate: 16000, aecQualified: false });
   client.attach({ rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, generation: 'g' });
   assert(client.enqueue(new Int16Array(96000), 'g')); assert.equal(client.enqueue(new Int16Array(1), 'g'), false);
-  listener({ data: { kind: 'capture', samples: new Float32Array(128) } }); assert.equal(capture, 0);
+  listener({ data: { kind: 'capture', mediaEpoch: 1, samples: new Float32Array(128) } }); assert.equal(capture, 0);
   client.interrupt(); assert.equal(sent.at(-1).kind, 'stop');
-  listener({ data: { kind: 'capture', samples: new Float32Array(128) } }); assert.equal(capture, 1);
+  listener({ data: { kind: 'capture', mediaEpoch: 1, samples: new Float32Array(128) } }); assert.equal(capture, 1);
   assert.equal(client.enqueue(new Int16Array(1), 'old'), false); client.close();
 });
