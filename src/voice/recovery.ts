@@ -24,3 +24,10 @@ export class VoiceLane<T> {
   }
   settle(): T | undefined { this.active = this.waiting; this.waiting = undefined; return this.active; }
 }
+export type VoiceScheduler = (delayMs: number, callback: () => void) => () => void;
+export const scheduleVoiceTimer: VoiceScheduler = (delay, callback) => { const timer = setTimeout(callback, delay); return () => clearTimeout(timer); };
+export async function withVoiceDeadline<T>(work: Promise<T>, delay: number, schedule: VoiceScheduler = scheduleVoiceTimer): Promise<T> {
+  let cancel = () => {};
+  try { return await Promise.race([work, new Promise<never>((_, reject) => { cancel = schedule(delay, () => reject(new Error('Voice write deadline.'))); })]); }
+  finally { cancel(); }
+}

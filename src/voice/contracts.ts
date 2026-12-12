@@ -7,7 +7,7 @@ export interface VoiceCapabilities {
   playback: 'sample-rendered' | 'provider-buffer' | 'estimated' | 'unavailable';
   reattach: Capability;
 }
-export interface VoiceClock { now(): number; utc(): number; }
+export interface VoiceClock { now(): number; utc(): number; schedule?: import('./recovery.js').VoiceScheduler; }
 export interface VoiceTransport {
   readonly bufferedAmount: number;
   send(data: string | Uint8Array): void | Promise<void>;
@@ -61,9 +61,9 @@ export interface VoiceState {
   schema: 1; descriptor: VoiceDescriptor; fence: number; version: number; sequence: number;
   connection: 'opening' | 'ready' | 'reconnecting' | 'closing' | 'closed' | 'failed';
   listening: boolean; speaking: boolean; backendWorking: boolean; muted: boolean;
-  startedAt: number; lastActivityAt: number; reconnectExpiresAt: number | null;
+  startedAt: number; lastActivityAt: number; lastHostTime: number; reconnectExpiresAt: number | null; reconnectAttempts: number;
   media: MediaAttachment | null; providerEpoch: number; mediaEpochHighWater: number; rendererLeaseHighWater: number;
-  settings: VoiceJson; generationIds: string[];
+  settings: VoiceJson; providerState: VoiceJson; generationIds: string[];
   retiredEvidence: Record<string, { offset: number; renderRate: number; uncertain: boolean }>;
   operations: Record<string, VoiceOperation>; generations: Record<string, PlaybackGeneration>;
   acceptedTurns: Record<string, string>; pending: string[];
@@ -75,11 +75,14 @@ export interface VoiceCommit<T> { state: VoiceState; events: VoiceEvent[]; value
  * Host MUST serialize transactions, compare the live lease fence, commit state + encoded envelopes
  * atomically, and retain unresolved operations across compaction. Callbacks are pure and may retry.
  * Authorization, durable storage, lease expiry and encoding/materialization belong to the host.
+ * Report authoritative lease failures with VoiceLeaseLostError; expected conflicts use VoiceAdmissionError.
+ * Use applyVoicePlayedAck inside the atomic ACK merge so derived state and evidence commit together.
  */
+export interface VoiceReplaySnapshot { schema: 1; sequence: number; materialized: VoiceJson; playback: Record<string, { offset: number; renderRate: number; uncertain: boolean }>; }
 export interface VoiceJournal {
   read(): Promise<VoiceState>;
   transact<T>(fence: number, reduce: (current: VoiceState) => VoiceCommit<T>): Promise<T>;
-  replay(after: number, limit: number): Promise<{ snapshot: VoiceState | null; envelopes: VoiceEnvelope[] }>;
+  replay(after: number, limit: number): Promise<{ snapshot: VoiceReplaySnapshot | null; envelopes: VoiceEnvelope[] }>;
   mergePlayedAck(fence: number, ack: PlayedAck, now: number): Promise<PlaybackGeneration>;
 }
 export interface VoiceControl { operationId: string; fence: number; version: number; }

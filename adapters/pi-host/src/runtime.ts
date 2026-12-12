@@ -231,11 +231,12 @@ function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal, text: (
     const sink = makeSink();
     void (async () => {
       const requestSignal = signal ?? new AbortController().signal;
+      let progressive: AssistantMessage | undefined; let finalized = false;
       try {
         const body: PiHostRouteBody = { model: modelId, protocol: 'switchboard-host', instructions,
           turns: turnsFrom(messages, segment()), tools: structuredClone(tools) };
-        let progressive: AssistantMessage | undefined;
         const loaded = await load(body, requestSignal, delta => {
+          if (!delta.length) return;
           if (requestSignal.aborted) throw new Error('aborted');
           if (!progressive) {
             progressive = modelMessage(); progressive.content = [{ type: 'text', text: '' }];
@@ -264,11 +265,16 @@ function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal, text: (
           } catch { collected = { ...collected, calls: [], failure: 'arguments' }; }
         }
         note.failure = collected.failure;
-        emitAssistant(stream, collected, sink, progressive);
+        finalized = true; emitAssistant(stream, collected, sink, progressive);
       } catch (error) {
         if (error instanceof OpenRefusal && !requestSignal.aborted) note.refusal = error.failure;
+        if (!finalized && !(error instanceof OpenRefusal)) sink.boundary(undefined);
+        if (!finalized && progressive) {
+          const part = progressive.content[0];
+          if (part?.type === 'text') stream.push({ type: 'text_end', contentIndex: 0, content: part.text, partial: progressive });
+        }
         const reason = requestSignal.aborted ? 'aborted' : 'error';
-        const failed: AssistantMessage = { ...modelMessage(), stopReason: reason, errorMessage: 'The host stream failed.' };
+        const failed: AssistantMessage = { ...(progressive ?? modelMessage()), stopReason: reason, errorMessage: 'The host stream failed.' };
         stream.push({ type: 'error', reason, error: failed });
       }
     })();
@@ -306,7 +312,7 @@ async function eventsFromStream(stream: PiHostModelStream, body: PiHostRouteBody
       if (signal.aborted) throw new Error('aborted');
       const next = await Promise.race([iterator.next(), cancelled]);
       if (next.done) break;
-      const event = next.value;
+      const event = structuredClone(next.value);
       if (!event || !['text', 'usage', 'tool-call'].includes(event.kind)) throw new Error('Invalid model event.');
       bytes += Buffer.byteLength(JSON.stringify(event));
       if (bytes > piHostLimits.maxText * 4 || events.length >= 4096) throw new Error('Model stream limit.');

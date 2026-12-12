@@ -7,21 +7,27 @@ export function createDeepgramStt(options: {
 }) {
   integer(options.epoch, 1);
   const seen = new Set<string>(); let segments = ''; let start = 0; let captured = 0; let aggregate = new Uint8Array(0);
+  let failed = false; let pendingBytes = 0;
   let finalizeAt: number | null = null; let utteranceAt: number | null = null; let captureStopped = false; let capUncertain = false;
   function confirm(key: string, text: string, from: number, to: number, uncertain: boolean) {
     if (seen.has(key)) return;
     if (seen.size >= 4096) throw new Error('STT boundary ledger full; rotate at a quiet boundary.');
     seen.add(key); finalizeAt = null; utteranceAt = null;
-    options.onTurn({ id: `${options.epoch}:${key}`, text, epoch: options.epoch, startSample: from, endSample: to, uncertain: uncertain || capUncertain });
+    options.onTurn({ id: `${options.epoch}:${key}`, text, epoch: options.epoch, startSample: from, endSample: to, uncertain: uncertain || capUncertain || failed });
   }
   return {
     async capture(pcm: Uint8Array): Promise<void> {
+      if (failed) throw new Error('STT write outcome unknown; replace the epoch.');
       if (captureStopped) throw new Error('Utterance cap requires confirmation and a new capture turn.');
-      if (pcm.length % 2 || pcm.length > 16000 || options.transport.bufferedAmount > 16000) throw new Error('STT capture pressure.');
+      if (pcm.length % 2 || pendingBytes + aggregate.length + pcm.length > 16000 || options.transport.bufferedAmount > 16000) throw new Error('STT capture pressure.');
+      pendingBytes += pcm.length;
+      try {
       captured += pcm.length / 2;
       const combined = new Uint8Array(aggregate.length + pcm.length); combined.set(aggregate); combined.set(pcm, aggregate.length); aggregate = combined;
       const cadence = options.mode === 'flux' ? 2560 : 640;
-      while (aggregate.length >= cadence) { await options.transport.send(aggregate.slice(0, cadence)); aggregate = aggregate.slice(cadence); }
+      while (aggregate.length >= cadence) { const block = aggregate.slice(0, cadence); aggregate = aggregate.slice(cadence);
+        try { await options.transport.send(block); } catch { failed = true; aggregate = new Uint8Array(0); options.onGap('capture-write-unknown'); throw new Error('STT write outcome unknown.'); } }
+      } finally { pendingBytes -= pcm.length; }
     },
     receive(raw: unknown): void {
       const event = boundedJson(raw, 100000) as Record<string, unknown>;
@@ -52,16 +58,18 @@ export function createDeepgramStt(options: {
     },
     async finalize(timeoutMs = 2000): Promise<void> {
       integer(timeoutMs, 1, 10000);
-      if (aggregate.length) { await options.transport.send(aggregate); aggregate = new Uint8Array(0); }
-      if (options.mode === 'flux') {
-        await options.transport.send(JSON.stringify({ type: 'ForceEndTurn' }));
-        finalizeAt = options.now() + timeoutMs;
-      } else { await options.transport.send(JSON.stringify({ type: 'Finalize' })); finalizeAt = options.now() + timeoutMs; }
+      const tail = aggregate; aggregate = new Uint8Array(0); finalizeAt = options.now() + timeoutMs;
+      try {
+        if (tail.length) await options.transport.send(tail);
+        await options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' }));
+      } catch { failed = true; finalizeAt = null; options.onGap('finalization-uncertain'); throw new Error('STT finalization outcome unknown.'); }
+
     },
+    resumeCapture(): void { if (failed) throw new Error('Replace the failed STT epoch.'); captureStopped = false; capUncertain = false; utteranceAt = null; },
     tick(): void {
       if (finalizeAt !== null && options.now() >= finalizeAt) { finalizeAt = null; options.onGap('finalization-uncertain'); }
       if (utteranceAt !== null && options.now() >= utteranceAt + 180000) { utteranceAt = null; captureStopped = true; capUncertain = true; options.onGap('utterance-cap-confirmation-required');
-        void Promise.resolve().then(() => options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' }))).catch(() => options.onGap('finalization-uncertain')); }
+        void Promise.resolve().then(() => captureStopped ? options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' })) : undefined).catch(() => options.onGap('finalization-uncertain')); }
     },
   };
 }

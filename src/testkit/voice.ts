@@ -1,9 +1,9 @@
 import type { PlayedAck, VoiceCommit, VoiceEnvelope, VoiceEvent, VoiceJournal, VoiceState } from '../voice/index.js';
-import { mergePlayedAck, copyVoiceJson as boundedJson, voiceInteger as integer } from '../voice/index.js';
+import { applyVoicePlayedAck, VoiceLeaseLostError, copyVoiceJson as boundedJson, voiceInteger as integer } from '../voice/index.js';
 /** Serializable fake atomic store. Not a durable database or lease service. */
 export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) {
   let state = boundedJson(initial, maxBytes);
-  let snapshot: VoiceState | null = null;
+  let snapshot: VoiceState | null = initial.sequence > 0 ? boundedJson(initial, maxBytes) : null;
   let envelopes: VoiceEnvelope[] = [];
   let fault: 'before-commit' | 'after-commit' | 'ack' | 'compact' | null = null;
   let tail: Promise<unknown> = Promise.resolve();
@@ -13,7 +13,7 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
   }
   function atomic<T>(fence: number, reduce: (s: VoiceState) => VoiceCommit<T>, ack = false): Promise<T> {
     const run = tail.then(() => {
-      if (state.fence !== fence) throw new Error('Stale host lease.');
+      if (state.fence !== fence) throw new VoiceLeaseLostError('Stale host lease.');
       if (fault === 'before-commit' || (ack && fault === 'ack')) { fault = null; throw new Error('Injected store failure.'); }
       const commit = reduce(boundedJson(state, maxBytes));
       const encoded = encode(commit.events, commit.state);
@@ -29,18 +29,10 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
     transact: (fence, reduce) => atomic(fence, reduce),
     replay: async (after, limit) => {
       integer(after); integer(limit, 1, 1024); await tail;
-      return boundedJson({ snapshot: snapshot && after < snapshot.sequence ? snapshot : null,
+      return boundedJson({ snapshot: snapshot && after < snapshot.sequence ? { schema: 1, sequence: snapshot.sequence, materialized: snapshot.materialized, playback: { ...snapshot.retiredEvidence, ...Object.fromEntries(Object.values(snapshot.generations).map(g => [g.id, { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain }])) } } : null,
         envelopes: envelopes.filter(e => e.sequence > Math.max(after, snapshot?.sequence ?? 0)).slice(0, limit) }, maxBytes);
     },
-    mergePlayedAck: (fence, ack: PlayedAck, now) => atomic(fence, s => {
-      const g = mergePlayedAck(s, ack, now); s.generations[g.id] = g;
-      if (g.retiredAt !== null) s.retiredEvidence[g.id] = { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain };
-      const settings = s.settings as { aecQualified?: boolean } | null;
-      s.listening = !s.muted && s.connection === 'ready' && (settings?.aecQualified === true || g.status !== 'playing');
-      s.speaking = Object.values(s.generations).some(v => v.retiredAt === null && v.status === 'playing');
-      if (g.retiredAt === null && g.offset > (state.generations[g.id]?.offset ?? 0)) s.lastActivityAt = now;
-      return { state: s, events: [{ kind: 'voice.playback', data: { generation: g.id, offset: g.offset, status: g.status, uncertain: g.uncertain } }], value: g };
-    }, true),
+    mergePlayedAck: (fence, ack: PlayedAck, now) => atomic(fence, s => applyVoicePlayedAck(s, ack, now), true),
   };
   return { journal,
     failNext: (at: NonNullable<typeof fault>) => { fault = at; },
@@ -56,7 +48,7 @@ export function syntheticPcm(kind: 'silence' | 'impulse' | 'ramp' | 'two-tone' |
   for (let i = 0; i < samples; i++) {
     const tone = (n: number) => Math.sin(2 * Math.PI * 440 * n / rate) * 8000 + Math.sin(2 * Math.PI * 660 * n / rate) * 4000;
     const value = kind === 'silence' ? 0 : kind === 'impulse' ? (i === 0 ? 20000 : 0)
-      : kind === 'ramp' ? (i % 2000 - 1000) * 16 : kind === 'echo' ? tone(i) + (i > rate / 10 ? tone(i - rate / 10) * 0.4 : 0) : tone(i);
+      : kind === 'ramp' ? (i % 2000 - 1000) * 16 : kind === 'echo' ? tone(i) + (i > rate / 100 ? tone(i - rate / 100) * 0.4 : 0) : tone(i);
     view.setInt16(i * 2, Math.round(value), true);
   }
   return result;

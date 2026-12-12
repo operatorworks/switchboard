@@ -1,4 +1,4 @@
-import type { VoiceProviderConnection, VoiceTransport } from '../contracts.js';
+import type { VoiceProviderConnection, VoiceTransport, SpeechClause } from '../contracts.js';
 import type { AgentDriver, AgentDriverInput } from '../agent-driver.js';
 import { createSpokenOutput } from '../agent-driver.js';
 import { createAuraSink, auraDocumentedLimits } from './aura.js';
@@ -14,7 +14,7 @@ export function deepgramUrls(options: { mode: 'flux' | 'nova-3'; voice: string }
 }
 export function createDeepgramCascade(options: {
   stt: VoiceTransport; tts: VoiceTransport; replaceTts(epoch: number): Promise<VoiceTransport>; mode: 'flux' | 'nova-3'; epoch: number; now(): number;
-  limits?: AuraLimits; onAudio(pcm: Uint8Array): void; onPartial(text: string): void;
+  limits?: AuraLimits; onAudio(pcm: Uint8Array, group: { groupId: string; epoch: number }): void; onPartial(text: string): void;
   onTurn(turn: ConfirmedVoiceTurn): void; onSpeechStart(): void; onGap(reason: string): void;
 }) {
   const aura = createAuraSink({ transport: options.tts, now: options.now, limits: options.limits ?? auraDocumentedLimits,
@@ -26,14 +26,18 @@ export function createDeepgramCascade(options: {
     capabilities: { commitInput: yes, cancel: no, clear: yes, truncate: no, reattach: no, playback: 'sample-rendered' },
     attach: async () => {}, capture: pcm => stt.capture(pcm), commitInput: () => stt.finalize(),
     cancel: async () => { throw new Error('Cascade task cancellation is a separate host control.'); },
-    clear: () => aura.sink.clear(), truncate: async () => { throw new Error('Aura context truncation unsupported.'); },
-    close: async () => { await Promise.all([options.stt.close(), aura.sink.clear()]); },
+    clear: () => aura.clear(), truncate: async () => { throw new Error('Aura context truncation unsupported.'); },
+    close: async () => { await Promise.all([options.stt.close(), aura.clear()]); },
   };
   return { connection, stt, aura,
     /** Host must durably admit input/intent first; this method never admits or retries work. */
-    async speakAgent<Result>(driver: AgentDriver<Result>, input: AgentDriverInput, select: (messageId: string) => boolean): Promise<Result> {
+    async speakAgent<Result>(driver: AgentDriver<Result>, input: AgentDriverInput, speechPlan: { generationId: string; select(messageId: string): boolean; admitClause(clause: SpeechClause): Promise<boolean> }): Promise<Result> {
       if (!aura.active) aura.replace(await options.replaceTts(aura.epoch + 1));
-      const speech = createSpokenOutput({ sink: aura.sink, select, onOmission: options.onGap });
+      const sink = aura.beginGroup(speechPlan.generationId);
+      const speech = createSpokenOutput({ sink: {
+        submitClause: async clause => await speechPlan.admitClause(clause) ? sink.submitClause(clause) : 'omitted',
+        finish: () => sink.finish(), clear: () => sink.clear(),
+      }, select: speechPlan.select, onOmission: options.onGap });
       try {
         const result = await driver.run({ ...input, onText: e => { input.onText(e); speech.text(e); } });
         if (result && typeof result === 'object' && 'kind' in result && result.kind === 'failed') await speech.interrupt();

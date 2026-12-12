@@ -48,15 +48,15 @@ test('fenced host cannot commit, ACK faults preserve prior evidence, compaction 
   f.store.failNext('ack'); await assert.rejects(f.session.played(ack(1000)));
   assert.equal((await f.store.journal.read()).generations.generation.offset, 0);
   await f.session.played(ack(1000)); await f.store.compact();
-  const replay = await f.session.observe(0); assert.equal(replay.snapshot.generations.generation.offset, 1000);
+  const replay = await f.session.observe(0); assert.equal(replay.snapshot.playback.generation.offset, 1000);
   await f.store.acquire(); await assert.rejects(f.session.played(ack(2000)));
 });
 test('silent microphone expires idle; finish preserves accepted work; lane overflows visibly', async () => {
   const f = fixture(); await f.session.open(); await f.session.attachMedia(media);
-  assert.equal(await f.session.acceptTurn('one', 'hello'), 'accepted');
-  assert.equal(await f.session.acceptTurn('one', 'hello'), 'duplicate');
-  assert.equal(await f.session.acceptTurn('two', 'world'), 'accepted');
-  assert.equal(await f.session.acceptTurn('three', 'overflow'), 'overflow');
+  assert.equal(await f.session.acceptTurn({ id: 'one', text: 'hello', source: { kind: 'manual' } }), 'accepted');
+  assert.equal(await f.session.acceptTurn({ id: 'one', text: 'hello', source: { kind: 'manual' } }), 'duplicate');
+  assert.equal(await f.session.acceptTurn({ id: 'two', text: 'world', source: { kind: 'manual' } }), 'accepted');
+  assert.equal(await f.session.acceptTurn({ id: 'three', text: 'overflow', source: { kind: 'manual' } }), 'overflow');
   f.advance(300001); await f.session.tick();
   const s = await f.store.journal.read(); assert.equal(s.connection, 'closed'); assert.deepEqual(s.pending, ['one', 'two']);
 });

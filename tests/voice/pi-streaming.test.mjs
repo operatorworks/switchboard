@@ -10,7 +10,13 @@ const hook = registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const { openPiHostSession } = await import('../../dist/host/pi/runtime.js');
-const { createHostAgentDriver } = await import('../../dist/voice/index.js');
+const voice = await import('../../dist/voice/index.js');
+const { createHostAgentDriver } = voice;
+const kit = await import('../../dist/testkit/index.js');
+const { createDeepgramCascade } = await import('../../dist/voice/deepgram/index.js');
+const { createBrowserVoiceClient } = await import('../../dist/voice/browser/index.js');
+const { sdkEvents } = await import('./fixtures/pi-sdk.mjs');
+const { voiceRenderer } = await import('./fixtures/renderer.mjs');
 const caps = { incrementalText: 'token', evidence: 'fixture-qualified', effectVisibility: 'opaque', speechInterruptSafety: 'unsafe', restore: true, hostInteractions: true };
 function gate() { let release; const promise = new Promise(resolve => { release = resolve; }); return { promise, release }; }
 async function open(stream) {
@@ -41,3 +47,42 @@ test('late duplicate tools fail after provisional text with zero tool starts and
   await adapter.close();
 });
 test.after(() => hook.deregister());
+
+test('real Pi-host through Aura and worklet persists rendered ACK before completion', async () => {
+  const hold = gate(); const firstAudio = gate(); let complete = false; const audio = []; const writes = [];
+  const adapter = await open(async function* () { yield { kind: 'text', text: 'Early speech! ' }; await hold.promise; complete = true; yield { kind: 'usage', input: 2, output: 1 }; });
+  const driver = createHostAgentDriver(adapter, caps);
+  const descriptor = { sessionId: 'partial', conversationId: 'conversation', principal: 'principal', scope: 'scope', authorityRepo: 'host', ownerInstance: 'owner' };
+  const store = kit.createVoiceTestJournal(voice.initialVoiceState(descriptor, 1, 0));
+  const transport = { bufferedAmount: 0, send: async () => {}, close: async () => {} }; let cascade; let sequence = 0;
+  const tts = { ...transport, send: async raw => { if (JSON.parse(raw).type === 'Flush') { cascade.aura.receive(kit.syntheticPcm('two-tone', 24000, 2400)); cascade.aura.receive({ type: 'Flushed', sequence_id: sequence++ }); } } };
+  cascade = createDeepgramCascade({ stt: transport, tts, replaceTts: async () => transport, mode: 'flux', epoch: 1, now: () => 0,
+    onAudio: pcm => { audio.push(pcm); firstAudio.release(); }, onPartial() {}, onTurn() {}, onSpeechStart() {}, onGap() {} });
+  const session = voice.createVoiceSession({ descriptor, fence: 1, journal: store.journal, strategy: { kind: 'cascade', model: 'synthetic', voice: 'synthetic', connect: async () => cascade.connection },
+    budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 }, clock: { now: () => 0, utc: () => 0 }, aecQualified: false, stopRenderer() {}, reconcile: async () => true });
+  const media = { rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, renderRate: 24000 };
+  await session.open(); await session.attachMedia(media); await session.acceptTurn({ id: 'input', text: 'hello', source: { kind: 'manual' } });
+  const rendered = voiceRenderer(createBrowserVoiceClient, { onAck: ack => writes.push(session.played(ack)) }); rendered.client.attach({ ...media, generation: 'speech-operation' });
+  const work = cascade.speakAgent(driver, { operationId: 'operation', text: 'hello', signal: new AbortController().signal,
+    recordIntent: async () => { await store.journal.transact(1, state => { state.operations.operation = { id: 'operation', payload: 'hello', status: 'intent', effect: 'unknown', delivery: 'unknown', result: null }; return { state, events: [], value: null }; }); }, onObservation() {}, onText() {} }, { generationId: 'speech-operation', select: () => true, admitClause: async clause => {
+      await store.journal.transact(1, state => ({ state, events: [{ kind: 'voice.speech', data: { messageId: clause.messageId, text: clause.text, start: clause.start, end: clause.end } }], value: null })); return true;
+    } });
+  await firstAudio.promise; const pcm = audio[0];
+  await session.issuePlayback({ ...media, id: 'speech-operation', issued: pcm.length / 2, sourceSamples: pcm.length / 2, providerRate: 24000, offset: 0, status: 'playing', retiredAt: null, uncertain: false, providerItem: null, contentIndex: 0 });
+  assert.equal((await store.journal.read()).generations['speech-operation'].offset, 0, 'provider bytes are not played evidence');
+  assert(rendered.client.enqueue(new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2), 'speech-operation')); rendered.client.finish(); rendered.pump(pcm.length / 2);
+  await Promise.all(writes); assert.equal((await store.journal.read()).generations['speech-operation'].offset, 2400); assert.equal(complete, false);
+  hold.release(); await work; await adapter.close(); await session.close();
+});
+test('Pi-host late iterator failure closes SDK text and records exactly one model boundary', async () => {
+  const first = sdkEvents.length; const observations = [];
+  const adapter = await open(async function* () { yield { kind: 'text', text: 'Provisional! ' }; throw new Error('synthetic failure'); });
+  const result = await adapter.run({ hostOperationId: 'failure', prompt: 'hello', signal: new AbortController().signal, recordIntent: async () => {}, onObservation: e => observations.push(e) });
+  const events = sdkEvents.slice(first); assert.equal(result.kind, 'failed'); assert.equal(events.filter(e => e.type === 'text_end').length, 1);
+  assert.equal(observations.filter(e => e.kind === 'model-boundary').length, 1); assert.equal(observations.filter(e => e.kind === 'tool').length, 0); await adapter.close();
+});
+test('Pi-host empty delta before a tool cannot open an empty SDK text stream', async () => {
+  const first = sdkEvents.length; const adapter = await open(async function* () { yield { kind: 'text', text: '' }; yield { kind: 'tool-call', id: 'call', name: 'unknown', arguments: {} }; });
+  await adapter.run({ hostOperationId: 'empty', prompt: 'hello', signal: new AbortController().signal, recordIntent: async () => {} });
+  assert.equal(sdkEvents.slice(first).filter(e => e.type === 'text_start').length, 0); await adapter.close();
+});

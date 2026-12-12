@@ -17,7 +17,7 @@ test('worklet consumes actual samples, emits final ACK and rejects audio after f
   const context = { AudioWorkletProcessor: class { port = port; }, registerProcessor: (_name, cls) => { Processor = cls; }, sampleRate: 48000, currentTime: 0, Int16Array, Float32Array };
   vm.runInNewContext(readControlledWorklet(new URL('../../dist/voice/browser/worklet.js', import.meta.url)).replace('export {};', ''), context);
   const p = new Processor(); const send = data => port.onmessage({ data });
-  send({ kind: 'attach', identity: { generation: 'g', mediaEpoch: 1 } }); send({ kind: 'audio', generation: 'g', mediaEpoch: 1, pcm: new Int16Array(4800).fill(1000) });
+  send({ kind: 'attach', identity: { mediaEpoch: 1 } }); send({ kind: 'generation', generation: 'g', mediaEpoch: 1 }); send({ kind: 'audio', generation: 'g', mediaEpoch: 1, pcm: new Int16Array(4800).fill(1000) });
   p.process([], [[new Float32Array(2400)]]); assert.equal(messages.find(e => e.kind === 'ack').offset, 2400);
   send({ kind: 'stop' }); send({ kind: 'audio', generation: 'g', mediaEpoch: 1, pcm: new Int16Array(128).fill(1000) });
   const out = new Float32Array(128); p.process([], [[out]]); assert(out.every(n => n === 0)); assert.equal(messages.at(-1).status, 'stopped');

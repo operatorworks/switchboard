@@ -30,41 +30,70 @@ export function createBrowserVoiceClient(options: {
   aecQualified: boolean;
 }) {
   const resampler = new VoiceResampler(options.deviceRate, options.inputRate);
-  let identity: BrowserVoiceIdentity | null = null; let muted = false; let speaking = false; let startSample = 0; let closed = false;
-  let issued = 0; let offset = 0; let epoch = 0; let pendingEnds: number[] = [];
-  const seenGenerations = new Set<string>();
+  type Generation = { identity: BrowserVoiceIdentity; issued: number; offset: number;
+    status: BrowserPlayedAck['status']; retiredAt: number | null };
+  const generations = new Map<string, Generation>(); const seen = new Set<string>();
+  let current: Generation | null = null; let attachment: Omit<BrowserVoiceIdentity, 'generation'> | null = null;
+  let muted = false; let speaking = false; let allowed = false; let startSample = 0;
+  let closedAt: number | null = null; let epoch = 0; let pendingEnds: number[] = [];
+  function prune() {
+    const retired = [...generations.values()].filter(g => g.retiredAt !== null);
+    for (const [index, g] of retired.entries()) if (options.now() - g.retiredAt! > 30000 || index < retired.length - 64) generations.delete(g.identity.generation);
+    if (closedAt !== null && (options.now() - closedAt >= 30000 || [...generations.values()].every(g => g.status !== 'playing'))) {
+      options.port.removeEventListener('message', listener as EventListener);
+    }
+  }
   const listener = (event: MessageEvent) => {
-    const e = event.data;
-    if (e?.kind === 'ack' && identity && e.generation === identity.generation && e.mediaEpoch === identity.mediaEpoch) {
-      if (!Number.isSafeInteger(e.offset) || e.offset < offset || e.offset > issued || !['playing', 'stopped', 'drained'].includes(e.status)) { options.onGap('invalid-worklet-ack'); return; }
-      offset = e.offset; pendingEnds = pendingEnds.filter(end => end > offset); speaking = e.status === 'playing';
-      options.onAck({ ...identity, offset, renderRate: options.deviceRate, status: e.status, evidence: 'sample-rendered', clockDomain: `renderer:${identity.rendererId}`, timestamp: options.now() });
+    const e = event.data; prune();
+    if (e?.kind === 'ack') {
+      const g = generations.get(e.generation);
+      if (!g || e.mediaEpoch !== g.identity.mediaEpoch) return;
+      if (!Number.isSafeInteger(e.offset) || e.offset < 0 || e.offset > g.issued
+        || !['playing', 'stopped', 'drained'].includes(e.status) || (e.status === 'drained' && e.offset !== g.issued)) { options.onGap('invalid-worklet-ack'); return; }
+      g.offset = Math.max(g.offset, e.offset); if (g.status === 'playing') g.status = e.status;
+      if (g === current) { pendingEnds = pendingEnds.filter(end => end > g.offset); speaking = g.status === 'playing' && g.offset < g.issued; }
+      options.onAck({ ...g.identity, offset: g.offset, renderRate: options.deviceRate, status: g.status,
+        evidence: 'sample-rendered', clockDomain: `renderer:${g.identity.rendererId}`, timestamp: options.now() });
+      prune();
     } else if (e?.kind === 'capture' && e.samples instanceof Float32Array) {
-      try { if (!closed && !muted && (options.aecQualified || (!speaking && e.outputActive !== true))) {
+      try { if (closedAt === null && !muted && (options.aecQualified || (!speaking && e.outputActive !== true))) {
         const pcm = resampler.process(e.samples); options.onCapture(pcm, startSample); startSample += pcm.length;
       } } finally { options.port.postMessage({ kind: 'capture-consumed', samples: e.samples.length }); }
     } else if (e?.kind === 'gap') options.onGap('worklet-overflow');
   };
   options.port.addEventListener('message', listener as EventListener); options.port.start();
-  function stop() { speaking = false; options.port.postMessage({ kind: 'stop' }); }
+  function stop() {
+    allowed = false; speaking = false;
+    if (current) options.port.postMessage({ kind: 'stop', generation: current.identity.generation, mediaEpoch: current.identity.mediaEpoch });
+  }
+  function begin(generation: string) {
+    if (closedAt !== null || !attachment || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(generation) || seen.has(generation) || seen.size >= 4096) throw new Error('Invalid or reused renderer generation.');
+    stop(); if (current) current.retiredAt = options.now();
+    current = { identity: { ...attachment, generation }, issued: 0, offset: 0, status: 'playing', retiredAt: null };
+    generations.set(generation, current); seen.add(generation); pendingEnds = []; allowed = true;
+    options.port.postMessage({ kind: 'generation', generation, mediaEpoch: attachment.mediaEpoch }); prune();
+  }
   return {
     attach(next: BrowserVoiceIdentity) {
-      if (closed || !Number.isSafeInteger(next.mediaEpoch) || next.mediaEpoch <= epoch || !Number.isSafeInteger(next.rendererLease) || next.rendererLease < 1
-        || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(next.rendererId) || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(next.generation) || seenGenerations.has(next.generation)) throw new Error('Stale browser voice attachment.');
-      stop(); epoch = next.mediaEpoch; identity = { ...next }; issued = 0; offset = 0; pendingEnds = []; seenGenerations.add(next.generation);
-      if (seenGenerations.size > 4096) throw new Error('Renderer generation limit; start a new session.');
-      options.port.postMessage({ kind: 'attach', identity, aecQualified: options.aecQualified });
+      if (closedAt !== null || !Number.isSafeInteger(next.mediaEpoch) || next.mediaEpoch <= epoch
+        || !Number.isSafeInteger(next.rendererLease) || next.rendererLease < 1 || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(next.rendererId)) throw new Error('Stale browser voice attachment.');
+      stop(); if (current) current.retiredAt = options.now(); current = null;
+      epoch = next.mediaEpoch; attachment = { rendererId: next.rendererId, rendererLease: next.rendererLease, mediaEpoch: epoch };
+      options.port.postMessage({ kind: 'attach', identity: attachment, aecQualified: options.aecQualified }); begin(next.generation);
     },
+    beginGeneration: begin,
     enqueue(pcm: Int16Array, generation: string): boolean {
-      if (closed || !identity || !pcm.length || pendingEnds.length >= 256 || generation !== identity.generation || pcm.length > options.deviceRate * 2 || issued - offset + pcm.length > options.deviceRate * 2) return false;
-      issued += pcm.length; pendingEnds.push(issued); speaking = true;
-      options.port.postMessage({ kind: 'audio', generation, mediaEpoch: identity.mediaEpoch, pcm: pcm.slice() }); return true;
+      if (closedAt !== null || !allowed || !current || !pcm.length || pendingEnds.length >= 256 || generation !== current.identity.generation
+        || pcm.length > options.deviceRate * 2 || current.issued - current.offset + pcm.length > options.deviceRate * 2) return false;
+      current.issued += pcm.length; pendingEnds.push(current.issued); speaking = true;
+      options.port.postMessage({ kind: 'audio', generation, mediaEpoch: current.identity.mediaEpoch, pcm: pcm.slice() }); return true;
     },
-    finish() { options.port.postMessage({ kind: 'finish' }); },
+    finish() { if (current) options.port.postMessage({ kind: 'finish', generation: current.identity.generation, mediaEpoch: current.identity.mediaEpoch }); },
     interrupt: stop,
     mute(value: boolean) { muted = value; options.port.postMessage({ kind: 'mute', value }); },
-    disconnect() { stop(); identity = null; },
-    close() { stop(); closed = true; options.port.removeEventListener('message', listener as EventListener); identity = null; },
+    disconnect() { stop(); if (current) current.retiredAt = options.now(); current = null; attachment = null; },
+    close() { stop(); if (current) current.retiredAt = options.now(); current = null; attachment = null; closedAt = options.now(); },
+    tick: prune,
   };
 }
 /** Request AEC; callers inspect actual track settings and keep half duplex until profile qualification. */
@@ -100,9 +129,10 @@ export async function connectRealtimeWebRtc(options: {
     if (!answer.startsWith('v=0') || answer.length > 100000) throw new Error('Invalid WebRTC answer.');
     await peer.setRemoteDescription({ type: 'answer', sdp: answer });
   } catch (error) { output.stop(); channel.close(); peer.close(); throw error; }
+  let explicitlyMuted = false;
   return {
-    gateMicrophone(muted: boolean) { for (const track of options.microphone.getAudioTracks()) track.enabled = !muted; },
-    interrupt() { output.stop(); for (const track of options.microphone.getAudioTracks()) track.enabled = true; },
+    gateMicrophone(muted: boolean) { explicitlyMuted = muted; for (const track of options.microphone.getAudioTracks()) track.enabled = !muted; },
+    interrupt() { output.stop(); for (const track of options.microphone.getAudioTracks()) track.enabled = !explicitlyMuted; },
     close() { output.stop(); channel.close(); peer.close(); },
   };
 }

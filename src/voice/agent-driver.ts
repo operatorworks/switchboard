@@ -27,16 +27,17 @@ export function createAgentDriver<Result>(options: {
   maxTextBytes?: number;
 }): AgentDriver<Result> {
   const max = integer(options.maxTextBytes ?? 100000, 1);
-  let busy = false;
-  return {
+  let busy = false; let effectObserved = false;
+  const driver: AgentDriver<Result> = {
     capabilities: Object.freeze({ ...options.capabilities }),
     async run(input) {
       identifier(input.operationId);
       if (busy) throw new Error('Agent execution lane occupied.');
-      busy = true;
+      busy = true; effectObserved = false;
       const texts = new Map<string, { text: string; revision: number }>(); let bytes = 0;
       try {
         return await options.execute(input, (event: RunObservation) => {
+          if (event.kind === 'tool') effectObserved = true;
           if (event.kind === 'text') {
             identifier(event.messageId);
             const prior = texts.get(event.messageId) ?? { text: '', revision: 0 };
@@ -53,9 +54,17 @@ export function createAgentDriver<Result>(options: {
       } finally { busy = false; }
     },
     async interruptSpeech() {
-      if (options.capabilities.speechInterruptSafety === 'qualified-replaceable' && options.capabilities.effectVisibility === 'observed') await options.interrupt?.();
+      if (busy && !effectObserved && options.capabilities.speechInterruptSafety === 'qualified-replaceable' && options.capabilities.effectVisibility === 'observed') await options.interrupt?.();
     },
   };
+  let pending = 0; let tail: Promise<unknown> = Promise.resolve();
+  return { ...driver, run(input) {
+    identifier(input.operationId);
+    if (typeof input.text !== 'string' || new TextEncoder().encode(input.text).length > max || pending >= 2) return Promise.reject(new Error('Agent lane overflow.'));
+    const captured = { ...input }; pending++;
+    const work = tail.then(() => driver.run(captured)).finally(() => { pending--; });
+    tail = work.catch(() => {}); return work;
+  } };
 }
 /** Host adapter keeps its recordIntent, continuation batches, error/effect/delivery and native binding intact. */
 export function createHostAgentDriver(adapter: HostAdapter, capabilities: AgentVoiceCapabilities): AgentDriver<HostSegmentResult> {

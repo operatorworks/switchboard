@@ -35,3 +35,6 @@ export function canonical(value: VoiceJson): string {
   }
   return JSON.stringify(sort(copy));
 }
+/** Expected admission rejection, distinct from a failed store or lost owner lease. */
+export class VoiceAdmissionError extends Error {}
+export class VoiceLeaseLostError extends Error {}

@@ -1,4 +1,4 @@
-import type { PlaybackGeneration, PlayedAck, VoiceState } from './contracts.js';
+import type { PlaybackGeneration, PlayedAck, VoiceState, VoiceCommit } from './contracts.js';
 import { integer, identifier } from './validation.js';
 export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): PlaybackGeneration {
   identifier(ack.generation); identifier(ack.rendererId); identifier(ack.clockDomain);
@@ -32,4 +32,19 @@ export function heardSpan(generation: PlaybackGeneration, endSample: number, ali
 export function providerCutoff(g: PlaybackGeneration): number {
   // A generation must have a host-verified monotonic linear resampling map.
   return Math.floor(Math.min(g.sourceSamples, g.offset * g.providerRate / g.renderRate) * 1000 / g.providerRate);
+}
+
+/** Pure ACK transaction shared by real host journals and controlled stores. */
+export function applyVoicePlayedAck(state: VoiceState, ack: PlayedAck, now: number): VoiceCommit<PlaybackGeneration> {
+  state.lastHostTime = Math.max(state.lastHostTime, now);
+  const previous = state.generations[ack.generation]?.offset ?? 0;
+  const generation = mergePlayedAck(state, ack, now);
+  state.generations[generation.id] = generation;
+  if (generation.retiredAt !== null) state.retiredEvidence[generation.id] = { offset: generation.offset, renderRate: generation.renderRate, uncertain: generation.uncertain };
+  state.speaking = Object.values(state.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset > 0 && g.offset < g.issued);
+  const settings = state.settings as { aecQualified?: boolean } | null;
+  const scheduled = Object.values(state.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued);
+  state.listening = !state.muted && state.connection === 'ready' && (settings?.aecQualified === true || !scheduled);
+  if (generation.retiredAt === null && generation.offset > previous) state.lastActivityAt = now;
+  return { state, events: [{ kind: 'voice.playback', data: { generation: generation.id, offset: generation.offset, status: generation.status, uncertain: generation.uncertain } }], value: generation };
 }

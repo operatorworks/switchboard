@@ -16,11 +16,12 @@ test('45 minute ACK workload stays under journal cap with atomic mid-stream comp
     await store.journal.mergePlayedAck(1, { rendererId: 'r', rendererLease: 1, mediaEpoch: 1, renderRate: 24000, generation: 'g', offset: tick * 2400, status: tick === 27000 ? 'drained' : 'playing', evidence: 'sample-rendered', clockDomain: 'renderer', timestamp: tick * 100 }, tick * 100);
     if (tick % 100 === 0) await store.compact();
   }
-  const replay = await store.journal.replay(0, 100); assert.equal(replay.snapshot.generations.g.offset, 64800000);
+  const replay = await store.journal.replay(0, 100); assert.equal(replay.snapshot.playback.g.offset, 64800000);
   assert.deepEqual(replay.snapshot.materialized, initial.materialized); assert((await store.export()).length < 100000);
 });
 test('synthetic signal hashes are stable and carry no recorded speech', () => {
   const manifest = JSON.parse(readFileSync(new URL('./fixtures/signals.json', import.meta.url), 'utf8'));
+  assert.notEqual(manifest.sha256.echo, manifest.sha256['two-tone']);
   for (const [kind, hash] of Object.entries(manifest.sha256)) assert.equal(createHash('sha256').update(syntheticPcm(kind, 24000, 2400)).digest('hex'), hash);
 });
 test('telemetry rejects content and latency preserves clock uncertainty', () => {

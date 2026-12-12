@@ -1,106 +1,123 @@
-import type { MediaAttachment, PlayedAck, PlaybackGeneration, VoiceCommand, VoiceDescriptor, VoiceOperation, VoiceProviderConnection, VoiceSessionOptions, VoiceState } from './contracts.js';
-import { boundedJson, canonical, identifier, integer } from './validation.js';
-import { retirePlayback } from './playback.js';
-import { VoiceRecovery } from './recovery.js';
+import type { MediaAttachment, PlayedAck, PlaybackGeneration, VoiceCommand, VoiceDescriptor, VoiceOperation, VoiceProviderConnection, VoiceSessionOptions, VoiceState, VoiceCommit } from './contracts.js';
+import { boundedJson, canonical, identifier, integer, VoiceAdmissionError, VoiceLeaseLostError } from './validation.js';
+import { retirePlayback, providerCutoff } from './playback.js';
+import { withVoiceDeadline } from './recovery.js';
 
 export function initialVoiceState(descriptor: VoiceDescriptor, fence: number, now: number): VoiceState {
   for (const value of Object.values(descriptor)) identifier(value);
   integer(fence, 1); integer(now);
   return { schema: 1, descriptor: boundedJson(descriptor), fence, version: 0, sequence: 0,
     connection: 'opening', listening: false, speaking: false, backendWorking: false, muted: false,
-    startedAt: now, lastActivityAt: now, reconnectExpiresAt: null, media: null, providerEpoch: 1, mediaEpochHighWater: 0, rendererLeaseHighWater: 0,
-    settings: null, generationIds: [], retiredEvidence: {},
+    startedAt: now, lastActivityAt: now, lastHostTime: now, reconnectExpiresAt: null, reconnectAttempts: 0, media: null, providerEpoch: 1, mediaEpochHighWater: 0, rendererLeaseHighWater: 0,
+    settings: null, providerState: null, generationIds: [], retiredEvidence: {},
     operations: {}, generations: {}, acceptedTurns: {}, pending: [], materialized: null };
 }
 /** One local writer; cross-process ordering and durability are supplied by the qualified host journal. */
 export function createVoiceSession(options: VoiceSessionOptions) {
   const { journal, clock, fence } = options;
+  const bootWall = clock.utc(); const bootMono = clock.now(); integer(bootWall);
+  const utcNow = () => {
+    const time = Math.max(clock.utc(), bootWall + Math.max(0, clock.now() - bootMono));
+    if (!Number.isFinite(time)) throw new Error('Invalid host clock.');
+    return time;
+  };
   const descriptor = boundedJson(options.descriptor);
-  const settings = boundedJson({ strategy: options.strategy.kind, model: options.strategy.model, voice: options.strategy.voice, budgets: { ...options.budgets }, aecQualified: options.aecQualified });
+  const budgets = boundedJson(options.budgets); const aecQualified = options.aecQualified;
+  const connectProvider = options.strategy.connect.bind(options.strategy);
+  const settings = boundedJson({ strategy: options.strategy.kind, model: options.strategy.model, voice: options.strategy.voice, budgets: { ...budgets }, aecQualified: aecQualified });
   for (const value of Object.values(descriptor)) identifier(value);
   integer(fence, 1);
-  for (const value of Object.values(options.budgets)) if (!Number.isFinite(value) || value <= 0) throw new TypeError('Finite positive voice budgets and retention are required.');
+  for (const value of Object.values(budgets)) if (!Number.isFinite(value) || value <= 0) throw new TypeError('Finite positive voice budgets and retention are required.');
   if (!options.strategy.model || !options.strategy.voice || !['cascade', 'speech-to-speech'].includes(options.strategy.kind)) throw new TypeError('Explicit voice strategy/model/voice required.');
   let provider: VoiceProviderConnection | undefined;
   let chain: Promise<unknown> = Promise.resolve();
-  let recovery: VoiceRecovery | undefined;
-  let blocked = false;
+  let blocked = false; let captureStamp = 0; let captureBytes = 0; let captureTail: Promise<unknown> = Promise.resolve();
+  async function transact<T>(reduce: (state: VoiceState) => VoiceCommit<T>): Promise<T> {
+    try { return await journal.transact(fence, reduce); }
+    catch (error) { if (!(error instanceof VoiceAdmissionError)) { blocked = true; options.stopRenderer(); } throw error; }
+  }
   const serialize = <T>(work: () => Promise<T>): Promise<T> => {
     const next = chain.then(work); chain = next.catch(() => {}); return next;
   };
   async function change(kind: string, mutate: (s: VoiceState) => void): Promise<void> {
     try {
-      await journal.transact(fence, s => {
+      await transact(s => {
         if (s.schema !== 1 || canonical(s.descriptor as unknown as import('./contracts.js').VoiceJson) !== canonical(descriptor as unknown as import('./contracts.js').VoiceJson)) throw new Error('Voice descriptor mismatch.');
-        mutate(s); s.version++;
+        mutate(s); s.lastHostTime = Math.max(s.lastHostTime, utcNow()); s.version++;
         return { state: s, events: [{ kind, data: { connection: s.connection, listening: s.listening, speaking: s.speaking, backendWorking: s.backendWorking } }], value: undefined };
       });
-    } catch (error) { blocked = true; options.stopRenderer(); throw error; }
+    } catch (error) { if (!(error instanceof VoiceAdmissionError)) { blocked = true; options.stopRenderer(); } throw error; }
   }
   async function connect(): Promise<void> {
     if (provider) throw new Error('Voice provider is already attached.');
     if (blocked) throw new Error('Journal reconciliation required.');
     const state = await journal.read();
-    if (state.fence !== fence || clock.utc() >= state.startedAt + 2700000) throw new Error('Voice ownership or deadline expired.');
+    if (!Number.isFinite(state.lastHostTime) || utcNow() < state.lastHostTime || state.fence !== fence || (utcNow() >= state.startedAt + 2700000 || (state.reconnectExpiresAt !== null && utcNow() >= state.reconnectExpiresAt))) throw new Error('Voice ownership or deadline expired.');
+    if (state.reconnectExpiresAt !== null && state.reconnectAttempts >= 8) throw new VoiceAdmissionError('Automatic recovery exhausted.');
     if (!await options.reconcile(state)) throw new Error('Voice reconciliation pending.');
     await change('voice.session', s => {
       if (s.settings !== null && canonical(s.settings) !== canonical(settings)) throw new Error('Stored voice settings mismatch; open a new logical session.');
-      s.settings = settings; s.connection = 'opening';
+      s.settings = settings; s.connection = 'opening'; if (s.reconnectExpiresAt !== null) s.reconnectAttempts++;
     });
-    const next = await options.strategy.connect();
+    const next = await connectProvider();
     try { await next.attach(); await change('voice.session', s => { s.connection = 'ready'; s.reconnectExpiresAt = null; s.listening = !s.muted; }); }
     catch (error) { await next.close(); throw error; }
     provider = next;
   }
   async function shutdown(reason: string): Promise<void> {
-    recovery?.stop(); options.stopRenderer();
-    try { await change('voice.session', s => { retirePlayback(s, clock.utc()); s.connection = 'closed'; s.listening = false; s.media = null; }); }
+    if ((await journal.read()).connection === 'closed') return;
+    captureStamp++; options.stopRenderer();
+    try { await change('voice.session', s => { retirePlayback(s, utcNow()); s.connection = 'closed'; s.listening = false; s.media = null; s.providerEpoch++; }); }
     finally { const prior = provider; provider = undefined; await prior?.close(); }
     void reason;
   }
   async function command(raw: VoiceCommand): Promise<VoiceOperation> {
     const command = boundedJson(raw, 8192);
     identifier(command.operationId); integer(command.fence, 1); integer(command.version);
-    if (command.fence !== fence) throw new Error('Stale voice control fence.');
+    if (command.fence !== fence) throw new VoiceAdmissionError('Stale voice control fence.');
     const payload = canonical(Object.fromEntries(Object.entries(command).filter(([key]) => key !== 'version')));
-    const admission = await journal.transact(fence, s => {
+    const admission = await transact(s => {
       const existing = s.operations[command.operationId];
       if (existing) {
-        if (existing.payload !== payload) throw new Error('Voice operation payload changed.');
-        return { state: s, events: [], value: { fresh: false, operation: existing } };
+        if (existing.payload !== payload) throw new VoiceAdmissionError('Voice operation payload changed.');
+        return { state: s, events: [], value: { fresh: false, operation: existing, playback: [] as PlaybackGeneration[] } };
       }
-      if (blocked || s.version !== command.version || s.connection !== 'ready') throw new Error('Voice control precondition rejected.');
+      if (blocked || s.version !== command.version || s.connection !== 'ready') throw new VoiceAdmissionError('Voice control precondition rejected.');
       const capability = command.kind === 'commit-input' ? provider?.capabilities.commitInput
         : command.kind === 'interrupt-speech' ? provider?.capabilities.clear : undefined;
-      if (capability && !capability.available) throw new Error('Unsupported voice control.');
-      if (!['mute', 'commit-input', 'interrupt-speech', 'request-task-cancel', 'finish'].includes(command.kind)) throw new Error('Unsupported voice control.');
-      if (command.kind === 'request-task-cancel' && !options.requestTaskCancel) throw new Error('Task cancellation unsupported.');
-      if (command.kind === 'mute' && typeof command.muted !== 'boolean') throw new TypeError('Invalid mute.');
+      if (capability && !capability.available) throw new VoiceAdmissionError('Unsupported voice control.');
+      if (!['mute', 'commit-input', 'interrupt-speech', 'request-task-cancel', 'finish'].includes(command.kind)) throw new VoiceAdmissionError('Unsupported voice control.');
+      if (command.kind === 'request-task-cancel' && !options.requestTaskCancel) throw new VoiceAdmissionError('Task cancellation unsupported.');
+      if (command.kind === 'mute' && typeof command.muted !== 'boolean') throw new VoiceAdmissionError('Invalid mute.');
       if (command.kind === 'request-task-cancel') identifier(command.taskRef);
       const op: VoiceOperation = { id: command.operationId, payload, status: 'intent', effect: 'unknown', delivery: 'unknown', result: null };
       s.operations[op.id] = op; s.version++;
-      if (command.kind === 'interrupt-speech' || command.kind === 'finish') retirePlayback(s, clock.utc());
-      return { state: s, events: [{ kind: 'voice.operation', data: { id: op.id, status: 'intent' } }], value: { fresh: true, operation: op } };
+      const playback = Object.values(s.generations).filter(g => g.retiredAt === null && g.providerItem !== null);
+      if (command.kind === 'interrupt-speech' || command.kind === 'finish') retirePlayback(s, utcNow());
+      return { state: s, events: [{ kind: 'voice.operation', data: { id: op.id, status: 'intent' } }], value: { fresh: true, operation: op, playback } };
     });
     // Intent-only/unknown replay never crosses an effect boundary again.
     if (!admission.fresh) return admission.operation;
     let result: import('./contracts.js').VoiceJson = null;
     let status: VoiceOperation['status'] = 'accepted';
     try {
-      if (command.kind === 'mute') await change('voice.media', s => { s.muted = command.muted; s.listening = !command.muted && (options.aecQualified || !s.speaking); });
+      if (command.kind === 'mute') await change('voice.media', s => { s.muted = command.muted; s.listening = !command.muted && (aecQualified || !s.speaking); });
       else if (command.kind === 'commit-input') await provider!.commitInput();
       else if (command.kind === 'interrupt-speech') {
         options.stopRenderer(); await provider!.clear();
+        if (provider!.capabilities.truncate.available) for (const generation of admission.playback) {
+          await provider!.truncate(generation.providerItem!, generation.contentIndex, providerCutoff(generation));
+        }
       } else if (command.kind === 'request-task-cancel') result = boundedJson(await options.requestTaskCancel!(command.taskRef));
       else await shutdown('finish');
     } catch { status = 'outcome-unknown'; }
     try {
-      return await journal.transact(fence, s => {
+      return await transact(s => {
         const op = s.operations[command.operationId]!;
         op.status = status; op.effect = status === 'accepted' ? 'complete' : 'unknown'; op.result = result; s.version++;
         return { state: s, events: [{ kind: 'voice.operation', data: { id: op.id, status: op.status } }], value: op };
       });
-    } catch (error) { blocked = true; options.stopRenderer(); throw error; }
+    } catch (error) { if (!(error instanceof VoiceAdmissionError)) { blocked = true; options.stopRenderer(); } throw error; }
   }
   return {
     open: () => serialize(connect),
@@ -108,59 +125,94 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     attachMedia: (raw: MediaAttachment) => serialize(async () => {
       const media = boundedJson(raw); identifier(media.rendererId); integer(media.rendererLease, 1); integer(media.mediaEpoch, 1); integer(media.renderRate, 8000, 192000);
       await change('voice.media', s => {
-        if (s.connection !== 'ready' || (media.mediaEpoch <= s.mediaEpochHighWater || media.rendererLease <= s.rendererLeaseHighWater)) throw new Error('Stale media attachment.');
-        retirePlayback(s, clock.utc()); s.media = media; s.mediaEpochHighWater = media.mediaEpoch; s.rendererLeaseHighWater = media.rendererLease;
-      });
+        if (s.connection !== 'ready' || (media.mediaEpoch <= s.mediaEpochHighWater || media.rendererLease <= s.rendererLeaseHighWater)) throw new VoiceAdmissionError('Stale media attachment.');
+        retirePlayback(s, utcNow()); s.media = media; s.mediaEpochHighWater = media.mediaEpoch; s.rendererLeaseHighWater = media.rendererLease;
+      }); captureStamp++;
     }),
-    capture: (pcm: Uint8Array) => serialize(async () => {
-      const s = await journal.read();
-      if (blocked || s.fence !== fence || s.connection !== 'ready' || !s.media || s.muted
-        || (!options.aecQualified && s.speaking)) return false;
-      if (pcm.length % 2 || pcm.length > options.budgets.captureMs * 48) throw new Error('Capture exceeds negotiated bounds.');
-      await provider!.capture(pcm.slice()); return true;
-    }),
+    capture: (raw: Uint8Array): Promise<boolean> => {
+      if (raw.length % 2 || raw.length > budgets.captureMs * 48 || captureBytes + raw.length > budgets.captureMs * 48) return Promise.resolve(false);
+      const stamp = captureStamp; const capturedAt = clock.now(); const pcm = raw.slice(); captureBytes += pcm.length;
+      const work = captureTail.then(async () => {
+        const s = await journal.read();
+        if (clock.now() - capturedAt > budgets.captureMs || stamp !== captureStamp || blocked || s.fence !== fence || s.connection !== 'ready' || !s.media || s.muted
+          || (!aecQualified && Object.values(s.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued))) return false;
+        const current = provider; if (!current) return false;
+        try {
+          await withVoiceDeadline(current.capture(pcm), 2000, clock.schedule);
+          return true;
+        } catch (error) { blocked = true; options.stopRenderer(); throw error; }
+      }).finally(() => { captureBytes -= pcm.length; });
+      captureTail = work.catch(() => {}); return work;
+    },
     issuePlayback: (raw: PlaybackGeneration) => serialize(async () => {
       const g = boundedJson(raw); identifier(g.id); integer(g.issued); integer(g.sourceSamples); integer(g.providerRate, 8000, 192000);
       await change('voice.playback', s => {
         const media = s.media;
         if (blocked || !media || s.connection !== 'ready' || g.offset !== 0 || g.retiredAt !== null || g.status !== 'playing'
           || g.rendererId !== media.rendererId || g.rendererLease !== media.rendererLease || g.mediaEpoch !== media.mediaEpoch || g.renderRate !== media.renderRate
-          || s.generationIds.includes(g.id) || s.generationIds.length >= 4096 || g.issued / g.renderRate * 1000 > options.budgets.hostAudioMs) throw new Error('Playback admission rejected.');
-        s.generations[g.id] = g; s.generationIds.push(g.id); s.speaking = true; s.listening = options.aecQualified && !s.muted;
+          || s.generationIds.includes(g.id) || s.generationIds.length >= 4096 || g.issued / g.renderRate * 1000 > budgets.hostAudioMs) throw new VoiceAdmissionError('Playback admission rejected.');
+        s.generations[g.id] = g; s.generationIds.push(g.id); s.speaking = true; s.listening = aecQualified && !s.muted;
       });
     }),
-    played: (raw: PlayedAck) => serialize(async () => {
-      try { return await journal.mergePlayedAck(fence, boundedJson(raw), clock.utc()); }
-      catch (error) { options.stopRenderer(); throw error; }
-    }),
-    acceptTurn: (id: string, text: string) => serialize(async () => {
-      identifier(id); if (typeof text !== 'string' || text.length > options.budgets.textBytes) throw new TypeError('Turn exceeds bounds.');
-      return journal.transact(fence, s => {
+    advancePlayback: (id: string, samples: number, sourceSamples: number) => serialize(() => change('voice.playback', s => {
+      const g = s.generations[identifier(id)]; integer(samples, 1); integer(sourceSamples, 1);
+      if (!g || g.retiredAt !== null || g.status !== 'playing' || !s.media || g.mediaEpoch !== s.media.mediaEpoch
+        || (g.issued + samples - g.offset) / g.renderRate * 1000 > budgets.hostAudioMs) throw new VoiceAdmissionError('Issued range rejected.');
+      g.issued = integer(g.issued + samples); g.sourceSamples = integer(g.sourceSamples + sourceSamples);
+    })),
+    played: async (raw: PlayedAck) => {
+      try { return await journal.mergePlayedAck(fence, boundedJson(raw), utcNow()); }
+      catch (error) { if (error instanceof VoiceLeaseLostError) { blocked = true; options.stopRenderer(); } throw error; }
+    },
+    acceptTurn: (input: { id: string; text: string; source: { kind: 'provider'; epoch: number } | { kind: 'manual' } }) => serialize(async () => {
+      const { id, text, source } = boundedJson(input); identifier(id);
+      if (!source || (source.kind !== 'manual' && source.kind !== 'provider')) throw new VoiceAdmissionError('Input source required.');
+      if (source.kind === 'provider') integer(source.epoch, 1); if (typeof text !== 'string' || text.length > budgets.textBytes) throw new TypeError('Turn exceeds bounds.');
+      return transact(s => {
+        if (source.kind === 'provider' && source.epoch !== s.providerEpoch) throw new VoiceAdmissionError('Stale input provider epoch.');
         if (Object.hasOwn(s.acceptedTurns, id)) {
-          if (s.acceptedTurns[id] !== text) throw new Error('Changed accepted turn.');
+          if (s.acceptedTurns[id] !== text) throw new VoiceAdmissionError('Changed accepted turn.');
           return { state: s, events: [], value: 'duplicate' as const };
         }
         if (blocked || s.connection !== 'ready' || s.pending.length >= 2) return { state: s, events: [{ kind: 'voice.gap', data: { turn: id, reason: 'overflow' } }], value: 'overflow' as const };
-        s.acceptedTurns[id] = text; s.pending.push(id); s.backendWorking = true; s.lastActivityAt = clock.utc(); s.version++;
-        return { state: s, events: [{ kind: 'voice.input', data: { turn: id, text } }], value: 'accepted' as const };
+        s.acceptedTurns[id] = text; s.pending.push(id); s.backendWorking = true; s.lastActivityAt = utcNow(); s.version++;
+        return { state: s, events: [{ kind: 'voice.input', data: { turn: id, text, source } }], value: 'accepted' as const };
       });
     }),
     settleTurn: (id: string) => serialize(() => change('voice.task', s => { s.pending = s.pending.filter(x => x !== id); s.backendWorking = s.pending.length > 0; })),
-    observe: (after: number, limit = 256) => journal.replay(integer(after), integer(limit, 1, 1024)),
-    transportLost: () => serialize(async () => {
+    observe: async (after: number, limit = 256) => {
+      const replay = await journal.replay(integer(after), integer(limit, 1, 1024));
+      const snapshot = replay.snapshot;
+      return boundedJson({ snapshot: snapshot ? { schema: snapshot.schema, sequence: snapshot.sequence, materialized: snapshot.materialized, playback: snapshot.playback } : null, envelopes: replay.envelopes }, budgets.journalBytes);
+    },
+    transportLost: (sourceEpoch: number) => serialize(async () => {
+      const current = await journal.read(); integer(sourceEpoch, 1);
+      if (current.connection !== 'ready' || sourceEpoch !== current.providerEpoch) return;
+      captureStamp++;
       options.stopRenderer(); const prior = provider; provider = undefined; await prior?.close();
-      await change('voice.gap', s => { retirePlayback(s, clock.utc()); s.connection = 'reconnecting'; s.listening = false;
-        s.reconnectExpiresAt ??= clock.utc() + 30000; s.media = null; s.providerEpoch++; });
-      const s = await journal.read(); recovery = new VoiceRecovery(s.reconnectExpiresAt!, () => 0.5);
+      await change('voice.gap', s => { retirePlayback(s, utcNow()); s.connection = 'reconnecting'; s.listening = false;
+        s.reconnectExpiresAt = utcNow() + 30000; s.reconnectAttempts = 0; s.media = null; s.providerEpoch++; });
     }),
-    nextRetry: () => recovery?.next(clock.utc()) ?? null,
-    resume: () => serialize(async () => { const s = await journal.read();
-      if (s.connection === 'failed' || clock.utc() >= s.startedAt + 2700000) throw new Error('Logical voice session expired.');
-      if (s.connection === 'reconnecting' && clock.utc() >= (s.reconnectExpiresAt ?? 0)) throw new Error('Automatic reconnect grace expired.');
-      blocked = false; await connect();
+    nextRetry: async () => {
+      const state = await journal.read();
+      if (!['reconnecting', 'opening'].includes(state.connection) || state.reconnectExpiresAt === null || state.reconnectAttempts >= 8) return null;
+      const delay = Math.min(5000, 250 * 2 ** state.reconnectAttempts);
+      return utcNow() + delay < state.reconnectExpiresAt ? delay : null;
+    },
+    resume: (trigger: 'manual' | 'automatic') => serialize(async () => { const s = await journal.read();
+      if (trigger !== 'manual' && trigger !== 'automatic') throw new VoiceAdmissionError('Explicit resume trigger required.');
+      if (trigger === 'automatic' && s.connection === 'closed') throw new VoiceAdmissionError('Intentional close requires manual Resume.');
+      if (s.connection === 'ready' && provider && !blocked) return;
+      if (s.connection === 'failed' || utcNow() >= s.startedAt + 2700000) throw new Error('Logical voice session expired.');
+      if (trigger === 'automatic' && s.reconnectExpiresAt !== null && utcNow() >= s.reconnectExpiresAt) throw new Error('Automatic reconnect grace expired.');
+      if (blocked && provider) { captureStamp++; await provider.close(); provider = undefined; }
+      blocked = false;
+      if (trigger === 'manual') await change('voice.resumed', state => { state.lastActivityAt = utcNow(); state.reconnectExpiresAt = utcNow() + 30000; state.reconnectAttempts = 0; });
+      await connect();
+      if (s.connection === 'closed') await change('voice.resumed', state => { state.lastActivityAt = utcNow(); });
     }),
     tick: () => serialize(async () => { const s = await journal.read();
-      if (clock.utc() >= s.startedAt + 2700000 || clock.utc() >= s.lastActivityAt + 300000) await shutdown('deadline');
+      if (utcNow() >= s.startedAt + 2700000 || utcNow() >= s.lastActivityAt + 300000) await shutdown('deadline');
     }),
     close: () => serialize(() => shutdown('close')),
   };

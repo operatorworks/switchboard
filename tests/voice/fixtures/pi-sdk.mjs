@@ -1,4 +1,5 @@
 // Controlled SDK stand-in: drives the real Pi-host runtime, no native SDK loads or inference.
+export const sdkEvents = [];
 export const PI_AI_VERSION = '1.5.2';
 export class InMemoryCredentialStore {}
 export class InMemoryModelsStore {}
@@ -7,7 +8,7 @@ export function validateToolArguments(definition, call) {
 }
 export class AssistantMessageEventStream {
   events = []; waiter = null; ended = false;
-  push(event) { this.events.push(structuredClone(event)); if (event.type === 'done' || event.type === 'error') this.ended = true; this.waiter?.(); this.waiter = null; }
+  push(event) { sdkEvents.push(structuredClone(event)); this.events.push(structuredClone(event)); if (event.type === 'done' || event.type === 'error') this.ended = true; this.waiter?.(); this.waiter = null; }
   async *[Symbol.asyncIterator]() {
     while (true) {
       if (this.events.length) { yield this.events.shift(); continue; }

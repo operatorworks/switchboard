@@ -18,8 +18,9 @@ export function createSpeechParser(messageId: string, revision: number, omission
       }
       // Periods require a following whitespace and uppercase next sentence, or final completion.
       // This intentionally withholds ambiguous abbreviations/numbers and trailing partial tokens.
-      const match = /[!?](?=\s)|\.(?=\s+[A-Z])/u.exec(pending);
-      const count = match ? match.index + 1 : final ? pending.length : newline >= 0 ? newline + 1 : 0;
+      const region = newline < 0 ? pending : pending.slice(0, newline + 1);
+      const match = /[!?](?=\s)|\.(?=\s+[A-Z])/u.exec(region);
+      const count = match ? match.index + 1 : final && newline < 0 ? pending.length : newline >= 0 ? newline + 1 : 0;
       if (!count) break;
       const raw = pending.slice(0, count); const text = raw.trim();
       const start = offset + raw.indexOf(text);
