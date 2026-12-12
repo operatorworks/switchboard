@@ -1,0 +1,34 @@
+import type { PlaybackGeneration, PlayedAck, VoiceState } from './contracts.js';
+import { integer, identifier } from './validation.js';
+export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): PlaybackGeneration {
+  identifier(ack.generation); identifier(ack.rendererId); identifier(ack.clockDomain);
+  integer(ack.offset); integer(ack.mediaEpoch, 1); integer(ack.rendererLease, 1); integer(ack.renderRate, 8000, 192000);
+  if (!Number.isFinite(ack.timestamp) || ack.timestamp < 0 || ack.evidence !== 'sample-rendered'
+    || !['playing', 'stopped', 'drained'].includes(ack.status)) throw new TypeError('Invalid played ACK.');
+  const g = state.generations[ack.generation];
+  if (!g || (g.retiredAt !== null && now - g.retiredAt > 30000)
+    || g.rendererId !== ack.rendererId || g.rendererLease !== ack.rendererLease || g.mediaEpoch !== ack.mediaEpoch
+    || g.renderRate !== ack.renderRate || ack.offset > g.issued || (ack.status === 'drained' && ack.offset !== g.issued)) {
+    throw new Error('Played ACK identity or range rejected.');
+  }
+  const uncertain = g.uncertain || (g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset);
+  return { ...g, offset: Math.max(g.offset, ack.offset), uncertain,
+    status: g.status === 'playing' ? ack.status : g.status };
+}
+export function retirePlayback(state: VoiceState, now: number): void {
+  for (const g of Object.values(state.generations)) if (g.retiredAt === null) {
+    g.retiredAt = now; g.uncertain = g.offset < g.issued || g.uncertain;
+  }
+  const retired = Object.values(state.generations).filter(g => g.retiredAt !== null).sort((a, b) => a.retiredAt! - b.retiredAt!);
+  for (const g of retired.slice(0, Math.max(0, retired.length - 64))) delete state.generations[g.id];
+  state.speaking = false;
+}
+/** Only fully aligned spans can become words in the heard view. */
+export function heardSpan(generation: PlaybackGeneration, endSample: number, alignmentQualified: boolean): 'heard' | 'unknown' {
+  integer(endSample, 1);
+  return alignmentQualified && generation.offset >= endSample ? 'heard' : 'unknown';
+}
+export function providerCutoff(g: PlaybackGeneration): number {
+  // A generation must have a host-verified monotonic linear resampling map.
+  return Math.floor(Math.min(g.sourceSamples, g.offset * g.providerRate / g.renderRate) * 1000 / g.providerRate);
+}

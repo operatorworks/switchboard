@@ -11,3 +11,4 @@ export type {
   QualificationCounts, QualificationEvent, QualificationFactory, QualificationFixture, QualificationRequest,
   QualificationResult, QualificationSubmitError, RecordIntent, RecoverableSnapshot,
 } from './types.js';
+export { createVoiceTestJournal, syntheticPcm } from './voice.js';
