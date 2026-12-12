@@ -124,7 +124,8 @@
     "verify:observability:datadog": "node scripts/verify-observability-datadog.mjs",
     "qualify:codex-host-direct": "node scripts/qualify-codex-host-direct.mjs",
     "build:browser": "tsc -p tsconfig.browser.json",
-    "check:browser": "tsc -p tsconfig.browser.json --noEmit"
+    "check:browser": "tsc -p tsconfig.browser.json --noEmit",
+    "test:live:voice": "node --test tests/live/voice.mjs"
   },
   "devDependencies": {
     "@ag-ui/core": "https://raw.githubusercontent.com/mattsp1290/agentui/661216eab627be33067951ffad7a1691127a80fe/vendor/ag-ui/ed2c1d5b63299d3f08676a1418cc2640bbe55fd1/ag-ui-core-1.0.4.tgz",
@@ -144,6 +145,7 @@
     "ajv": "8.20.0",
     "oxlint": "1.93.0",
     "typescript": "7.0.2",
+    "ws": "8.23.0",
     "zod": "4.6.7"
   },
   "peerDependencies": {

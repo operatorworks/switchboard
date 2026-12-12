@@ -63,3 +63,32 @@ git ls-remote origin refs/heads/feat/live-voice
 ```
 
 Review staged content before committing. Both author and committer must be Matt Spurlin <mattsp1290@gmail.com>; no environment identity override may replace them. Confirm remote branch equals the plan commit, references remain untracked/unchanged and no PR exists from this action. These commands do not authorize implementation/package publication or external consumer changes.
+
+
+## Standard bounded live qualification on the DGX Spark
+
+The owner's 2026-12-12 follow-up authorizes the small Deepgram STT/Aura and OpenAI
+Realtime check in `docs/qualification/live-voice.md`; it supersedes historical
+planning-only authorization for this follow-up. Keep `.agents/research/` untracked.
+No PR/merge, consumer changes, local inference, fable or astra are part of this step.
+
+Use [06's Spark checklist](06-qualification-and-packaging.md#standard-bounded-live-qualification-on-the-dgx-spark)
+and `tests/live/README.md` as the standard protocol-change/release handoff gate:
+run offline gates sequentially, build, verify the default two skips, then run
+`SWITCHBOARD_LIVE_VOICE=1 npm run test:live:voice` with explicit bounded live
+authorization. Credentials come only from process environment; never read another
+app's credential files or retain provider payloads/secrets. No automatic retries;
+stop at the first repeated failure and recheck only the working provider.
+
+Record exact models, client latency/chunks, tool acknowledgement, Clear evidence
+level and pass/fail in the qualification document; scan diffs/new files and local
+logs for secrets before publication. A blocked provider stays blocked in handoff.
+2026-12-12: Deepgram passed (Nova final 57 ms, Aura first byte 69 ms, 11 chunks).
+OpenAI's present key was rejected (HTTP 401); two Realtime attempts failed and
+stopped, leaving model availability and real tool/audio/transcript qualification
+pending. The schema recheck found a missing `conversation.item.added` tool-result
+acknowledgement; it was fixed with an offline regression, not live-qualified.
+The next authorized run needs usable
+OpenAI process credentials. Device/browser/AEC/echo, WebRTC/sideband, SIP/telephony,
+GPT-Live, acoustic interruption, multi-turn percentiles and OP/CREW deployment
+qualification remain separate gates.

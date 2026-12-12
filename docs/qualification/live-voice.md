@@ -1,6 +1,6 @@
 # Live voice qualification
 
-Implementation scope: Switchboard only, no active users, no compatibility shims or flags. OpenPane OP-VOICE and Crew CREW-VOICE remain downstream follow-ups in `.agents/plans/live-voice/07-consumer-stacks.md`. No consumer repositories are modified. No live provider requests, API keys, or local model inference are authorized or used.
+Implementation scope: Switchboard only, no active users, no compatibility shims or flags. OpenPane OP-VOICE and Crew CREW-VOICE remain downstream follow-ups in `.agents/plans/live-voice/07-consumer-stacks.md`. No consumer repositories are modified. The owner authorized the bounded live Deepgram/OpenAI checks recorded below on 2026-12-12. Credentials are used only from process environment; local model inference remains excluded.
 
 ## V1 evidence (2026-12-12)
 
@@ -15,20 +15,104 @@ Consumer manifests fetched read-only from connected GitHub on this date: OpenPan
 
 Adapter capabilities must follow the selected invocation path: Codex-host observes progressive text; Pi-host injected stream is progressive after V3, its route is final-array; Cursor is message-granular; Claude/Pi text runtimes restrict host tools; OpenCode has no generic host-tool/restore parity. Native built-ins imply opaque effect visibility unless separately qualified. Consumer maintainers must choose and verify the actual deployed progressive route in OP2/CR2.
 
+## Bounded DGX Spark live qualification (2026-12-12)
+
+Owner authorization: this follow-up explicitly permits a handful of short paid
+Deepgram STT/Aura and OpenAI Realtime turns, deterministic agent/tool execution,
+no load tests or automatic retry loops, and stopping on the first repeated
+failure. Both `DEEPGRAM_API_KEY` and `OPENAI_API_KEY` were present in the process
+environment. No credential files were accessed. No provider payloads, recordings,
+headers, ephemeral secrets or tokenized URLs were retained.
+
+Harness: [tests/live/README.md](../../tests/live/README.md),
+`SWITCHBOARD_LIVE_VOICE=1 npm run test:live:voice`, after `npm run build`.
+Without opt-in, both tests skip. The `.mjs` filename is deliberately outside the
+`npm test` discovery glob; offline CI and installed-package voice fixtures remain
+unchanged. `ws` is a direct, exact-pinned development dependency for authenticated
+WebSocket connections. No native engines, extra agent credentials, local models,
+fable or astra were used.
+
+| Strategy / models | Result | Measured client latency | Audio / control evidence |
+| --- | --- | --- | --- |
+| Cascade: `aura-2-thalia-en` → `nova-3` → deterministic streaming Switchboard agent → `aura-2-thalia-en` | PASS (final Deepgram-only recheck) | 2,760 ms input speech; STT confirmed final **57 ms** after capture ended; first Aura reply byte **69 ms** after first agent text delta | **11** reply chunks / **21,120** PCM bytes while agent remained active; Clear sent; local socket retired; late audio fenced; Cleared not observed |
+| Realtime WS relay: requested `gpt-realtime-2.1`, `marin`, 256 output-token cap | BLOCKED / live test FAIL: supplied OpenAI key rejected | First audio, transcript and tool round trip **not measured** | First connection closed before setup completed; second produced an error during session update. Separate authenticated `/v1/models` availability check returned **HTTP 401**. No successful model availability, tool, audio or transcript claim. |
+
+Four short cascade turns were run, with no workload loop. The first passed with
+2,560 ms input, 109 ms STT final latency, 153 ms first reply byte and one chunk
+(1,920 bytes), interrupted immediately after audio arrived. The second passed
+with 2,800 ms input, 107 ms STT final latency, 145 ms first byte and 12 chunks
+(23,040 bytes), allowing 200 ms before Clear. The third reached 2,480 ms input,
+55 ms STT final latency, 107 ms first byte and 12 chunks, but **failed the harness**:
+its new second text delta ended with a period and was conservatively held until
+agent completion; Clear intentionally omitted that pending clause, which the
+strict gap assertion rejected. The final harness uses an unambiguous exclamation
+boundary for both deltas, emitting the second only after actual first audio,
+and passed with the table's numbers. This corrects the probe rather than ignoring
+gap events or changing library speech safety. Cleared was not observed in any
+run. These are single observations, not a latency distribution.
+
+There were **two** unsuccessful Realtime connection attempts and one non-inference
+model-list check; OpenAI calls stopped at the repeated failure. No model fallback
+or repeated key attempts followed.
+`OPENAI_API_KEY` is present but rejected; no provider key is missing. Whether this
+account supports `gpt-realtime-2.1` or `gpt-realtime-2.1-mini` remains unknown.
+
+The Realtime test is implemented through the actual Switchboard relay connection,
+host-issued grant and deterministic `createVoiceToolBridge`. It uses a fixed text
+request plus a real 200 ms PCM-silence commit, forces exactly one initial tool call,
+requires the real function-output acknowledgement, then requires completed audio
+and transcript output with tools disabled. Its post-authentication path remains
+**unexecuted against the provider** because of the rejected key; rerun once usable
+process credentials are supplied and live authorization applies. This probe does
+not qualify Realtime input speech recognition.
+
+Provider observations: Aura accepted explicit raw linear16 24 kHz configuration,
+Speak/Flush and Flushed boundaries; Nova accepted paced mono linear16 16 kHz,
+Finalize and a confirmed final transcript of the fixed nonsensitive request.
+Audio is generated and resampled entirely in memory. No schema/rate-limit or
+format mismatch was observed on Deepgram. Aura Clear retires the socket immediately
+in this adapter, so the run proves local retirement/fencing and Clear submission,
+**not** Cleared acknowledgement, acoustic silence or provider late-byte isolation.
+OpenAI error payloads were suppressed; HTTP 401 is the definitive credential
+rejection evidence rather than an assumed model/schema defect. The protocol recheck exposed a separate acknowledgement bug: the adapter only
+handled `conversation.item.created`, while the current
+[client event reference](https://developers.openai.com/api/reference/cli/resources/realtime)
+specifies `conversation.item.added` after a client item create. The adapter now
+handles both documented events. An offline regression failed before the fix
+(one response instead of two), then passed, and proves duplicate acknowledgements
+start exactly one continuation. This is schema/offline evidence, not a successful
+live OpenAI observation.
+
+Timing uses one client monotonic clock: STT from last paced input sample, Aura
+from first normalized agent text delta. These single observations exclude device
+rendering and are neither p50/p95 nor a human-heard latency claim. The fake agent
+waits for actual provider audio before completing; it does not slice a completed
+answer into artificial deltas.
+
+Follow-up offline validation: `npm run check`, `npm run build`, `npm run lint`,
+`npm test` (**949/949**, including the new acknowledgement regression), `npm run verify:package` (including
+**113/113** installed voice scenarios), `npm run verify:agui` (**31** event types,
+**98** definitions, **219** pinned fixtures), and `git diff --check` passed on Node
+24.22.3 / npm 11.19.1. Default live invocation skips both tests without network.
+An initial overlapping check/test/package run failed a package type probe while
+`dist` was being rebuilt and a one-second subprocess deadline; subsequent runs
+passed unchanged. Run these gates sequentially to avoid build-output races.
+The acknowledgement fix is covered in both source and installed-package voice tests.
+
 ## Pending live qualification — Matt
 
-All items below are pending and require explicit provider/model/workload/budget/duration authorization before execution:
+Remaining items need applicable explicit provider/model/workload authorization. The bounded owner-approved Spark check above completes only the listed protocol observations:
 
-- Non-inference target-account model/voice availability, quotas, current schemas and source-limit recheck.
-- Aura useful first audio while agent remains active; sustainable short-turn Speak/Flush pacing; Clear/Cleared late-byte isolation; any text/audio attribution. A failed gate blocks a live-qualified cascade claim.
-- Flux/Nova actual finalization, end-of-turn timing, first syllable preservation, reconnect overlap and socket rotation.
+- OpenAI credential replacement in process environment, then target-account model availability and the blocked Realtime tool/audio/transcript run. Deepgram Nova-3/Aura voice availability and basic schemas ran above; broader quotas/source limits remain pending.
+- Aura useful first audio while agent remains active **ran/passed above**. Sustainable multi-turn Speak/Flush pacing, Clear/Cleared late-byte isolation and text/audio attribution remain pending. A failed gate blocks a live-qualified cascade claim.
+- Nova actual Finalize/confirmed final **ran/passed above**. Flux actual finalization/end-of-turn, first syllable preservation, reconnect overlap and socket rotation remain pending.
 - Realtime 2.1 WS relay: real nested settings/events, input rejection/deletion acknowledgement, cancellation/truncation, delegated-call eligibility, context grant delivery, result redelivery and primary recovery.
 - Realtime WebRTC SDP brokerage, call-ID sideband attachment/reattachment, cancellation/clear, old track retirement, and honest provider-buffer evidence. Exact per-item sample mapping remains unqualified.
 - Real renderer/device/headset AEC, speakers/Bluetooth/device changes, output resampling, mute/track gating, microphone permissions, keyboard/text/screen-reader flows and interrupt-to-silence p95 target below 150 ms.
 - Physical-device startup/subsequent-turn p50/p95 by strategy/model/agent/network; aspirational fast-agent 1.5 s end-of-speech to first-render target, false interruptions, gaps, retries and stage costs.
 - Actual host durable-store crash/CAS/lease/retention/budget enforcement and 45-minute workload in OP2/CR2; local-host and via-Crew browser journeys and immutable artifact repins in OP1/CR1/OP4.
 
-Synthetic fixtures establish software ordering and bounds only. Sample-rendered evidence means sink consumption, never proof of physical hearing. No live latency, acoustic quality, account availability or exact-word alignment claim is made. GPT-Live comparison (V9), Flux TTS, Voice Agent, telephony, native renderers and strict heard-only native history remain deferred.
+Synthetic fixtures establish software ordering and bounds only. Sample-rendered evidence means sink consumption, never proof of physical hearing. Live latency/account evidence is limited to the bounded Spark observations above; acoustic quality and exact-word alignment remain unqualified. GPT-Live comparison (V9), Flux TTS, Voice Agent, telephony, native renderers and strict heard-only native history remain deferred.
 
 ## Controlled library evidence
 
