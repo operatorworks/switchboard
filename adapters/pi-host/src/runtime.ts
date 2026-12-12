@@ -181,20 +181,23 @@ function emitAssistant(stream: AssistantMessageEventStream, collected: Collected
   boundary: (usage: { input: number; output: number } | undefined) => void;
   /** The public usage publish counts an unreported request as zero; the observation row exists only when reported. */
   usage: (usage: { input: number; output: number } | undefined) => void;
-}): void {
-  const message: AssistantMessage = {
+}, progressive?: AssistantMessage): void {
+  const message: AssistantMessage = progressive ?? {
     role: 'assistant', content: [], api: providerId, provider: providerId, model: modelId,
     usage: usageCounters(collected.usage?.input ?? 0, collected.usage?.output ?? 0), stopReason: 'stop', timestamp: Date.now(),
   };
-  stream.push({ type: 'start', partial: message });
+  if (!progressive) stream.push({ type: 'start', partial: message });
+  message.usage = usageCounters(collected.usage?.input ?? 0, collected.usage?.output ?? 0);
   sink.boundary(collected.usage);
   let index = 0;
   if (collected.text.length > 0) {
+    if (!progressive) {
     message.content = [{ type: 'text', text: '' }];
     stream.push({ type: 'text_start', contentIndex: 0, partial: message });
     message.content = [{ type: 'text', text: collected.text }];
     stream.push({ type: 'text_delta', contentIndex: 0, delta: collected.text, partial: message });
     sink.text(collected.text);
+    }
     stream.push({ type: 'text_end', contentIndex: 0, content: collected.text, partial: message });
     index = 1;
   }
@@ -218,7 +221,7 @@ function emitAssistant(stream: AssistantMessageEventStream, collected: Collected
   stream.push({ type: 'done', reason: message.stopReason === 'toolUse' ? 'toolUse' : 'stop', message });
 }
 
-function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal) => Promise<readonly PiHostModelEvent[]>, names: ReadonlySet<string>, answered: (id: string) => boolean, makeSink: () => Parameters<typeof emitAssistant>[2], segment: () => number, instructions: string, tools: readonly HostToolDeclaration[], definitions: readonly ToolDefinition[], note: { failure?: Collected['failure']; refusal: HostAdapterError | undefined }): Provider {
+function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal, text: (delta: string) => void) => Promise<readonly PiHostModelEvent[]>, names: ReadonlySet<string>, answered: (id: string) => boolean, makeSink: () => Parameters<typeof emitAssistant>[2], segment: () => number, instructions: string, tools: readonly HostToolDeclaration[], definitions: readonly ToolDefinition[], note: { failure?: Collected['failure']; refusal: HostAdapterError | undefined }): Provider {
   const model: Model<string> = {
     id: modelId, name: 'host', api: providerId, provider: providerId, baseUrl: 'http://127.0.0.1:9', reasoning: false,
     input: ['text'], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200_000, maxTokens: 8192,
@@ -231,7 +234,20 @@ function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal) => Prom
       try {
         const body: PiHostRouteBody = { model: modelId, protocol: 'switchboard-host', instructions,
           turns: turnsFrom(messages, segment()), tools: structuredClone(tools) };
-        const loaded = await load(body, requestSignal);
+        let progressive: AssistantMessage | undefined;
+        const loaded = await load(body, requestSignal, delta => {
+          if (requestSignal.aborted) throw new Error('aborted');
+          if (!progressive) {
+            progressive = modelMessage(); progressive.content = [{ type: 'text', text: '' }];
+            stream.push({ type: 'start', partial: progressive });
+            stream.push({ type: 'text_start', contentIndex: 0, partial: progressive });
+          }
+          const part = progressive.content[0];
+          if (part?.type !== 'text') throw new Error('Invalid progressive text.');
+          part.text += delta;
+          stream.push({ type: 'text_delta', contentIndex: 0, delta, partial: progressive });
+          sink.text(delta);
+        });
         if (requestSignal.aborted) {
           const aborted: AssistantMessage = { ...modelMessage(), stopReason: 'aborted', errorMessage: 'aborted' };
           stream.push({ type: 'error', reason: 'aborted', error: aborted });
@@ -248,7 +264,7 @@ function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal) => Prom
           } catch { collected = { ...collected, calls: [], failure: 'arguments' }; }
         }
         note.failure = collected.failure;
-        emitAssistant(stream, collected, sink);
+        emitAssistant(stream, collected, sink, progressive);
       } catch (error) {
         if (error instanceof OpenRefusal && !requestSignal.aborted) note.refusal = error.failure;
         const reason = requestSignal.aborted ? 'aborted' : 'error';
@@ -275,13 +291,37 @@ function modelMessage(): AssistantMessage {
     usage: usageCounters(), stopReason: 'error', timestamp: Date.now() };
 }
 
-async function eventsFromStream(stream: PiHostModelStream, body: PiHostRouteBody, signal: AbortSignal): Promise<readonly PiHostModelEvent[]> {
+async function eventsFromStream(stream: PiHostModelStream, body: PiHostRouteBody, signal: AbortSignal,
+  text: (delta: string) => void): Promise<readonly PiHostModelEvent[]> {
   const events: PiHostModelEvent[] = [];
-  for await (const event of stream({ instructions: body.instructions, turns: body.turns, tools: body.tools, signal })) {
-    if (signal.aborted) break;
-    events.push(event);
+  let bytes = 0;
+  const iterator = stream({ instructions: body.instructions, turns: body.turns, tools: body.tools, signal })[Symbol.asyncIterator]();
+  let abort: (() => void) | undefined;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(new Error('aborted'));
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    while (true) {
+      if (signal.aborted) throw new Error('aborted');
+      const next = await Promise.race([iterator.next(), cancelled]);
+      if (next.done) break;
+      const event = next.value;
+      if (!event || !['text', 'usage', 'tool-call'].includes(event.kind)) throw new Error('Invalid model event.');
+      bytes += Buffer.byteLength(JSON.stringify(event));
+      if (bytes > piHostLimits.maxText * 4 || events.length >= 4096) throw new Error('Model stream limit.');
+      if (event.kind === 'text') {
+        if (typeof event.text !== 'string' || event.text.length > piHostLimits.maxText) throw new Error('Invalid model text.');
+        text(event.text);
+      }
+      events.push(event);
+    }
+    return events;
+  } finally {
+    if (abort) signal.removeEventListener('abort', abort);
+    // Cooperative iterators may still be awaiting their producer; never block cancellation on return().
+    void iterator.return?.().catch(() => {});
   }
-  return events;
 }
 
 function identifier(value: string, limit: number): boolean {
@@ -327,8 +367,8 @@ export async function openPiHostSession(admitted: PiHostAdmission, signal: Abort
     const note: { failure?: Collected['failure']; refusal: HostAdapterError | undefined } = { refusal: undefined };
     let segmentNumber = admitted.state === undefined ? 1
       : admitted.state.turns.reduce((max, turn) => Math.max(max, turn.segment), 0) + 1;
-    const load = (body: PiHostRouteBody, requestSignal: AbortSignal) => active.kind === 'stream'
-      ? eventsFromStream(active.stream, body, requestSignal)
+    const load = (body: PiHostRouteBody, requestSignal: AbortSignal, text: (delta: string) => void) => active.kind === 'stream'
+      ? eventsFromStream(active.stream, body, requestSignal, text)
       : eventsFromRoute(active, body, requestSignal);
     // The current segment's listener. One segment is one baseline, so `dispatch` sets and clears it.
     let observer: RunObservationListener | undefined;
