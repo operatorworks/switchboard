@@ -1,0 +1,1452 @@
+[
+  {
+    "source": "correctness-B-grok/grok#1",
+    "root": "nova-finalize-timeout",
+    "severity": "important",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 70,
+    "problem": "Nova-3 manual finalize drops confirmed is_final text when the deadline fires. After Results with is_final true, speech_final false, and from_finalize false, segments holds the transcript and finalize() sets finalizeAt. tick() at now >= finalizeAt clears finalizeAt and only calls onGap('finalization-uncertain'). confirm() is not called. A later Finalize result (from_finalize true, speech_final false) is ignored because line 56 requires finalizeAt !== null, so onTurn never runs. V4 requires that timeout to surface the confirmed text as uncertain for an explicit host confirmation.",
+    "disposition": "fixed",
+    "evidence": "Nova timeout emits one uncertain confirmed prefix, clears its segments and deduplicates the late final result."
+  },
+  {
+    "source": "correctness-B-grok/grok#2",
+    "root": "recovered-audio-fence",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 165,
+    "problem": "A lost response.create acknowledgement cancels the live response and then drops its audio. promote() sets phase to unknown when send throws, leaving current.ref in place. A later response.created whose metadata.input_ref matches that ref returns reject because phase unknown is outside ['creating','cancelling'], and the handler sends response.cancel. fenced starts true and is set false only when that handler's disposition is active. reconcileResponse({outcome:'active'}) writes phase active and responseId but never clears fenced, so response.output_audio.delta returns before onAudio. A new connection restored onto an already-active journal lane has the same silent drop, and a duplicate response.created does not unfence.",
+    "disposition": "fixed",
+    "evidence": "A matching observed response.created can reconcile an unknown create; authoritative active reconciliation and attachment restore audio admission without cancelling the known response."
+  },
+  {
+    "source": "correctness-B-grok/grok#3",
+    "root": "durable-tool-eligibility",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 188,
+    "problem": "Realtime function-call eligibility lives only in the process-local calls Map. output_item.done does not journal the call. After a new createRealtimeConnection on the same journal, response.done and tick see an empty map, so they neither invoke onTool nor send the no-execution function_call_output, and they write no ambiguous receipt. V5 requires the 2s eligibility deadline to record one unknown receipt, dispatch nothing, and complete the provider call when it is still addressable. Host restart between output_item.done and response.done loses that call.",
+    "disposition": "fixed",
+    "evidence": "Eligibility event and deadline live in durable operation receipts. Restart without continuous eligibility observation completes an addressable call as unknown without dispatch; existing task/delivery intents prevent conflicting no-execution outputs."
+  },
+  {
+    "source": "correctness-B-grok/grok#4",
+    "root": "capture-window-overlap",
+    "severity": "important",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 42,
+    "problem": "Flux EndOfTurn admits overlapping audio as a new turn. confirm() keys only flux:${turn_index} and line 44 discards sequence_id. No confirmed sample-range ledger exists, and a replacement STT epoch starts with an empty seen set. A second EndOfTurn whose window overlaps an already confirmed window, including the same capture replayed after an epoch change, calls onTurn with a new id. acceptTurn admits that id. The recovery matrix requires overlap dedup by capture window, or an explicit gap, and forbids dedup by transcript text. That missing check re-dispatches preserved speech after an STT socket replacement.",
+    "disposition": "fixed",
+    "evidence": "Deepgram constructors require absolute captureStartSample plus retained confirmedRanges. Confirmed windows reject overlap within/across epochs, and stale Flux sequences are ignored; no transcript-text dedup is used."
+  },
+  {
+    "source": "pass-1/opus#1",
+    "root": "browser-generations",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 51,
+    "problem": "Trigger: a second assistant generation on the same media attachment, or any generation after a local Interrupt. The browser client and worklet bind exactly one generation per media epoch. `attach` requires a strictly higher mediaEpoch and stores a single `identity.generation`, and `enqueue` rejects any other generation. In the worklet, `stop` and `drained` latch `stopped=true`, which only a new `attach` with a higher mediaEpoch clears. On the host side, `attachMedia` requires a higher mediaEpoch and rendererLease and calls `retirePlayback`, while `issuePlayback` permits many generations per media epoch. Result: after the first response finishes or is interrupted, the next turn's audio is dropped (`enqueue` returns false, or the worklet ignores it) unless the host tears down and reattaches media. That reattachment retires all evidence. Generation and media epoch are meant to be distinct identities, and V7 needs multi-turn playback.",
+    "disposition": "fixed",
+    "evidence": "beginGeneration changes generation within an attachment; reused IDs reject. Browser and integrated renderer scenarios cover successive answers."
+  },
+  {
+    "source": "pass-1/opus#2",
+    "root": "completion-origin",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 40,
+    "problem": "Trigger: `completeAtQuietBoundary(..., narrate=true)`. Inside the narration intent, `createResponse('completion-<taskRef>-<rev>')` records `response:<epoch>:completion-...`. The generic `intent` helper writes `acceptedTurns[item] ??= '[audio input: transcription pending]'` for every `response:` id. This fabricates a user-input turn for a host task-completion narration and pollutes the accepted-input ledger used by grants (`grant()` accepts any key in acceptedTurns). The plan requires that tool-result and completion follow-ups correlate to existing task/input without duplicating user turns.",
+    "disposition": "fixed",
+    "evidence": "Response origin separates input, tool result and completion; completion narration neither creates acceptedTurns nor calls input grant preparation."
+  },
+  {
+    "source": "pass-1/opus#3",
+    "root": "overflow-delete",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 102,
+    "problem": "Trigger: three committed inputs while a response is active. Host `admitInput` returns 'accepted' for the third, but `waitingInput` is already occupied. The library then throws 'Response lane overflow' without journaling a rejection or sending `conversation.item.delete`. The committed provider item stays in Realtime context and is implicitly answered by the next response.create. This violates the overflow and rejected-input deletion contract. The throw also leaves the host-accepted decision unreconciled.",
+    "disposition": "fixed",
+    "evidence": "Committed overflow input gets a durable delete intent and promotion barrier; late rejected ASR stays private; missing delete acknowledgement retires the epoch."
+  },
+  {
+    "source": "pass-1/opus#4",
+    "root": "ack-rejection",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 132,
+    "problem": "Trigger: any rejected ACK, such as a late ACK for a generation evicted after 30 s or beyond 64, an identity mismatch from a stale tab, or an injected ACK-store fault. `played` calls `options.stopRenderer()` on every merge failure. A stale or invalid ACK from a retired renderer therefore silences the currently playing valid generation. The plan says identity mismatch rejects and ACK storage failure keeps prior evidence. Output stops only when the lease or media attachment fails.",
+    "disposition": "fixed",
+    "evidence": "Only authoritative VoiceLeaseLostError stops rendering on ACK rejection; malformed, expired or failed ACK merges preserve the previous register."
+  },
+  {
+    "source": "pass-1/opus#5",
+    "root": "interrupt-cutoff",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 92,
+    "problem": "Trigger: `interrupt-speech` on a Realtime WS relay strategy. The VoiceSession command only calls `provider.clear()`, which cancels the response. It never sends `conversation.item.truncate` with a cutoff from the last durable rendered ACK. Truncation is reachable only through the separate `realtime.interrupt(generation)` helper, which takes a caller-supplied generation rather than committed state. Through the shared command surface, provider context keeps unheard audio. This contradicts the WS interrupt contract that both transports share the same VoiceSession commands.",
+    "disposition": "fixed",
+    "evidence": "Public session interrupt clears then truncates active provider items at the durable mapped sample high-water."
+  },
+  {
+    "source": "pass-1/opus#6",
+    "root": "response-recovery",
+    "severity": "minor",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 53,
+    "problem": "`createResponse` sets `pendingInput` and `responseAllowed` before the intent and write. If the write fails, the intent rethrows 'Provider operation requires reconciliation'. If the intent already existed (not fresh), the write is skipped. In both cases `pendingInput` stays set with no reconciliation API to clear it. Every later commit then queues behind it or overflows, so the response lane is wedged for the life of the connection.",
+    "disposition": "fixed",
+    "evidence": "Durable response lane retains intent, active, cancellation and unknown states; reconciliation never resends an unknown create."
+  },
+  {
+    "source": "pass-1/opus#7",
+    "root": "stt-resume",
+    "severity": "minor",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 63,
+    "problem": "After the 180 s utterance cap fires, `captureStopped` and `capUncertain` are set but never reset, and confirm() does not clear them. Every later capture() throws, and every later confirmed turn is marked uncertain for the life of the STT instance. The plan expects host or user confirmation followed by a new capture turn, but there is no API to start one.",
+    "disposition": "fixed",
+    "evidence": "Explicit resumeCapture resets the capped turn after host confirmation/discard; failed transport epochs cannot resume."
+  },
+  {
+    "source": "pass-1/opus#8",
+    "root": "revision-restart-rejected",
+    "severity": "minor",
+    "path": "src/voice/agent-driver.ts",
+    "line": 88,
+    "problem": "A single non-extending revision sets `fenced=true` permanently for the whole spoken-output instance. Later safe messages and revisions are silently omitted for the rest of the turn. The plan says to stop the affected generation and select the next safe generation.",
+    "disposition": "rejected",
+    "evidence": "Rejected against plan 02 line 73: later normalized text from a fenced opaque native run remains task/caption output until explicit new speech authorization. A fresh spoken-output generation is supported and tested; automatically restarting the same output would violate that rule."
+  },
+  {
+    "source": "pass-1/opus#9",
+    "root": "echo-fixture",
+    "severity": "minor",
+    "path": "src/testkit/voice.ts",
+    "line": 59,
+    "problem": "The 'echo' synthetic signal is byte-identical to 'two-tone' at the fixture size (24000 Hz, 2400 samples). The echo term is added only when `i > rate/10` (i > 2400), which never happens. The manifest records the same SHA-256 for both, so the echo-shaped fixture required by V6 is vacuous.",
+    "disposition": "fixed",
+    "evidence": "Synthetic echo uses a 10 ms delayed signal; its pinned hash differs from the two-tone fixture."
+  },
+  {
+    "source": "pass-1/opus#10",
+    "root": "aura-coalescing",
+    "severity": "minor",
+    "path": "src/voice/deepgram/aura.ts",
+    "line": 39,
+    "problem": "Every accepted clause issues its own Flush, with no coalescing. With the documented 20 Flush per 60 s and one slot reserved, a reply with more than about 19 clauses per minute gets mid-answer sentences returned as 'throttled' and dropped. Speech then skips interior sentences, while the plan requires coalescing short clauses and continuous Speak writes that do not each Flush.",
+    "disposition": "fixed",
+    "evidence": "Aura coalesces clauses after one early Flush and reserves final processing capacity under rolling quotas."
+  },
+  {
+    "source": "pass-1-resized/sol#1",
+    "root": "response-recovery",
+    "severity": "critical",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 121,
+    "problem": "Interrupting after response.create is sent but before response.created arrives permanently wedges the response lane. The late response is cancelled, but both its creation and terminal events leave pendingInput occupied, so subsequent user turns cannot start a response.",
+    "disposition": "fixed",
+    "evidence": "Durable response lane retains intent, active, cancellation and unknown states; reconciliation never resends an unknown create."
+  },
+  {
+    "source": "pass-1-resized/sol#2",
+    "root": "grant-response-ref",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 56,
+    "problem": "A host following the pre-response grant contract cannot bind a fresh delegation grant to the provider-assigned response ID. At grant preparation the host has the input ID, and the provider assigns the response ID only after response.create.",
+    "disposition": "fixed",
+    "evidence": "Grants bind the durable response intent before its provider ID exists, then match the journaled provider response association."
+  },
+  {
+    "source": "pass-1-resized/sol#3",
+    "root": "waiting-asr",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 103,
+    "problem": "A second committed user turn accepted while a response is active exists only in memory. Its ASR result is discarded if it arrives while waiting, and a process restart before promotion loses the admitted turn.",
+    "disposition": "fixed",
+    "evidence": "Accepted input and waiting response are durable before response creation; ASR revises the same accepted input identity."
+  },
+  {
+    "source": "pass-1-resized/sol#4",
+    "root": "overflow-delete",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 102,
+    "problem": "When the library's own response lane rejects a third input that host policy accepted, the rejected item remains in the Realtime conversation. A later response can use audio the library refused to dispatch.",
+    "disposition": "fixed",
+    "evidence": "Committed overflow input gets a durable delete intent and promotion barrier; late rejected ASR stays private; missing delete acknowledgement retires the epoch."
+  },
+  {
+    "source": "pass-1-resized/sol#5",
+    "root": "delete-promotion",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 116,
+    "problem": "A waiting turn can strand when the active response finishes before a rejected input's deletion is acknowledged. Once the deletion acknowledgement arrives, nothing promotes the waiting turn.",
+    "disposition": "fixed",
+    "evidence": "Deletion acknowledgement clears its durable barrier and explicitly tries promotion."
+  },
+  {
+    "source": "pass-1-resized/sol#6",
+    "root": "tool-expiry",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 152,
+    "problem": "A tool call can execute after its eligibility deadline when response.done is handled before the host's next tick. Tool authorization therefore depends on timer callback ordering.",
+    "disposition": "fixed",
+    "evidence": "Eligibility is checked against injected time at response.done, independently of tick ordering."
+  },
+  {
+    "source": "pass-1-resized/sol#7",
+    "root": "response-receipts",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 125,
+    "problem": "Even a positively observed response creation leaves its durable operation marked intent with unknown effect and delivery. After reconstruction the journal cannot distinguish a response that demonstrably ran from one whose write outcome was lost.",
+    "disposition": "fixed",
+    "evidence": "Observed creation and terminal events update durable response effect/delivery receipts."
+  },
+  {
+    "source": "pass-1-resized/sol#8",
+    "root": "completion-origin",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 177,
+    "problem": "Narrating a completed task creates a phantom accepted user turn and calls the same grant-preparation hook used for user input. A host that implements that hook as documented can grant new work for a task-only follow-up.",
+    "disposition": "fixed",
+    "evidence": "Response origin separates input, tool result and completion; completion narration neither creates acceptedTurns nor calls input grant preparation."
+  },
+  {
+    "source": "pass-1-resized/sol#9",
+    "root": "settlement-notification",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 75,
+    "problem": "Losing the notification for a successful task-result commit downgrades the task from accepted to outcome-unknown. The journal can then report a completed effect and outbox entry alongside an unknown task status.",
+    "disposition": "fixed",
+    "evidence": "A lost task-settlement notification re-reads the committed completed result and preserves its outbox instead of downgrading it."
+  },
+  {
+    "source": "pass-1-resized/sol#10",
+    "root": "interrupt-cutoff",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 93,
+    "problem": "The public session interrupt stops the relay and cancels generation but leaves the unheard assistant audio in provider context. The supplied truncation fixture exercises a separate provider helper that the session command never calls.",
+    "disposition": "fixed",
+    "evidence": "Public session interrupt clears then truncates active provider items at the durable mapped sample high-water."
+  },
+  {
+    "source": "pass-1-resized/sol#11",
+    "root": "issued-progress",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 129,
+    "problem": "The issued-sample ledger cannot advance across successive chunks of one streaming generation. After recording the first chunk's actual length, a valid renderer ACK covering the second chunk exceeds the ledger and stops playback.",
+    "disposition": "fixed",
+    "evidence": "advancePlayback extends actual issued samples; ACKs beyond the committed issued ceiling still reject."
+  },
+  {
+    "source": "pass-1-resized/sol#12",
+    "root": "attachment-conflict",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 38,
+    "problem": "A delayed duplicate media attachment stops a healthy renderer and wedges the session. Subsequent commands and capture are blocked, and resume cannot reconcile while the existing provider is attached.",
+    "disposition": "fixed",
+    "evidence": "Expected stale attachments throw VoiceAdmissionError without blocking or stopping a healthy current renderer."
+  },
+  {
+    "source": "pass-1-resized/sol#13",
+    "root": "reconnect-grace",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 48,
+    "problem": "A failed reconnect attempt changes the durable state to opening before the factory succeeds. A later resume can open a provider after the original reconnect grace expires because the deadline check only applies in reconnecting.",
+    "disposition": "fixed",
+    "evidence": "Reconnect deadline and attempts persist through opening/factory failures; post-await readiness rechecks grace and the fixed logical deadline."
+  },
+  {
+    "source": "pass-1-resized/sol#14",
+    "root": "loss-epoch",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 150,
+    "problem": "A delayed loss notification from an old or intentionally closed transport can close the current replacement or restart recovery after Finish.",
+    "disposition": "fixed",
+    "evidence": "Transport loss is qualified by its originating provider epoch and current ready state; old and intentionally closed transports cannot restart recovery."
+  },
+  {
+    "source": "pass-1-resized/sol#15",
+    "root": "capture-bounds",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 28,
+    "problem": "A stalled provider capture write lets incoming frames accumulate without a byte or time limit. It also blocks ACK persistence, interruption, and lifecycle work behind the same write.",
+    "disposition": "fixed",
+    "evidence": "Explicit 16/24 kHz negotiation determines capture bytes per millisecond. Bytes, count, age and writer wait are bounded independently of controls and ACKs."
+  },
+  {
+    "source": "pass-1-resized/sol#16",
+    "root": "retired-acks",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 54,
+    "problem": "Replacing or disconnecting a browser attachment drops the final stopped ACK for the old generation. The worklet emits that receipt asynchronously, by which time the client has replaced or erased the identity it requires for forwarding.",
+    "disposition": "fixed",
+    "evidence": "Bounded retired browser identities continue forwarding authenticated late terminal receipts."
+  },
+  {
+    "source": "pass-1-resized/sol#17",
+    "root": "browser-generations",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 52,
+    "problem": "A normal second answer cannot start on the same browser media attachment. Both the browser client and worklet require a new media epoch to install any new generation, even after the first generation drains.",
+    "disposition": "fixed",
+    "evidence": "beginGeneration changes generation within an attachment; reused IDs reject. Browser and integrated renderer scenarios cover successive answers."
+  },
+  {
+    "source": "pass-1-resized/sol#18",
+    "root": "last-quantum-echo",
+    "severity": "important",
+    "path": "src/voice/browser/worklet.ts",
+    "line": 56,
+    "problem": "Half-duplex capture forwards microphone input from the final quantum that rendered assistant audio. That quantum can contain the rendered audio's echo.",
+    "disposition": "fixed",
+    "evidence": "Worklet capture is withheld for any output quantum that rendered samples, including the final quantum."
+  },
+  {
+    "source": "pass-1-resized/sol#19",
+    "root": "webrtc-mute",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 105,
+    "problem": "Interrupting WebRTC output turns on an explicitly muted microphone and can resume provider-bound audio against the user's mute setting.",
+    "disposition": "fixed",
+    "evidence": "WebRTC interrupt preserves explicit microphone mute when retiring remote output."
+  },
+  {
+    "source": "pass-1-resized/sol#20",
+    "root": "stt-write-unknown",
+    "severity": "important",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 24,
+    "problem": "An STT write that rejects after possibly accepting audio leaves the same audio at the front of the aggregate. The next capture blindly sends it again. Repeated failures also let the retained aggregate grow past the capture bound.",
+    "disposition": "fixed",
+    "evidence": "PCM is removed from the pending aggregate before write; ambiguous writes fence that STT epoch and are never replayed."
+  },
+  {
+    "source": "pass-1-resized/sol#21",
+    "root": "stt-finalize-race",
+    "severity": "important",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 59,
+    "problem": "Manual Nova finalization can miss its completed result when the provider event arrives before the injected send promise settles. The adapter later times out despite already having the final transcript.",
+    "disposition": "fixed",
+    "evidence": "Finalize deadline is established before tail/control writes, so an immediate provider final result is associated correctly."
+  },
+  {
+    "source": "pass-1-resized/sol#22",
+    "root": "aura-groups",
+    "severity": "important",
+    "path": "src/voice/deepgram/cascade.ts",
+    "line": 40,
+    "problem": "After a successful turn, the cascade can start another turn on the same Aura socket while delayed audio from the first turn is still arriving. The host receives bare PCM and has no library-provided boundary to keep that tail out of the new generation.",
+    "disposition": "fixed",
+    "evidence": "Aura sinks bind immutable epoch/group identities; old sinks cannot target replacement transports, and processing boundaries gate group completion."
+  },
+  {
+    "source": "pass-1-resized/sol#23",
+    "root": "parser-line-boundary",
+    "severity": "important",
+    "path": "src/voice/speech.ts",
+    "line": 21,
+    "problem": "A prose line followed by a fenced code block in one streamed chunk can send code to synthesis. Punctuation in the code can terminate a clause whose safety check inspected only the initial prose line.",
+    "disposition": "fixed",
+    "evidence": "Parser classifies each line before sentence scanning; code on a later line cannot enter a prose clause."
+  },
+  {
+    "source": "pass-1-resized/sol#24",
+    "root": "pi-failure-boundary",
+    "severity": "important",
+    "path": "adapters/pi-host/src/runtime.ts",
+    "line": 268,
+    "problem": "If an injected iterator emits provisional text and then rejects or exceeds the new stream limit, the model request loses its boundary observation and the opened SDK text stream receives no text_end.",
+    "disposition": "fixed",
+    "evidence": "Late iterable failure closes the actually opened SDK text stream and emits one model boundary, preserving partial text evidence."
+  },
+  {
+    "source": "pass-1-resized/sol#25",
+    "root": "replay-privacy",
+    "severity": "important",
+    "path": "src/voice/contracts.ts",
+    "line": 82,
+    "problem": "Compacted replay exposes a different data boundary from ordinary replay. A host forwarding the public replay result receives internal operation payloads and grants in its snapshot alongside the intended conversation materialization.",
+    "disposition": "fixed",
+    "evidence": "Public replay snapshots expose cursor, public materialization and playback only; internal operations/grants stay on host read."
+  },
+  {
+    "source": "pass-1-resized/sol#26",
+    "root": "renderer-oracle",
+    "severity": "important",
+    "path": "tests/voice/providers.test.mjs",
+    "line": 17,
+    "problem": "The qualification fixture can pass with no renderer, no durable ACK, and no Pi-host connection to the cascade. It counts provider output as an ACK, leaving the required partial Pi-host-to-rendered-audio path unproved.",
+    "disposition": "fixed",
+    "evidence": "Integrated real Pi-host stub, Aura protocol and actual worklet VM persist zero samples before rendering and an ACK while agent completion remains gated."
+  },
+  {
+    "source": "pass-1-resized/opus#1",
+    "root": "response-recovery",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 54,
+    "problem": "The Realtime response lane can block permanently. `createResponse` sets `pendingInput` before the intent transaction and the write. Three paths leave it set and nothing clears it. (1) The write fails, so `intent` throws 'requires reconciliation'. (2) `clear()` runs between `response.create` and `response.created`; `clear` sets `responseAllowed=false`, so the arriving `response.created` takes the unadmitted-cancel branch (lines 121-124) and returns without clearing `pendingInput`. (3) A duplicate, non-fresh intent skips the write but keeps `pendingInput`. After any of these, every later `createResponse` throws 'Realtime response lane occupied', `completeAtQuietBoundary` always returns false, and accepted input queues as `waitingInput` that is never started. This violates the one-active/one-waiting lane and recovery requirements.",
+    "disposition": "fixed",
+    "evidence": "Durable response lane retains intent, active, cancellation and unknown states; reconciliation never resends an unknown create."
+  },
+  {
+    "source": "pass-1-resized/opus#2",
+    "root": "overflow-delete",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 100,
+    "problem": "Overflow and deletion handling is inconsistent, so committed provider input can be answered implicitly or stranded. (a) When the host admits an item ('accepted') but the local lane already has a `waitingInput`, the code throws 'Response lane overflow'. The item is already committed in Realtime and is never deleted, so the next `response.create` answers it implicitly. (b) While a deletion is pending, an accepted input reaching `createResponse` throws 'lane occupied' and is lost. (c) When `conversation.item.deleted` clears `deletion`, a `waitingInput` that was skipped at `response.done` (because `deletion` was set) is never started. No later `response.done` arrives, so the lane stalls.",
+    "disposition": "fixed",
+    "evidence": "Committed overflow input gets a durable delete intent and promotion barrier; late rejected ASR stays private; missing delete acknowledgement retires the epoch."
+  },
+  {
+    "source": "pass-1-resized/opus#3",
+    "root": "grant-response-ref",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 54,
+    "problem": "A delegation grant cannot be minted before `response.create` and also match the response it is bound to. The plan and the `prepareResponse` doc require the grant to be minted and inserted before the journaled `response.create`. At that point only the input item is known; the provider assigns the response ID later, in `response.created`. `invoke` requires `grant.response === call.responseId`, which is the provider response ID. A grant minted in `prepareResponse` therefore never matches, and every legitimate `run_agent` call is rejected as 'No eligible delegation grant'. The test passes only because it hard-codes `response: 'r'` for both.",
+    "disposition": "fixed",
+    "evidence": "Grants bind the durable response intent before its provider ID exists, then match the journaled provider response association."
+  },
+  {
+    "source": "pass-1-resized/opus#4",
+    "root": "tool-followup",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 165,
+    "problem": "There is no way to continue a response after a tool result. The plan requires that a fast task returns its result via `function_call_output` and then requests a provider response continuation. `deliverFunctionOutput` only sends the item. `createResponse` is not exposed, and auto `create_response` is disabled. Any `response.created` the host triggers out-of-band lacks `pendingInput` and is cancelled automatically. A completed delegated task's result is therefore never spoken in the same turn, and `noExecution` outputs are never followed up either.",
+    "disposition": "fixed",
+    "evidence": "Function output creates a durable tool-result followup response without fabricating another user turn."
+  },
+  {
+    "source": "pass-1-resized/opus#5",
+    "root": "completion-origin",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 177,
+    "problem": "Task-completion narration fabricates a user turn. `completeAtQuietBoundary(narrate=true)` calls `createResponse('completion-<task>-<rev>')`. Its response intent writes `s.acceptedTurns['completion-...'] = '[audio input: transcription pending]'`. The durable accepted-input record then holds a phantom user turn, which shows as audio input pending transcription. This violates 'tool-result follow-up response intents correlate to the existing task/input without duplicating user turns'. The phantom turn also enables `bridge.grant` for that phantom turn, because `grant` only checks `acceptedTurns`.",
+    "disposition": "fixed",
+    "evidence": "Response origin separates input, tool result and completion; completion narration neither creates acceptedTurns nor calls input grant preparation."
+  },
+  {
+    "source": "pass-1-resized/opus#6",
+    "root": "ack-reducer",
+    "severity": "important",
+    "path": "src/testkit/voice.ts",
+    "line": 35,
+    "problem": "The playback state transitions live only in the test fixture, so a production journal behaves incorrectly. The library `mergePlayedAck` only returns a merged generation. The test journal adds the required state updates: store the generation, record `retiredEvidence`, recompute `speaking` and `listening`, and reset `lastActivityAt` on rendered output. A host that implements `VoiceJournal.mergePlayedAck` with the exported reducer never clears `speaking` after a drained ACK. Only `retirePlayback` (interrupt, finish, attach, transport loss) clears it. In half duplex, `session.capture` therefore returns false forever after the first response finishes playing. Idle also ignores rendered output. The 31 passing scenarios exercise the fixture's logic, not the library contract.",
+    "disposition": "fixed",
+    "evidence": "applyVoicePlayedAck is a public pure reducer for production journal implementations; derived listening/activity/evidence logic is not test-only."
+  },
+  {
+    "source": "pass-1-resized/opus#7",
+    "root": "realtime-admission",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 40,
+    "problem": "Realtime input admission bypasses `VoiceSession` turn admission. Accepted Realtime input is written directly into `acceptedTurns` inside the response intent. It never goes through `session.acceptTurn`, so `lastActivityAt`, `pending`/`backendWorking` and the `voice.input` event are never produced. `session.tick` closes the session when `utc >= lastActivityAt + 300000`. A speech-to-speech session with continuous conversation is therefore shut down about 5 minutes after the last library-level activity, even mid-conversation. Accepted user turns also lack the canonical `voice.input` observation.",
+    "disposition": "fixed",
+    "evidence": "Realtime accepted input atomically updates activity and voice.input observation. Delegated native work has separate pendingTasks/backendWorking state; ordinary speech does not fabricate a native task."
+  },
+  {
+    "source": "pass-1-resized/opus#8",
+    "root": "browser-generations",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 51,
+    "problem": "The browser renderer can play only one generation per media epoch, while the host contract issues many generations per media attachment. `attach` binds a single `generation` and requires a strictly greater `mediaEpoch`. `enqueue` rejects any other generation. The worklet becomes permanently `stopped` after 'drained' or 'stop' until another attach. Playing a second response therefore needs a new media epoch. The host's `attachMedia` requires a higher epoch and renderer lease and retires all generations. Normal multi-turn playback either cannot render, or forces a media re-attach per response that retires ACK state.",
+    "disposition": "fixed",
+    "evidence": "beginGeneration changes generation within an attachment; reused IDs reject. Browser and integrated renderer scenarios cover successive answers."
+  },
+  {
+    "source": "pass-1-resized/opus#9",
+    "root": "aura-groups",
+    "severity": "important",
+    "path": "src/voice/deepgram/cascade.ts",
+    "line": 36,
+    "problem": "Old-generation text can reach a fresh Aura socket. Every `createSpokenOutput` instance holds the same mutable `aura.sink`. `replace()` swaps the transport under that sink. Scenario: an interrupt clears Aura while an opaque native run keeps going, which is the intended policy. A later `speakAgent` (e.g. with another driver instance, since `busy` is per-driver) replaces the socket. The first run's still-live spoken output, which `clear()` did not fence, then submits clauses into the new socket. Speech from a fenced generation is synthesized and played. This violates 'Later normalized text from a fenced opaque-effect native run ... cannot silently start a fresh speech generation'.",
+    "disposition": "fixed",
+    "evidence": "Aura sinks bind immutable epoch/group identities; old sinks cannot target replacement transports, and processing boundaries gate group completion."
+  },
+  {
+    "source": "pass-1-resized/opus#10",
+    "root": "aura-coalescing",
+    "severity": "important",
+    "path": "src/voice/deepgram/aura.ts",
+    "line": 39,
+    "problem": "Every Speak is followed by a Flush, so sustained speech hits the documented 20 Flush/60 s limit after 19 clauses per rolling minute. After that, clauses are rejected as 'throttled' and dropped mid-answer while later sentences may still be spoken once the window frees, which produces gapped and incoherent speech. The plan requires coalescing short clauses ('continuous Speak writes need not each Flush') and reserving Flush for the first clause and completion.",
+    "disposition": "fixed",
+    "evidence": "Aura coalesces clauses after one early Flush and reserves final processing capacity under rolling quotas."
+  },
+  {
+    "source": "pass-1-resized/opus#11",
+    "root": "closed-tick",
+    "severity": "minor",
+    "path": "src/voice/session.ts",
+    "line": 162,
+    "problem": "After a deadline shutdown, every later `tick` still sees `lastActivityAt + 300000` exceeded. It calls `shutdown` again, which runs `change`, increments `version` and appends a `voice.session` envelope each tick. A host ticking each second grows the journal without bound until the journal cap, and then hits journal failures that set `blocked`.",
+    "disposition": "fixed",
+    "evidence": "Shutdown returns when already closed, so repeated deadline ticks do not append closure events."
+  },
+  {
+    "source": "pass-1-resized/opus#12",
+    "root": "ack-rejection",
+    "severity": "minor",
+    "path": "src/voice/session.ts",
+    "line": 134,
+    "problem": "Any rejected ACK stops the current renderer. Examples: a final stop ACK for a generation retired more than 30 s ago, an ACK whose generation was evicted, or a malformed renderer message. All of them call `stopRenderer()`, which cuts off unrelated current speech. The plan says ACK storage failure retains the prior high-water and surfaces uncertainty. It does not say output stops.",
+    "disposition": "fixed",
+    "evidence": "Only authoritative VoiceLeaseLostError stops rendering on ACK rejection; malformed, expired or failed ACK merges preserve the previous register."
+  },
+  {
+    "source": "pass-1-resized/opus#13",
+    "root": "stt-resume",
+    "severity": "minor",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 63,
+    "problem": "After the 180 s utterance cap fires, `captureStopped` and `capUncertain` are never reset. Every later `capture()` throws and every later turn is marked uncertain for the life of the STT instance. No API exists to start the 'new capture turn' the error message asks for.",
+    "disposition": "fixed",
+    "evidence": "Explicit resumeCapture resets the capped turn after host confirmation/discard; failed transport epochs cannot resume."
+  },
+  {
+    "source": "pass-1-resized/opus#14",
+    "root": "empty-pi-text",
+    "severity": "minor",
+    "path": "adapters/pi-host/src/runtime.ts",
+    "line": 193,
+    "problem": "Trigger: the injected stream yields `{kind:'text', text:''}` followed by a tool call. The progressive path pushes `start` and `text_start` and creates `content[0]` as a text part. Because `collected.text` is empty, `emitAssistant` never pushes `text_end` and keeps `index = 0`. It then appends the tool call at `content[1]` but emits `toolcall_start` and `toolcall_end` with `contentIndex: 0`. The Pi event stream is left with an unclosed text block and mis-indexed tool events.",
+    "disposition": "fixed",
+    "evidence": "Empty deltas do not open an SDK text stream before tools."
+  },
+  {
+    "source": "correctness-A/sol#1",
+    "root": "fenced-write-entry",
+    "severity": "critical",
+    "path": "src/voice/session.ts",
+    "line": 105,
+    "problem": "If a new owner acquires the lease after the old owner's intent commits but before its commit notification arrives, the old owner can still commit provider input or invoke task cancellation. The later receipt transaction detects the stale fence after the effect has been attempted.",
+    "disposition": "fixed",
+    "evidence": "Non-retrying journal.withFence serializes live lease check and synchronous writer invocation with acquisition. Session, bridge and Realtime use it. Exact regression acquires a new lease after intent commit and observes zero provider writes. Delayed host physical writers must independently fence actual entry."
+  },
+  {
+    "source": "correctness-A/sol#2",
+    "root": "blocked-epoch",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 208,
+    "problem": "Resume after a command-store fault closes and replaces the provider under the same durable provider epoch. A delayed transcript from the closed provider can admit a new turn once the replacement is ready.",
+    "disposition": "fixed",
+    "evidence": "Blocked recovery durably retires playback/media and advances provider epoch before replacement. Old provider facts cannot become current after resume."
+  },
+  {
+    "source": "correctness-A/sol#3",
+    "root": "loss-close-failure",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 192,
+    "problem": "If the lost provider's close rejects, the session loses its local provider but remains durably ready with the old epoch and no retry deadline. The normal retry helper returns null and late input from that epoch remains admissible.",
+    "disposition": "fixed",
+    "evidence": "Loss commits reconnect state and epoch before best-effort close, so a rejected old close cannot leave a ready session with no provider."
+  },
+  {
+    "source": "correctness-A/sol#4",
+    "root": "attach-deadline",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 63,
+    "problem": "An automatic reconnect begun just before the grace deadline can finish attaching after the deadline and still become ready. If attachment never settles, queued tick and close calls cannot advance the session.",
+    "disposition": "fixed",
+    "evidence": "Factory and attach waits are bounded and readiness rechecks the persisted deadlines and current fence. Late factories are closed."
+  },
+  {
+    "source": "correctness-A/sol#5",
+    "root": "semantic-receipts",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 78,
+    "problem": "After owner takeover, resubmitting an unchanged command with the current fence cannot return its previous receipt. Both retaining the old fence and updating it cause rejection, leaving a retried caller unable to resolve its existing command through the public command API.",
+    "disposition": "fixed",
+    "evidence": "Command semantic payload excludes both resource version and authorization fence; current fence is independently checked and duplicate receipts remain resolvable after takeover."
+  },
+  {
+    "source": "correctness-A/sol#6",
+    "root": "capture-source",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 132,
+    "problem": "A frame already decoded for attachment A can reach capture after attachment B takes over and be relabeled with B's local stamp. The provider receives PCM from the retired attachment.",
+    "disposition": "fixed",
+    "evidence": "Each capture submission requires originating owner fence and renderer identity/lease/media epoch, checked before write."
+  },
+  {
+    "source": "correctness-A/sol#7",
+    "root": "capture-receipt-gate",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 135,
+    "problem": "In half-duplex mode, a frame received during playback can sit behind a held capture write and be sent after playback drains or is interrupted. This can forward the speaker echo that half-duplex gating is meant to exclude.",
+    "disposition": "fixed",
+    "evidence": "Receipt-time eligibility runs independently of a held capture write; frames received during scheduled output cannot become eligible after drain."
+  },
+  {
+    "source": "correctness-A/sol#8",
+    "root": "required-budgets",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 30,
+    "problem": "A JavaScript caller can omit required limits and still open a provider connection. Missing capture and host-audio limits also turn the corresponding numeric comparisons into comparisons against NaN, so they cease to reject oversized input.",
+    "disposition": "fixed",
+    "evidence": "Every required budget and descriptor field is explicitly validated; missing JavaScript properties cannot bypass numeric comparisons."
+  },
+  {
+    "source": "correctness-A/sol#9",
+    "root": "empty-queues",
+    "severity": "important",
+    "path": "src/voice/media.ts",
+    "line": 42,
+    "problem": "Empty PCM chunks consume queue entries without spending any byte or duration budget. Repeated empty chunks can grow the host queue without bound, and the session capture chain has the same admission hole.",
+    "disposition": "fixed",
+    "evidence": "Zero-length PCM rejects; both AudioQueue and capture admission have entry-count caps in addition to bytes and duration."
+  },
+  {
+    "source": "correctness-A/sol#10",
+    "root": "ack-idempotency",
+    "severity": "important",
+    "path": "src/voice/playback.ts",
+    "line": 49,
+    "problem": "Retransmitting an already committed ACK appends a new playback event each time, even when offset, status, and uncertainty are identical. Duplicate retries can consume the journal budget and prevent later real progress from being stored.",
+    "disposition": "fixed",
+    "evidence": "An identical merged ACK produces no playback envelope; retry traffic cannot grow the event journal without evidence change."
+  },
+  {
+    "source": "correctness-A/sol#11",
+    "root": "truncate-current-only",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 95,
+    "problem": "Interrupting the second response on an attachment also truncates the first response if it drained normally. A provider rejection for the earlier item stops the loop before the current response is truncated.",
+    "disposition": "fixed",
+    "evidence": "Interrupt snapshots only unretired, playing, still-issued provider generations; an older drained item cannot block current truncation."
+  },
+  {
+    "source": "correctness-A/sol#12",
+    "root": "call-id-binding",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 57,
+    "problem": "A call ID that first returns an existing task through a consumed grant or operationRef is left unbound. If the same call ID later arrives with a different eligible grant in the same provider epoch, it can start new work instead of being rejected as a changed duplicate.",
+    "disposition": "fixed",
+    "evidence": "Every successful inspect/duplicate/fresh bridge branch durably binds the provider call ID to its canonical arguments."
+  },
+  {
+    "source": "correctness-A/sol#13",
+    "root": "native-outcomes",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 68,
+    "problem": "An injected agent returning a normal pending result for host approval, or a resolved failure with unknown native write status, is recorded as a completed effect and gets a completion outbox entry.",
+    "disposition": "fixed",
+    "evidence": "Explicit VoiceTaskOutcome preserves completed/pending/failed effect certainty. Only completed work gets a completion outbox. settleTask records later authoritative settlement without executing again."
+  },
+  {
+    "source": "correctness-A/sol#14",
+    "root": "pi-malformed-stream",
+    "severity": "important",
+    "path": "adapters/pi-host/src/runtime.ts",
+    "line": 193,
+    "problem": "A malformed tool event followed by valid text opens a progressive SDK text stream but ends the request without closing it. If text appears on both sides of the malformed event, the terminal text event carries only the prefix while the progressive message contains both parts.",
+    "disposition": "fixed",
+    "evidence": "Tool validation failure uses the full text actually streamed, including text after a malformed tool, and closes it once without executing tools."
+  },
+  {
+    "source": "correctness-A/sol#15",
+    "root": "pi-text-bound",
+    "severity": "important",
+    "path": "adapters/pi-host/src/runtime.ts",
+    "line": 320,
+    "problem": "Two individually valid text chunks can exceed the published assistant text limit. Pi-host emits both chunks and a successful SDK terminal, then fails the segment when it tries to export the overlong assistant message.",
+    "disposition": "fixed",
+    "evidence": "Pi-host cumulatively counts text bytes before publishing each delta, preventing successful over-limit output followed by export failure."
+  },
+  {
+    "source": "correctness-A/sol#16",
+    "root": "parser-blocks",
+    "severity": "important",
+    "path": "src/voice/speech.ts",
+    "line": 12,
+    "problem": "A selected response containing a tilde-fenced Markdown code block sends the code to synthesis. The parser can also speak interior lines of multiline JSON after discarding the opening delimiter.",
+    "disposition": "fixed",
+    "evidence": "Tilde fences and multiline JSON interiors remain withheld until their block boundary; the test expects only subsequent safe prose."
+  },
+  {
+    "source": "correctness-A/sol#17",
+    "root": "observation-preservation",
+    "severity": "important",
+    "path": "src/voice/agent-driver.ts",
+    "line": 46,
+    "problem": "When real Pi-host output crosses the voice normalization limit, the delta is dropped from the driver's native observation sink as well as speech. The underlying segment can still report success, leaving a truncated caption or journal projection and no explicit voice omission.",
+    "disposition": "fixed",
+    "evidence": "Native observations are delivered before voice normalization. Overflow fences speech through an explicit gap callback and retains native task settlement and observations."
+  },
+  {
+    "source": "correctness-A/opus#1",
+    "root": "control-version",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 85,
+    "problem": "Interrupt-speech and mute are gated on the global `s.version`. That counter is bumped by every `change()`, including `issuePlayback` and `advancePlayback`, which run once per synthesized chunk while the assistant speaks. Scenario: Aura is streaming chunks and the host calls `advancePlayback` for each one. The user presses Interrupt with the version it last read. By the time the command arrives the version has moved, so the command is rejected as 'Voice control precondition rejected'. The provider is not cleared, the generation is not retired or fenced, and no truncate is sent. The host keeps admitting speech the user asked to stop. Plan 02 requires a 'relevant resource version'; playback ACKs are already deliberately excluded from versioning, but issuance is not.",
+    "disposition": "fixed",
+    "evidence": "controlVersion is separate from global state version and is published in control/session observations; playback churn does not invalidate mute/interrupt."
+  },
+  {
+    "source": "correctness-A/opus#2",
+    "root": "blocked-epoch",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 208,
+    "problem": "After a journal or capture failure sets `blocked`, `resume()` closes the provider and opens a new one, but it does not increment `providerEpoch`, retire playback, or clear `s.media`. Unlike `transportLost`/`shutdown`, the replacement provider shares the old epoch. Consequences: a late transcript or tool call from the closed connection, tagged with epoch N, still passes `acceptTurn`'s `source.epoch !== s.providerEpoch` check and the bridge's `s.providerEpoch !== call.epoch` check. Unretired generations bound to the old provider's items are later truncated on the new provider. This violates provider-epoch fencing.",
+    "disposition": "fixed",
+    "evidence": "Blocked recovery durably retires playback/media and advances provider epoch before replacement. Old provider facts cannot become current after resume."
+  },
+  {
+    "source": "correctness-A/opus#3",
+    "root": "operation-namespaces",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 56,
+    "problem": "User control commands and host-minted bridge records share `s.operations` without namespace separation. The command's `operationId` only has to match `/^[A-Za-z0-9_.:/-]+$/`, so it can be `task:R`, `grant:R`, `call:1:x` or `completion:...`. Scenario: a command `{kind:'mute', operationId:'task:R'}` is committed. Later the bridge admits grant R, computes `id = 'task:R'`, and executes `s.operations[id] = operation`. That silently overwrites the command's durable receipt. A command id `grant:R` committed first makes the later `grant()` fail with 'Grant changed', denying the delegation. This breaks durable receipt integrity.",
+    "disposition": "fixed",
+    "evidence": "User operation IDs are stored under control: keys and cannot impersonate grant/task/call/completion records."
+  },
+  {
+    "source": "correctness-A/opus#4",
+    "root": "observation-preservation",
+    "severity": "important",
+    "path": "src/voice/agent-driver.ts",
+    "line": 46,
+    "problem": "The driver enforces its text bound by throwing from the observation listener. Adapters call listeners through `emitObservation`, which swallows the throw. Scenario: a Pi-host run emits more than `maxTextBytes`. Every later text event throws before `input.onText` and `input.onObservation`, and the throw is discarded. Captions and the projection silently stop receiving text, no omission reason is reported, and the run still completes 'complete' with full text. In addition, `bytes` is incremented before the throw while `texts` is not updated, so the counter drifts upward. Plan 03 requires a visible omission/throttle reason when bounds are exhausted.",
+    "disposition": "fixed",
+    "evidence": "Native observations are delivered before voice normalization. Overflow fences speech through an explicit gap callback and retains native task settlement and observations."
+  },
+  {
+    "source": "correctness-A/opus#5",
+    "root": "late-drain-certainty",
+    "severity": "minor",
+    "path": "src/voice/playback.ts",
+    "line": 14,
+    "problem": "Once a generation is retired, `uncertain` can never clear. `retirePlayback` sets `uncertain = offset < issued`, and `mergePlayedAck` ORs in `g.uncertain`. Scenario: transportLost or attachMedia retires a generation, then the renderer's late final 'drained' ACK at offset == issued arrives inside the 30 s window. The evidence is complete, but the generation and retiredEvidence stay uncertain. Plan 02 says a late ACK may conservatively improve the heard view.",
+    "disposition": "fixed",
+    "evidence": "Missing-tail uncertainty is tracked separately from conflicting evidence; a full late drain clears only the former."
+  },
+  {
+    "source": "correctness-A/opus#6",
+    "root": "capture-bounds",
+    "severity": "minor",
+    "path": "src/voice/session.ts",
+    "line": 133,
+    "problem": "The capture ring byte bound is hard-coded at 48 bytes/ms, which is PCM16 at 24 kHz. Cascade input is PCM16 at 16 kHz (32 bytes/ms), so a 500 ms `captureMs` budget admits 24,000 bytes, about 750 ms of queued capture. This exceeds the plan's 500 ms capture-ring duration bound.",
+    "disposition": "fixed",
+    "evidence": "Explicit 16/24 kHz negotiation determines capture bytes per millisecond. Bytes, count, age and writer wait are bounded independently of controls and ACKs."
+  },
+  {
+    "source": "correctness-A/opus#7",
+    "root": "listening-state",
+    "severity": "minor",
+    "path": "src/voice/session.ts",
+    "line": 96,
+    "problem": "Interrupt and finish retire playback, and `retirePlayback` sets `speaking=false`, but `listening` is never recomputed. In half-duplex mode `issuePlayback` set `listening=false`, so after an interrupt the durable and projected state still says not listening while `capture()` accepts frames again. The UI mic-gate state is therefore wrong until some later ACK recomputes it.",
+    "disposition": "fixed",
+    "evidence": "Readiness, unmute, interruption and ACK paths derive listening from mute/AEC/scheduled samples rather than positive-offset speaking alone."
+  },
+  {
+    "source": "correctness-A/opus#8",
+    "root": "pi-text-bound",
+    "severity": "minor",
+    "path": "adapters/pi-host/src/runtime.ts",
+    "line": 318,
+    "problem": "The streaming path bounds retained events at `maxText * 4` (about 400 KB) and checks each text event against maxText, but never bounds cumulative text at maxText. Scenario: a stream emits 150 KB of text in 10 KB events. All of it is published progressively to the public stream and to speech. exportState then fails `validatePiHostSessionState` (turn.text.length > maxText), and the segment ends 'model-failed' after the oversized answer was already published.",
+    "disposition": "fixed",
+    "evidence": "Pi-host cumulatively counts text bytes before publishing each delta, preventing successful over-limit output followed by export failure."
+  },
+  {
+    "source": "correctness-A/opus#9",
+    "root": "inspection-eligibility",
+    "severity": "minor",
+    "path": "src/voice/bridge.ts",
+    "line": 45,
+    "problem": "The `operationRef` inspect branch returns an existing operation, including its stored result, without checking grant revocation, provider epoch (beyond the global check), or that `call.responseId` matches the grant's response. Any later response in the same epoch that knows a requestRef/operationRef pair can read the result. Plan 05 says references remain checked against session/turn/response eligibility.",
+    "disposition": "fixed",
+    "evidence": "Current response eligibility and authorization are checked before inspection. Consumed grants intentionally remain inspectable across replacement; the proposed old-grant epoch/response equality is narrowed because plan 05 explicitly permits recovering existing task references."
+  },
+  {
+    "source": "correctness-A-grok/grok#1",
+    "root": "latest-cutoff",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 108,
+    "problem": "Interrupt truncates from the playback snapshot taken in the intent transaction, so a played ACK that commits during provider clear is ignored and the provider is cut at a stale lower offset. Trigger: issue a generation, start interrupt-speech, and let mergePlayedAck commit a higher sample offset while clear() is in flight; truncate still uses admission.playback from before that ACK, so Realtime is told the user heard less than the durable register and can repeat already-played audio.",
+    "disposition": "fixed",
+    "evidence": "After clear, interrupt re-reads each committed generation high-water before computing provider truncation. A held-clear race regression observes the newer cutoff."
+  },
+  {
+    "source": "correctness-A-grok/grok#2",
+    "root": "interrupt-retirement",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 96,
+    "problem": "interrupt-speech and finish retire playback inside the intent commit, before stopRenderer, clear, or truncate. A crash or after-commit loss leaves generations retired and the operation at status intent; the same operation id returns at line 100 without ever clearing or truncating, and a later interrupt also skips truncate because it only snapshots generations with retiredAt === null. Half-duplex then treats the audio as finished while the provider was not stopped.",
+    "disposition": "fixed",
+    "evidence": "Interrupt intent no longer retires playback. Unknown/lost notification leaves scheduled output fenced until reconciliation; successful effect settlement retires it."
+  },
+  {
+    "source": "correctness-A-grok/grok#3",
+    "root": "capture-entry-stamp",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 137,
+    "problem": "Provider capture is check-then-send on a lane that is not the command lane, and interrupt does not bump captureStamp. A frame that has already passed the half-duplex read is still written after interrupt/mute. Trigger: capture() has passed the generation check and is awaiting provider.capture; concurrent interrupt-speech retires playback and stopRenderer(); the in-flight capture still sends PCM.",
+    "disposition": "fixed",
+    "evidence": "Mute/interrupt advance capture stamps and the fenced entry checks them immediately before invocation. Already-entered external writes cannot be undone; unknown outcomes and host writer fencing are documented rather than promising impossible zero-effect cancellation."
+  },
+  {
+    "source": "correctness-A-grok/grok#4",
+    "root": "listening-state",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 63,
+    "problem": "Published listening is opened while issued audio is still scheduled. connect() sets listening = !muted with no generation check, and mute sets listening from speaking. speaking is cleared by any played ACK at offset 0 because it requires offset > 0, while the real mic gate uses offset < issued. Trigger: restored or resumed session with a playing generation (offset 0 or any offset < issued, AEC off), or unmute after a playing ACK at offset 0. listening becomes true; capture() still returns false. The visible mic-open state does not match half-duplex.",
+    "disposition": "fixed",
+    "evidence": "Readiness, unmute, interruption and ACK paths derive listening from mute/AEC/scheduled samples rather than positive-offset speaking alone."
+  },
+  {
+    "source": "correctness-A-grok/grok#5",
+    "root": "blocked-epoch",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 143,
+    "problem": "Any provider capture rejection, including the 2s write deadline, marks the session blocked and stopRenderer() but does not retire the playing generation. resume() clears the block and connect() sets listening true, yet capture() still rejects because the generation remains playing with offset < issued. The user is mic-blocked with the renderer already stopped until some later interrupt or media reattach. The deadline also does not cancel the underlying capture, so the PCM write can still complete after the session has treated it as fatal.",
+    "disposition": "fixed",
+    "evidence": "Blocked recovery durably retires playback/media and advances provider epoch before replacement. Old provider facts cannot become current after resume."
+  },
+  {
+    "source": "correctness-A-grok/grok#6",
+    "root": "failed-reconcile",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 209,
+    "problem": "resume() drops the provider and clears the admission block before reconcile and connect succeed. If connect then throws (reconcile returns false, or the deadline/fence check fails), the journal can still say connection ready with no provider and blocked false. The next command is admitted and recorded outcome-unknown because provider.commitInput throws. Trigger: command-store failure leaves connection ready and blocked with a live provider; resume('manual') closes it; reconcile returns false.",
+    "disposition": "fixed",
+    "evidence": "A failed resume stays blocked/reconnecting with media retired; subsequent commands cannot enter a missing provider."
+  },
+  {
+    "source": "correctness-A-grok/grok#7",
+    "root": "capture-bounds",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 133,
+    "problem": "The capture ring is capped at captureMs*48 bytes, which is 500ms only for 24 kHz PCM16. Legal rates are 8-192 kHz. At the browser client's 16 kHz input, 500ms admits 24000 bytes, which is 750ms of audio, so the stated capture ring is exceeded. At 48 kHz the same cap rejects audio inside 500ms.",
+    "disposition": "fixed",
+    "evidence": "Explicit 16/24 kHz negotiation determines capture bytes per millisecond. Bytes, count, age and writer wait are bounded independently of controls and ACKs."
+  },
+  {
+    "source": "correctness-A-grok/grok#8",
+    "root": "speech-clear-race",
+    "severity": "important",
+    "path": "src/voice/agent-driver.ts",
+    "line": 97,
+    "problem": "A source revision or interrupt fences speech and calls sink.clear() in parallel with a submitClause that has already passed if (!fenced) and is awaiting the sink. The old clause can be accepted after clear and spoken again. Trigger: submitClause waits, then text() with revised true (or interrupt()) runs, clear completes, then the in-flight submit resolves accepted. The existing revision test only awaits an already-settled microtask, so the sink resolves before the revision.",
+    "disposition": "fixed",
+    "evidence": "Speech fences before immediate clear, suppresses late clause publication and clears after the held submission settles; Aura itself retires its immutable sink synchronously."
+  },
+  {
+    "source": "correctness-B-text/sol#1",
+    "root": "response-ack-deadline",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 243,
+    "problem": "If response.create reaches the transport but response.created is lost, the durable lane stays in creating. The host cannot apply authoritative reconciliation to it, including after reconstruction. One later input can wait, and subsequent inputs overflow.",
+    "disposition": "fixed",
+    "evidence": "Creation/cancellation deadlines persist; timeout/error becomes unknown, and authoritative proof can reconcile creating/cancelling/unknown without resending."
+  },
+  {
+    "source": "correctness-B-text/sol#2",
+    "root": "ambiguous-tool-output",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 202,
+    "problem": "If a delegated task completes and its function output reaches the provider but the local send rejects, the adapter attempts a second function output for the same call that says the task was not executed.",
+    "disposition": "fixed",
+    "evidence": "One delivery identity per provider call. Callback failures inspect call/delivery intents; post-dispatch ambiguity cannot emit a second conflicting not-executed output."
+  },
+  {
+    "source": "correctness-B-text/sol#3",
+    "root": "interrupt-barrier",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 219,
+    "problem": "A waiting Realtime turn can start after response cancellation but before WS truncation, so the next response can use the unheard tail. The same ordering permits a sideband clear to reach the provider after the next response starts.",
+    "disposition": "fixed",
+    "evidence": "Response promotion is barred from interruption admission through clear/truncate evidence. finishInterrupt releases it only after required truncate acknowledgements."
+  },
+  {
+    "source": "correctness-B-text/sol#4",
+    "root": "provider-event-bound",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 129,
+    "problem": "A stalled provider write or host callback lets incoming events accumulate in an unbounded promise chain. This bypasses the decoded-audio ceiling and delays tick and ordered cancellation behind the same stall.",
+    "disposition": "fixed",
+    "evidence": "Provider events are copied/validated and byte/count admitted before chaining. Provider sends and host callbacks have deadlines; overflow retires the connection."
+  },
+  {
+    "source": "correctness-B-text/sol#5",
+    "root": "asr-reordering",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 155,
+    "problem": "A late ASR result for an overflow-rejected input still enters the journal as a public transcript revision. Conversely, if ASR arrives before the commit event, the adapter publishes the revision but later stores the accepted input as transcription pending.",
+    "disposition": "fixed",
+    "evidence": "Bounded early ASR is applied on accepted commit; rejected/deleted item transcripts never emit public revisions."
+  },
+  {
+    "source": "correctness-B-text/sol#6",
+    "root": "tts-setup-independent",
+    "severity": "important",
+    "path": "src/voice/deepgram/cascade.ts",
+    "line": 35,
+    "problem": "After an interruption retires Aura, a failed TTS replacement prevents the next durably admitted input from reaching the native agent. An unsettled synthesis group can likewise reject a second turn before it reaches the driver's waiting slot.",
+    "disposition": "fixed",
+    "evidence": "Failed, stalled or unsettled synthesis setup falls back to native task execution with a speech gap, preserving admission and settlement."
+  },
+  {
+    "source": "correctness-B-text/sol#7",
+    "root": "aura-write-deadline",
+    "severity": "important",
+    "path": "src/voice/deepgram/aura.ts",
+    "line": 62,
+    "problem": "A stalled final Flush write prevents the advertised processing deadline from starting. A stalled Clear write after the deadline can also keep finish pending and prevent close from running.",
+    "disposition": "fixed",
+    "evidence": "Speak/Flush writes and final processing waits are bounded; timeout retires the old group and closes independently of a held Clear."
+  },
+  {
+    "source": "correctness-B-text/sol#8",
+    "root": "nova-cap-tail",
+    "severity": "important",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 72,
+    "problem": "At the Nova utterance cap, the adapter sends Finalize without flushing the pending PCM tail or opening the finalization window. A final result marked from_finalize without speech_final never surfaces the capped prefix for confirmation and can remain in segments until the next utterance.",
+    "disposition": "fixed",
+    "evidence": "Utterance cap uses the same bounded finalize path, sending the partial cadence tail before Finalize and retaining uncertainty until confirmation/discard."
+  },
+  {
+    "source": "correctness-B-text/sol#9",
+    "root": "retired-reservations",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 73,
+    "problem": "Changing generations while the worklet port is stalled resets the client queue accounting even though old PCM messages remain queued. A second generation can enqueue another two seconds, exceeding the aggregate client cap and leaving stop commands behind queued audio.",
+    "disposition": "fixed",
+    "evidence": "Client PCM reservations span active and retired generations until worklet terminal evidence releases them; a stalled port cannot reset the aggregate audio cap."
+  },
+  {
+    "source": "correctness-B-text/sol#10",
+    "root": "browser-capture-epoch",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 59,
+    "problem": "Capture can reach onCapture before attachment and after disconnect. A capture message queued by the old worklet attachment can also reach onCapture after reattachment with no originating epoch, leaving the host unable to distinguish it from current input.",
+    "disposition": "fixed",
+    "evidence": "Capture requires attachment, carries originating media epoch, rejects old blocks before resampling and resets interpolation at attachment boundaries."
+  },
+  {
+    "source": "correctness-B-text/sol#11",
+    "root": "short-burst-ack",
+    "severity": "important",
+    "path": "src/voice/browser/worklet.ts",
+    "line": 56,
+    "problem": "If a short audio burst drains before the provider finishes the generation, its samples can remain unacknowledged indefinitely. During that pause the half-duplex client still considers output scheduled and discards microphone input.",
+    "disposition": "fixed",
+    "evidence": "Worklet emits a playing high-water when a nonempty queue empties even before generation finish; terminal drained remains tied to finish."
+  },
+  {
+    "source": "correctness-B-text/sol#12",
+    "root": "voice-single-terminal",
+    "severity": "important",
+    "path": "src/agui/voice.ts",
+    "line": 18,
+    "problem": "A delayed failure fact can emit RUN_ERROR after RUN_FINISHED on the same voice orchestration source. A consumer validating lifecycle per source then receives two terminal events where the voice contract requires a fresh source.",
+    "disposition": "fixed",
+    "evidence": "Voice projection closes admission after its first terminal without changing other projection callers' lifecycle semantics."
+  },
+  {
+    "source": "correctness-B-text/sol#13",
+    "root": "voice-matrix",
+    "severity": "minor",
+    "path": "scripts/verify-package.mjs",
+    "line": 706,
+    "problem": "The canonical AG-UI matrix never sees the emitted voice events. A voice event that passes the TypeScript SDK schema but fails the canonical schema or Python SDK can leave both reported gates green.",
+    "disposition": "fixed",
+    "evidence": "Installed voice CUSTOM and MESSAGES_SNAPSHOT output is required in the shared collector before canonical/TypeScript/Python matrix validation."
+  },
+  {
+    "source": "correctness-B-text/opus#1",
+    "root": "response-ack-deadline",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 216,
+    "problem": "Trigger: the provider rejects a `response.create` with an `error` event, for example because a response is already active or a parameter is invalid. As a result, no `response.created` follows. Failure: the lane stays in phase `creating` (or `cancelling` if `cancel()` ran first) forever. Nothing has a deadline or moves it to `unknown`. The only other path to `unknown` is a thrown `send`. `reconcileResponse` requires `phase === 'unknown'`, so the host cannot repair the lane. Every later committed input becomes `waiting` and is then deleted as overflow. This violates the requirements that the response lane must never stall indefinitely and that a lost response-create acknowledgement must become an explicit unknown awaiting reconciliation.",
+    "disposition": "fixed",
+    "evidence": "Creation/cancellation deadlines persist; timeout/error becomes unknown, and authoritative proof can reconcile creating/cancelling/unknown without resending."
+  },
+  {
+    "source": "correctness-B-text/opus#2",
+    "root": "ambiguous-tool-output",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 202,
+    "problem": "Trigger: an eligible `run_agent` call is admitted by the bridge, which commits the grant, the task intent and `execute()`. Afterwards `onTool` rejects. This happens when the bridge's final `journal.read()` fails, or when the host's `deliverFunctionOutput` throws because its `send` failed or found `bufferedAmount > 256000` after the `delivery:` intent was journaled. Failure: the catch unconditionally sends a second `function_call_output` for the same `call_id`, saying `{status:'not-executed', reason:'host-rejected'}`. The delegated task may already be running or complete. The model is told the work did not happen, which invites re-requesting it, and the call can carry two conflicting outputs. This violates the rule that unknown outcomes are never reported as no-effect, and that each provider call is completed once.",
+    "disposition": "fixed",
+    "evidence": "One delivery identity per provider call. Callback failures inspect call/delivery intents; post-dispatch ambiguity cannot emit a second conflicting not-executed output."
+  },
+  {
+    "source": "correctness-B-text/opus#3",
+    "root": "admission-fault-barrier",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 136,
+    "problem": "Trigger: the provider has committed an input item, but then `admitInput` throws or the journal transaction that accepts or rejects it fails. Failure: `receive` rejects, and the provider item is neither recorded as accepted nor journaled for deletion. It also gets no deletion barrier. The item stays in the provider conversation, so the next accepted input's `response.create` answers it implicitly. This violates the requirement that rejected or overflow input must be deleted, or the epoch replaced, before any next response.",
+    "disposition": "fixed",
+    "evidence": "Policy failure rejects behind a durable deletion barrier. A journal failure blocks promotion and retires the connection when durability cannot establish the rejection."
+  },
+  {
+    "source": "correctness-B-text/opus#4",
+    "root": "realtime-epoch-replacement",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 36,
+    "problem": "Trigger: the session reports media or provider loss. `transportLost` and `shutdown` increment `providerEpoch` but leave `providerState` holding the epoch-1 lane. The host then builds the replacement `createRealtimeConnection({ epoch: 2 })`, and `resume` runs `connect()`, which calls `attach()`. Failure: `attach` calls `update`, and `lane()` throws `Provider reconciliation required.` because `value.epoch !== options.epoch`. Each automatic attempt fails until exhaustion. No library API resets or migrates the lane across epochs, and no test exercises a Realtime epoch change. The plan's recovery rule (replace the provider epoch, restore pending-task facts, revoke unused grants) has no reachable path through the library.",
+    "disposition": "fixed",
+    "evidence": "Explicit replaceRealtimeEpoch requires authoritative old-conversation retirement/context restoration, retains unknown prior effects, carries waiting/followup facts and revokes unused grants."
+  },
+  {
+    "source": "correctness-B-text/opus#5",
+    "root": "envelope-budget",
+    "severity": "important",
+    "path": "src/agui/voice.ts",
+    "line": 32,
+    "problem": "Trigger: the host materializes a complete conversation snapshot larger than 100,000 bytes. This is easily reached, because the snapshot must include all non-voice messages. Failure: `voiceConversationSnapshot` accepts it, since its bound is 1,000,000 bytes. `voiceEnvelope`, the documented way to journal it, then throws 'Voice JSON exceeds byte limit' because `boundedJson` defaults to 100,000. The canonical replay record for heard revisions cannot be produced. Both functions also share the 20,000-node limit, which a long conversation can exceed independently.",
+    "disposition": "fixed",
+    "evidence": "Conversation event envelopes allow the snapshot byte/node budget plus wrapper overhead, avoiding a smaller second bound."
+  },
+  {
+    "source": "correctness-B-text/opus#6",
+    "root": "renderer-rate",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 55,
+    "problem": "Trigger: the caller's `deviceRate` differs from the AudioWorklet's actual `sampleRate`, for example 48000 configured on a 44100 Hz context. Failure: the client admits up to `deviceRate*2` pending samples, but the worklet drops any chunk exceeding `sampleRate*2` and posts an indistinguishable `gap`. The client has already added the dropped chunk to `issued`. The worklet's `rendered` counter then continues contiguously, so later samples are reported at offsets belonging to the dropped chunk. `drained` can never equal `issued` and is rejected as `invalid-worklet-ack`. Every ACK also stamps `renderRate: options.deviceRate`, a configured value rather than the measured sink rate. The host's `providerCutoff` and heard-evidence mapping are therefore computed from a misattributed offset and rate, presented as sample-rendered evidence.",
+    "disposition": "fixed",
+    "evidence": "Worklet reports measured sampleRate on attachment/ACK; mismatch fences the client. Audio overflow terminates that generation instead of continuing offsets across a hole."
+  },
+  {
+    "source": "maintainability-A/opus#1",
+    "root": "listening-state",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 72,
+    "problem": "The derivation of `listening` and 'scheduled output' is repeated by hand in six places, and the copies disagree. Example: a renderer ACK arrives while `connection` is 'reconnecting'. `applyVoicePlayedAck` sets listening=false because it requires connection==='ready'. A `mute` command evaluated in the same state sets listening=!muted&&(aec||!scheduled) with no connection check. So the persisted `listening` fact depends on which writer ran last. The two writers also read AEC qualification from different sources: playback.ts reads `state.settings` through an untyped cast, session.ts reads its closure `aecQualified`. Anyone changing the half-duplex rule has to find and edit every copy.",
+    "disposition": "fixed",
+    "evidence": "Readiness, unmute, interruption and ACK paths derive listening from mute/AEC/scheduled samples rather than positive-offset speaking alone."
+  },
+  {
+    "source": "maintainability-A/opus#2",
+    "root": "policy-defaults",
+    "severity": "important",
+    "path": "src/voice/contracts.ts",
+    "line": 40,
+    "problem": "`voiceDefaults` is exported as the documented source of the timing and limit policy, but no implementation code reads it. The values are hard-coded as literals in session.ts, playback.ts and recovery.ts. Example: a maintainer changes idle close to 10 min by editing `voiceDefaults.idleMs`. Behavior does not change, and the exported object now misdescribes the runtime.",
+    "disposition": "fixed",
+    "evidence": "Session, playback, STT and retry implementation read voiceDefaults for named policy limits instead of independently copied literals. Static imports/uses and all timing regressions verify the policy."
+  },
+  {
+    "source": "maintainability-A/opus#3",
+    "root": "recovery-policy",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 210,
+    "problem": "The reconnect-backoff and one-active/one-waiting lane rules each have multiple independent implementations.\n\nBackoff:\n- `VoiceRecovery` (recovery.ts) implements seeded jitter and the 8-attempt cap, but only tests use it.\n- `session.nextRetry` reimplements the same schedule without jitter, which the plan requires ('seeded jitterable 250 ms\u21925 s').\n\nLanes:\n- `VoiceLane` is exported but unused.\n- `acceptTurn` hard-codes `s.pending.length >= 2`.\n- `createAgentDriver` hard-codes `pending >= 2` around an inner `busy` guard that can no longer trigger.\n\nAs a result, a test of `VoiceRecovery` passes while production retry scheduling has no jitter, and changing the lane depth means editing three sites.",
+    "disposition": "fixed",
+    "evidence": "Removed unused process-memory VoiceRecovery and VoiceLane APIs. Session nextRetry and the public pure voiceRecoveryDelay share persisted attempts, bounded jitter and the fixed grace deadline. Lane depth is one named constant used by session and driver."
+  },
+  {
+    "source": "maintainability-A/opus#4",
+    "root": "typed-ledger",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 42,
+    "problem": "Grants, provider calls, response intents, completion outboxes, eligibility markers and controls are all stored in one `operations: Record<string, VoiceOperation>`. Their kind is distinguished only by string prefixes (`grant:`, `call:`, `response:`, `completion:`, `control:`, `task:`). Typed payloads are hidden in `result` behind `as unknown as Grant` casts. The VoiceOperation fields mean nothing for some kinds: a grant is stored as status 'accepted' / effect 'none'.\n\nConcrete cost: adding or renaming a Grant field is not type-checked at the read sites (lines 42, 65, 71, 103). `revokeUnused` mutates a grant through a cast. Every lookup is a linear `startsWith` scan. A reader cannot tell from the types which states each record kind may take.",
+    "disposition": "fixed",
+    "evidence": "Kept the atomic operation ledger but centralized checked typed grant/response readers, key constructors and unused-grant revocation in records.ts. Grant construction and response writes are type checked. This fixes the cross-module contract drift without splitting host compaction/receipt semantics across new maps."
+  },
+  {
+    "source": "maintainability-A/opus#5",
+    "root": "pi-emission-path",
+    "severity": "important",
+    "path": "adapters/pi-host/src/runtime.ts",
+    "line": 184,
+    "problem": "The Pi-host text emission and model-boundary decisions now live in two code paths:\n- The stream path emits `start`/`text_start`/`text_delta`/`sink.text` inside the `load` callback (lines 238-251).\n- The route path emits the same events inside `emitAssistant` under `if (!progressive)` (lines 194-200; the block is also mis-indented).\n- `sink.boundary` is called in `emitAssistant` on success and separately in the catch block on failure (line 271).\n\nAny change to text publication or boundary counting must be made in both places, and the `progressive?` optional parameter makes emitAssistant's contract depend on its caller.",
+    "disposition": "fixed",
+    "evidence": "Route and iterable text now use the same progressive publisher. emitAssistant closes and finalizes that stream rather than owning a separate text publisher; one boundary latch owns success/failure boundary reporting."
+  },
+  {
+    "source": "maintainability-A/opus#6",
+    "root": "store-failure-owner",
+    "severity": "minor",
+    "path": "src/voice/session.ts",
+    "line": 46,
+    "problem": "The 'block and stop renderer on non-admission failure' handler is layered twice. `change()` and the final transaction in `command()` both wrap `transact()`, which already applies the same catch. Every non-admission store failure therefore calls `stopRenderer()` twice and sets `blocked` twice. A reader cannot tell which layer owns the policy, and changing it means editing three identical catch blocks.",
+    "disposition": "fixed",
+    "evidence": "transact alone owns store-failure blocking and renderer stop; duplicate catch layers were removed from change and command."
+  },
+  {
+    "source": "maintainability-A/opus#7",
+    "root": "ack-predicates",
+    "severity": "minor",
+    "path": "src/voice/playback.ts",
+    "line": 14,
+    "problem": "The ACK merge's uncertainty and missing-tail rules are written as single-line boolean expressions that repeat the same sub-conditions. A maintainer adjusting the 'conflicting terminal claim' rule must change it in both the `uncertain` and `missingTail` expressions.",
+    "disposition": "fixed",
+    "evidence": "ACK merge names lowerTerminal, conflictingTerminal and resolvesTail once and derives uncertainty/missing-tail from them. Existing conflict and late-drain regressions pass."
+  },
+  {
+    "source": "maintainability-A/opus#8",
+    "root": "generation-registers-rejected",
+    "severity": "minor",
+    "path": "src/voice/contracts.ts",
+    "line": 69,
+    "problem": "Generation identity is tracked in three overlapping registers that are retained differently:\n- `generationIds` is append-only. It is capped at 4096 and never pruned.\n- `generations` keeps the 64 most recent retired generations.\n- `retiredEvidence` is never pruned.\n\nA reader cannot tell which register is authoritative for 'has this ID been issued'. Long sessions hit the `generationIds.length >= 4096` rejection even though `generations` stays bounded.",
+    "disposition": "rejected",
+    "evidence": "Rejected: generationIds is a bounded session-wide uniqueness tombstone ledger (4096), generations is a bounded short-lived late-ACK ledger (64/30 s), and retiredEvidence preserves compact heard knowledge beyond that window. Removing the tombstones permits identity reuse after eviction; deleting heard evidence loses replay knowledge. The aggregate remains bounded by the tombstone cap, and a new logical session is required when exhausted. Roles are now documented in contracts.ts."
+  },
+  {
+    "source": "maintainability-A/sol#1",
+    "root": "reconnect-grace",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 223,
+    "problem": "A failed automatic connection attempt sets the same blocked flag used for journal faults. The next automatic attempt enters the journal-recovery branch and moves the persisted grace deadline forward, allowing reconnect after the original 30-second window.",
+    "disposition": "fixed",
+    "evidence": "Reconnect deadline and attempts persist through opening/factory failures; post-await readiness rechecks grace and the fixed logical deadline."
+  },
+  {
+    "source": "maintainability-A/sol#2",
+    "root": "interrupt-cutoff",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 105,
+    "problem": "The interruption path uses renderer queue state to select provider items for truncation. If the browser stops first and its partial stopped ACK commits before the interrupt command, the target is excluded and the command can report success while the unplayed tail remains in provider history.",
+    "disposition": "fixed",
+    "evidence": "Public session interrupt clears then truncates active provider items at the durable mapped sample high-water."
+  },
+  {
+    "source": "maintainability-A/sol#3",
+    "root": "listening-state",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 170,
+    "problem": "Playback mutations and ACK merges maintain the mic gate separately. When a playing ACK catches up with the issued samples and another chunk is issued for that generation, the journal continues to report listening while capture rejects frames in half-duplex mode.",
+    "disposition": "fixed",
+    "evidence": "Readiness, unmute, interruption and ACK paths derive listening from mute/AEC/scheduled samples rather than positive-offset speaking alone."
+  },
+  {
+    "source": "maintainability-A/sol#4",
+    "root": "provider-cleanup",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 205,
+    "problem": "A store failure during transport loss can orphan the provider connection. The transition clears the sole local reference before committing the loss, then skips close when the commit rejects. A later resume can open a replacement while the original provider still holds resources.",
+    "disposition": "fixed",
+    "evidence": "Loss and blocked-recovery transitions close detached provider handles in finally even if the state commit fails. A before-commit injected fault observes one close."
+  },
+  {
+    "source": "maintainability-A/sol#5",
+    "root": "settlement-notification",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 85,
+    "problem": "A lost notification after committing a known failed task rewrites its operation status to outcome-unknown while preserving effect none and a failed result. A host inspecting the same receipt gets contradictory answers about whether there is anything left to reconcile.",
+    "disposition": "fixed",
+    "evidence": "A lost task-settlement notification re-reads the committed completed result and preserves its outbox instead of downgrading it."
+  },
+  {
+    "source": "maintainability-A/sol#6",
+    "root": "grant-turn-binding",
+    "severity": "important",
+    "path": "src/voice/bridge.ts",
+    "line": 39,
+    "problem": "Grant creation validates the accepted turn and response operation independently. A host wiring mistake can bind a grant for turn A to turn B's active response, and invocation then authorizes work against B.",
+    "disposition": "fixed",
+    "evidence": "Grant creation requires responseRef to equal responseKey(epoch, accepted turn); a cross-turn reference rejects before admission."
+  },
+  {
+    "source": "maintainability-A/sol#7",
+    "root": "effect-observation-order",
+    "severity": "important",
+    "path": "src/voice/agent-driver.ts",
+    "line": 41,
+    "problem": "The driver publishes a tool observation before updating interruption eligibility. An observation handler that requests speech interruption synchronously can enter the native interrupt while the driver still considers the segment replaceable.",
+    "disposition": "fixed",
+    "evidence": "The internal observed-effect transition precedes the host callback, so a callback synchronously requesting interruption cannot bypass effect safety."
+  },
+  {
+    "source": "maintainability-A/sol#8",
+    "root": "pi-abort-finalization",
+    "severity": "important",
+    "path": "adapters/pi-host/src/runtime.ts",
+    "line": 252,
+    "problem": "Progressive assistant text has different terminal handling for a thrown abort and an abort observed after loading. If the request is cancelled after text was emitted and the loader resolves, the early return sends an error with an empty message and skips both text closure and the model boundary.",
+    "disposition": "fixed",
+    "evidence": "Abort after loader completion throws into the same partial-content finalizer as a thrown abort; the regression observes one text_end and one model boundary after provisional text."
+  },
+  {
+    "source": "maintainability-A/sol#9",
+    "root": "parser-fence-length",
+    "severity": "important",
+    "path": "src/voice/speech.ts",
+    "line": 16,
+    "problem": "The parser stores only whether it is inside a fence. A triple-backtick line inside a four-backtick fenced block flips the flag, making the following code line eligible for synthesis.",
+    "disposition": "fixed",
+    "evidence": "Parser records Markdown opening marker and run length and accepts only a matching, sufficiently long closing line. Nested shorter/mismatched fences cannot release code."
+  },
+  {
+    "source": "maintainability-A/grok#1",
+    "root": "listening-state",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 149,
+    "problem": "Unqualified half-duplex capture is gated by a private copy of the scheduled-output predicate, while the published listening flag is written by other copies. capture() admits provider audio when aecQualified is false only if no generation is retiredAt null, status playing, and offset < issued. The same test is inlined again when connect marks the session ready (line 72) and on mute (line 113). issuePlayback (line 167) assigns listening from aecQualified && !muted and sets speaking true at offset 0. applyVoicePlayedAck in src/voice/playback.ts recomputes listening from settings.aecQualified and a fourth copy of that predicate (lines 48-49), and it sets speaking only when offset > 0 (line 46). Plan 02 requires unqualified profiles to submit no capture while output is scheduled, and the published listening fact is what voice.session and voice.playback events carry. A change to that rule, or to whether offset 0 counts as scheduled, has to be repeated at each site. Updating the ACK derivation leaves capture() on the old predicate, so the session can send microphone audio while the journal says listening is false.",
+    "disposition": "fixed",
+    "evidence": "Readiness, unmute, interruption and ACK paths derive listening from mute/AEC/scheduled samples rather than positive-offset speaking alone."
+  },
+  {
+    "source": "maintainability-A/grok#2",
+    "root": "recovery-policy",
+    "severity": "important",
+    "path": "src/voice/session.ts",
+    "line": 213,
+    "problem": "Reconnect delay, attempt accounting, idle close, logical lifetime, and the retired-generation ledger each have a second implementation, and the exported voiceDefaults object is not what those paths read. nextRetry returns Math.min(5000, 250 * 2 ** state.reconnectAttempts) and leaves reconnectAttempts unchanged. VoiceRecovery.next multiplies that base by (0.75 + jitter/2), increments a private attempt, and stops after 8 private attempts. Those delays match only when jitter is 0.5 (factor 1), which is the only jitter session.test.mjs locks. At jitter 0 the helper returns 187 on the first attempt while nextRetry returns 250. VoiceRecovery's counter is process memory, so a restart loses attempts; the journaled reconnectAttempts used by nextRetry survive reconstruction, which is what the automatic-attempts test exercises. tick closes at the literals 2700000 and 300000. playback.ts drops retired generations after 64 entries and rejects ACKs 30000 ms after retiredAt. voiceDefaults already names attempts, reconnectMs, idleMs, logicalMs, retiredGenerations, and retiredMs, and nothing in session.ts, recovery.ts, or playback.ts reads them. Plan 01 Q8 requires a jittered 250 ms to 5 s backoff, 8 durable attempts, a 30 s grace, a 5 min idle close, a 45 min logical cap, and a 64-generation / 30 s retired ledger. Changing any of those in voiceDefaults leaves session behavior on the literals, and a host that schedules with VoiceRecovery implements a different clock than a host that polls nextRetry.",
+    "disposition": "fixed",
+    "evidence": "Removed unused process-memory VoiceRecovery and VoiceLane APIs. Session nextRetry and the public pure voiceRecoveryDelay share persisted attempts, bounded jitter and the fixed grace deadline. Lane depth is one named constant used by session and driver."
+  },
+  {
+    "source": "maintainability-A/grok#3",
+    "root": "ack-predicates",
+    "severity": "important",
+    "path": "src/voice/playback.ts",
+    "line": 14,
+    "problem": "mergePlayedAck hides the played-ACK terminal rules in one expression that repeats the regressed-offset clause and the conflicting-terminal clause for both uncertain and missingTail. Plan 02 keeps the high-water monotonic, lets terminal status dominate playing, and leaves conflicting stopped/drained cutoffs uncertain. A retired generation clears uncertainty only when missingTail is still true, retiredAt is set, status is still playing, and the ACK is drained at the issued ceiling. The same regression clauses also clear missingTail. The tests 'ACKs survive unrelated revisions, interruption and terminal races' and 'interrupt cutoff includes an ACK committed while clear is pending' both land in this reducer. A change to whether a conflicting terminal ACK keeps the missingTail latch has to be made twice in the same return. Updating only one copy lets missingTail drop while uncertain stays set, after which a later full drain can no longer take the only path that clears uncertainty.",
+    "disposition": "fixed",
+    "evidence": "ACK merge names lowerTerminal, conflictingTerminal and resolvesTail once and derives uncertainty/missing-tail from them. Existing conflict and late-drain regressions pass."
+  },
+  {
+    "source": "maintainability-B/opus#1",
+    "root": "single-interrupt",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 261,
+    "problem": "There are two independent Realtime interrupt orchestrations, and they finish differently. The session `interrupt-speech` command (src/voice/session.ts:115-121) runs stopRenderer \u2192 clear \u2192 truncate per generation using the latest committed ACK \u2192 finishInterrupt. The connection's own `interrupt(generation)` runs stopRenderer \u2192 clear \u2192 truncate using the caller-supplied generation snapshot, and it never calls finishInterrupt. In relay mode, `clear()` sets `l.interrupting = true` and only `finishInterrupt` clears it (line 124 comment). A host that uses `r.interrupt()`, as the providers test does, therefore leaves the response lane barred and `promote()` returns null indefinitely. Anyone changing interrupt sequencing (cutoff source, barrier release) must update two divergent paths.",
+    "disposition": "fixed",
+    "evidence": "Removed the stale-snapshot connection-level Realtime interrupt helper. Session command is the orchestration owner and uses latest durable cutoff plus finishInterrupt."
+  },
+  {
+    "source": "maintainability-B/opus#2",
+    "root": "explicit-aura-epoch",
+    "severity": "important",
+    "path": "src/voice/deepgram/aura.ts",
+    "line": 86,
+    "problem": "`receive(frame, sourceEpoch = 1)` and `drained(bytes, sourceEpoch = 1)` default the epoch to 1, but `replace()` increments `epoch`. After the first Clear or replacement (which `speakAgent` does automatically in cascade.ts:40-44), any host forwarder that omits the argument has every audio frame and Flushed boundary silently discarded. `finish()` then times out into 'flush-boundary-unknown' and the socket is cleared. The default hides a required identity and makes the replacement path hard to reason about. Existing call sites (pi-streaming.test.mjs:58, providers.test.mjs:19) already omit it and only work because no replacement happens.",
+    "disposition": "fixed",
+    "evidence": "Aura receive/drained require explicit originating socket epoch, removing the silently wrong epoch-1 default after replacement."
+  },
+  {
+    "source": "maintainability-B/opus#3",
+    "root": "typed-ledger",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 324,
+    "problem": "The grant/operation ledger is a stringly-typed, untyped shared format that two modules each interpret, and some decisions are implemented twice. Grant revocation exists both in `bridge.revokeUnused` (bridge.ts:101-105) and inline in `replaceRealtimeEpoch` (session.ts:324-325), each casting `op.result` to its own ad-hoc grant shape. Bridge eligibility (bridge.ts:58, 72) depends on session.ts writing `result.responseId` and `result.status === 'active'` into `response:${epoch}:${ref}` operations. Those operations carry at least three incompatible result shapes (`{phase:'queued'}`, `{phase:'creating'}`, `{responseId,status,origin}`), all as `VoiceJson`. Adding a grant field or renaming a response phase means hunting `as unknown as` casts across both files, and the type system cannot catch a drift.",
+    "disposition": "fixed",
+    "evidence": "Kept the atomic operation ledger but centralized checked typed grant/response readers, key constructors and unused-grant revocation in records.ts. Grant construction and response writes are type checked. This fixes the cross-module contract drift without splitting host compaction/receipt semantics across new maps."
+  },
+  {
+    "source": "maintainability-B/opus#4",
+    "root": "lane-constructor",
+    "severity": "minor",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 39,
+    "problem": "The initial `Lane` literal is written out twice: lazily in `lane()` and again in `replaceRealtimeEpoch`. A new lane field (as `deletions`/`asr` were) has to be added to both, or a replaced epoch starts with a missing field that `Object.keys(l.deletions)` would throw on.",
+    "disposition": "fixed",
+    "evidence": "One freshLane constructor initializes initial and replacement Realtime epochs, including pending input and acknowledgement deadlines."
+  },
+  {
+    "source": "maintainability-B/opus#5",
+    "root": "call-disposition",
+    "severity": "minor",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 234,
+    "problem": "The decision 'send a no-execution function_call_output unless a call or delivery operation already exists for this call' is copied three times with the same key construction. A change to the delivery-idempotence rule (for example, a new key namespace) must be made consistently in all three.",
+    "disposition": "fixed",
+    "evidence": "One transactional noExecution decision shares the bridge call key. Whichever disposition wins prevents the other from entering native work or returning contradictory no-effect output. The timed-out held-callback regression sees zero executions."
+  },
+  {
+    "source": "maintainability-B/opus#6",
+    "root": "bound-sink-only",
+    "severity": "minor",
+    "path": "src/voice/deepgram/aura.ts",
+    "line": 82,
+    "problem": "There are two ways to obtain the speech sink. `beginGroup(id)` returns a bound sink, while the `sink` getter rebinds to whatever `group` currently is, including a settled group. A caller holding `aura.sink` across a replacement silently targets the new group. The bound-sink design (and its test 'old bound sinks cannot write into a replacement') exists precisely to prevent this, so the getter undermines it.",
+    "disposition": "fixed",
+    "evidence": "Removed the mutable Aura sink getter; callers retain only beginGroup handles bound to an immutable epoch/group."
+  },
+  {
+    "source": "maintainability-B/opus#7",
+    "root": "snapshot-peer-doc",
+    "severity": "minor",
+    "path": "docs/architecture/boundaries.md",
+    "line": 90,
+    "problem": "Packaging now makes `zod` an optional peer, needed because `voiceConversationSnapshot` dynamically imports `@ag-ui/core/schemas`. The unchanged boundaries doc still says optional Zod and SDK schemas are not integration runtime dependencies. verify-package also first asserts zod is absent from the integration consumer (line 580) and later installs it (line 706). A reader cannot tell which `/agui` entry points require zod.",
+    "disposition": "fixed",
+    "evidence": "Architecture documentation now identifies voiceConversationSnapshot as the optional Zod/schema consumer; ordinary AG-UI projections still load peer-free."
+  },
+  {
+    "source": "maintainability-B/sol#1",
+    "root": "response-ack-deadline",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 190,
+    "problem": "A response can enter cancellation without a deadline and hold the waiting lane indefinitely. This happens when audio overflows on an active response, or when a response ID arrives after cancellation was requested. A maintainer changing cancellation has to keep three transitions and the timeout check in sync.",
+    "disposition": "fixed",
+    "evidence": "Creation/cancellation deadlines persist; timeout/error becomes unknown, and authoritative proof can reconcile creating/cancelling/unknown without resending."
+  },
+  {
+    "source": "maintainability-B/sol#2",
+    "root": "function-output-continuation",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 265,
+    "problem": "A lost function-output write notification leaves continuation scheduling dependent on whether the host calls deliverFunctionOutput again. A provider acknowledgement alone leaves the continuation absent. A repeated call can queue it while delivery is still unknown.",
+    "disposition": "fixed",
+    "evidence": "Function output and its blocked followup are recorded together before write. Matching provider acknowledgement or explicit authoritative delivery reconciliation enables the followup atomically; repeating an unknown delivery sends nothing and schedules no continuation."
+  },
+  {
+    "source": "maintainability-B/sol#3",
+    "root": "call-disposition",
+    "severity": "important",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 233,
+    "problem": "Realtime and the tool bridge make separate decisions about whether a timed-out call may execute. If onTool is delayed before invoking the bridge, the timeout can send a no-execution result while the delayed callback still admits the task.",
+    "disposition": "fixed",
+    "evidence": "One transactional noExecution decision shares the bridge call key. Whichever disposition wins prevents the other from entering native work or returning contradictory no-effect output. The timed-out held-callback regression sees zero executions."
+  },
+  {
+    "source": "maintainability-B/sol#4",
+    "root": "nova-range",
+    "severity": "important",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 67,
+    "problem": "Nova's confirmed capture window starts at the last turn boundary or zero, even when the first final segment starts later. After reconnect with a partially overlapping capture tail, a legitimate new utterance can be dropped as overlapping prior input. Normal completion and timeout also derive their end offsets from different state.",
+    "disposition": "fixed",
+    "evidence": "Nova text and observed min/max sample range form one candidate, consumed by the same endpoint/finalization/timeout path. Replay-tail regression admits absolute [1600,2400) after prior [0,1600)."
+  },
+  {
+    "source": "maintainability-B/sol#5",
+    "root": "stt-writer",
+    "severity": "important",
+    "path": "src/voice/deepgram/stt.ts",
+    "line": 70,
+    "problem": "Capture and finalization each mutate the STT aggregate and write directly to the transport. If a cadence write is held when the utterance cap fires, the tail and finalization command can enter the transport before the earlier audio settles. The resulting turn boundary can omit or misorder admitted capture.",
+    "disposition": "fixed",
+    "evidence": "Capture and Finalize share a serialized bounded writer; cap fences new capture immediately. A held cadence write prevents tail/control entry, and its failure prevents both from entering."
+  },
+  {
+    "source": "maintainability-B/sol#6",
+    "root": "webrtc-output-owner",
+    "severity": "important",
+    "path": "src/voice/browser/index.ts",
+    "line": 114,
+    "problem": "A late close from an interrupted WebRTC connection can detach the replacement connection's output when both use the same media element. The retired sink still writes to the shared element on every stop.",
+    "disposition": "fixed",
+    "evidence": "Remote sink retirement is idempotent and checks media-element ownership; late close of retired A cannot detach B."
+  },
+  {
+    "source": "maintainability-B/sol#7",
+    "root": "voice-single-terminal",
+    "severity": "minor",
+    "path": "src/agui/voice.ts",
+    "line": 26,
+    "problem": "The voice projector derives its terminal state by rereading the caller's fact after the shared projector has accepted a captured copy. A fact wrapper can report a different kind on that second read, leaving the voice source open for a second terminal. The current regression also fails to isolate the terminal rule.",
+    "disposition": "fixed",
+    "evidence": "Voice projection closes admission after its first terminal without changing other projection callers' lifecycle semantics."
+  },
+  {
+    "source": "maintainability-B/sol#8",
+    "root": "bound-sink-only",
+    "severity": "minor",
+    "path": "src/voice/deepgram/aura.ts",
+    "line": 82,
+    "problem": "Aura exposes two ways to acquire a speech sink with different lifetime semantics. A caller that rereads aura.sink for each delayed callback can send old work into the newly selected group, bypassing the protection provided by the original bound handle.",
+    "disposition": "fixed",
+    "evidence": "Removed the mutable Aura sink getter; callers retain only beginGroup handles bound to an immutable epoch/group."
+  },
+  {
+    "source": "maintainability-B/sol#9",
+    "root": "public-test-imports",
+    "severity": "minor",
+    "path": "scripts/verify-package.mjs",
+    "line": 711,
+    "problem": "Moving a voice import from a test into a shared fixture can break only the installed run. Checkout resolution, installed test rewriting, and the renderer fixture each encode the package layout separately.",
+    "disposition": "fixed",
+    "evidence": "Scenarios use public package specifiers with one checkout-only source resolver. Private Pi runtime resolution is explicit; worklet resolves through its public asset export. Installed verifier no longer rewrites top-level import strings. Nested fixture public imports execute in both modes."
+  },
+  {
+    "source": "maintainability-B/grok#1",
+    "root": "input-priority",
+    "severity": "critical",
+    "path": "src/voice/openai-realtime/session.ts",
+    "line": 83,
+    "problem": "A tool-result follow-up parked while the user is speaking occupies the single response slot, and the next committed user item is deleted. Session setup disables interrupt_response, so a response can finish during speech. promote() then does `l.waiting = pending.result` and sets that followup effect to complete before the userSpeaking/phase guard. speech_stopped only clears userSpeaking and does not promote. The following input_audio_buffer.committed, even when admitInput returns accepted, hits `l.waiting !== null`, journals voice.input.rejected reason overflow, and sends conversation.item.delete. The utterance never reaches acceptedTurns. User-input overflow (active response plus one waiting input) is a different case and stays valid.",
+    "disposition": "fixed",
+    "evidence": "Promotion checks quiet/input/deletion guards before selecting followups. Speech marks pending commit, and missing commit has a bounded replacement deadline. User commit claims the response slot while task followups remain parked; regression proves no deletion of that utterance."
+  },
+  {
+    "source": "maintainability-B/grok#2",
+    "root": "aura-flush-settlement",
+    "severity": "important",
+    "path": "src/voice/deepgram/aura.ts",
+    "line": 40,
+    "problem": "An early Flush that loses a race with clear() is reported as accepted, so spoken output records the clause and skips the omission gap. clear() settles the group with omitted and drops processing. flush() still returns accepted because any settled group is treated as success. submitClause returns that value for the first flush. createSpokenOutput calls onClause only when pressure is accepted, otherwise onOmission. Finish is spared because it awaits g.done, which is already omitted. The Speak path already returns omitted when current(g) is false after the write.",
+    "disposition": "fixed",
+    "evidence": "Aura group retains its settled SpeechPressure. An early Flush completing after Clear returns omitted, while accepted final processing still resolves accepted."
+  }
+]

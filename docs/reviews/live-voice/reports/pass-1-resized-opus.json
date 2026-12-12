@@ -1,0 +1,135 @@
+{
+  "request_id": "f898eab49932395ee8ec0af0ba1df5cae8cda924c4988fb63ffd680611b14eba",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 54,
+      "problem": "The Realtime response lane can block permanently. `createResponse` sets `pendingInput` before the intent transaction and the write. Three paths leave it set and nothing clears it. (1) The write fails, so `intent` throws 'requires reconciliation'. (2) `clear()` runs between `response.create` and `response.created`; `clear` sets `responseAllowed=false`, so the arriving `response.created` takes the unadmitted-cancel branch (lines 121-124) and returns without clearing `pendingInput`. (3) A duplicate, non-fresh intent skips the write but keeps `pendingInput`. After any of these, every later `createResponse` throws 'Realtime response lane occupied', `completeAtQuietBoundary` always returns false, and accepted input queues as `waitingInput` that is never started. This violates the one-active/one-waiting lane and recovery requirements.",
+      "evidence": "line 54: `pendingInput = item; responseAllowed = true;` then `await intent(...)`. Line 76: `clear` sets `responseAllowed = false` but not `pendingInput`. Lines 121-123: `if (!pendingInput || !responseAllowed || ...) { cancelledResponses.add(id); await send({type:'response.cancel'...}); ...; return; }`. Line 125 is the only place that resets `pendingInput`.",
+      "proposed_check": "Relay fixture: receive `input_audio_buffer.committed` (accepted), then `connection.clear()`, then `response.created` with `metadata.input_ref` = item, then `response.done`. Then commit a second item and assert no second `response.create` is sent (current behaviour) or that the error says lane occupied.",
+      "remedy": "Clear `pendingInput` (and record the response intent as cancelled or unknown in the journal) whenever an admitted pending response is cancelled or its write fails. Clear it on a non-fresh intent as well. Then reconcile from the journal instead of from in-memory state."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 100,
+      "problem": "Overflow and deletion handling is inconsistent, so committed provider input can be answered implicitly or stranded. (a) When the host admits an item ('accepted') but the local lane already has a `waitingInput`, the code throws 'Response lane overflow'. The item is already committed in Realtime and is never deleted, so the next `response.create` answers it implicitly. (b) While a deletion is pending, an accepted input reaching `createResponse` throws 'lane occupied' and is lost. (c) When `conversation.item.deleted` clears `deletion`, a `waitingInput` that was skipped at `response.done` (because `deletion` was set) is never started. No later `response.done` arrives, so the lane stalls.",
+      "evidence": "lines 101-104: `if (waitingInput) { options.onGap('response-lane-overflow'); throw new Error('Response lane overflow.'); }` with no `conversation.item.delete`. Line 53: `if (response || pendingInput || deletion) throw`. Line 116: `if (e.item_id === deletion?.item) deletion = null;` does not resume. Line 158: `if (waitingInput && !deletion) {...}` is the only resume point.",
+      "proposed_check": "Fixture: commit A (accepted, response.created). Commit B (accepted, so it waits). Commit C with `admitInput` returning 'overflow' (deletion set). Send `response.done` for A, then `conversation.item.deleted` for C. Assert that no `response.create` for B is ever sent.",
+      "remedy": "Route local lane overflow through the same journaled reject-and-delete path as host overflow. After a deletion is confirmed or expires, re-check `waitingInput` and start it. Queue accepted input behind a pending deletion instead of throwing."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/bridge.ts",
+      "line": 54,
+      "problem": "A delegation grant cannot be minted before `response.create` and also match the response it is bound to. The plan and the `prepareResponse` doc require the grant to be minted and inserted before the journaled `response.create`. At that point only the input item is known; the provider assigns the response ID later, in `response.created`. `invoke` requires `grant.response === call.responseId`, which is the provider response ID. A grant minted in `prepareResponse` therefore never matches, and every legitimate `run_agent` call is rejected as 'No eligible delegation grant'. The test passes only because it hard-codes `response: 'r'` for both.",
+      "evidence": "session.ts:15-16: `/** Journal/mint delegation grants and insert their context before the response write. */ prepareResponse?(itemId)` is called at line 56, before `send({type:'response.create'})`. bridge.ts:54: `|| grant.response !== call.responseId ||`. providers.test.mjs:71-72 uses `response: 'r'` and `responseId: 'r'` directly.",
+      "proposed_check": "Wire `prepareResponse` to call `bridge.grant` with the only identifier available (the item or an `input_ref`). Wire `onTool` to `bridge.invoke`. Drive committed \u2192 response.created(id 'resp_1') \u2192 function_call output_item.done \u2192 response.done(completed). Assert that `invoke` rejects.",
+      "remedy": "Bind the grant to the accepted input / `input_ref`, which the response carries in `metadata.input_ref`. Alternatively, have the connection bind `responseId` to the grant atomically when `response.created` is admitted. Then compare against that binding."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 165,
+      "problem": "There is no way to continue a response after a tool result. The plan requires that a fast task returns its result via `function_call_output` and then requests a provider response continuation. `deliverFunctionOutput` only sends the item. `createResponse` is not exposed, and auto `create_response` is disabled. Any `response.created` the host triggers out-of-band lacks `pendingInput` and is cancelled automatically. A completed delegated task's result is therefore never spoken in the same turn, and `noExecution` outputs are never followed up either.",
+      "evidence": "lines 165-168: `deliverFunctionOutput` sends only `conversation.item.create` with type `function_call_output`. protocol.ts:7: `create_response: false`. Lines 121-123 cancel any response.created that is not tied to `pendingInput`. The return object exposes no continuation method.",
+      "proposed_check": "Static check: grep the returned API of `createRealtimeConnection` for any path that sends `response.create` other than input admission and narration. Fixture: after `deliverFunctionOutput`, emit `response.created` with no `input_ref` and observe that `response.cancel` is sent.",
+      "remedy": "Add a journaled `continueAfterTool(callId)` response intent. It should be correlated to the existing task and input (not a new turn), set `pendingInput` to a continuation ref, and go through the same lane serialization."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 177,
+      "problem": "Task-completion narration fabricates a user turn. `completeAtQuietBoundary(narrate=true)` calls `createResponse('completion-<task>-<rev>')`. Its response intent writes `s.acceptedTurns['completion-...'] = '[audio input: transcription pending]'`. The durable accepted-input record then holds a phantom user turn, which shows as audio input pending transcription. This violates 'tool-result follow-up response intents correlate to the existing task/input without duplicating user turns'. The phantom turn also enables `bridge.grant` for that phantom turn, because `grant` only checks `acceptedTurns`.",
+      "evidence": "lines 40-43: `if (id.startsWith(`response:${options.epoch}:`)) { ... s.acceptedTurns[item] ??= '[audio input: transcription pending]'; }`. Line 177: `() => createResponse(`completion-${taskRef}-${revision}`)`. bridge.ts:23 checks only `Object.hasOwn(s.acceptedTurns, g.turn)`.",
+      "proposed_check": "Fixture: set journal connection='ready' and media non-null, then call `completeAtQuietBoundary('task:x', 1, 'done', true)`. Assert that `(await journal.read()).acceptedTurns` contains key 'completion-task:x-1'.",
+      "remedy": "Separate the response-intent kind (user-input vs task-completion/continuation). Write `acceptedTurns` only for provider-committed input items."
+    },
+    {
+      "severity": "important",
+      "path": "src/testkit/voice.ts",
+      "line": 35,
+      "problem": "The playback state transitions live only in the test fixture, so a production journal behaves incorrectly. The library `mergePlayedAck` only returns a merged generation. The test journal adds the required state updates: store the generation, record `retiredEvidence`, recompute `speaking` and `listening`, and reset `lastActivityAt` on rendered output. A host that implements `VoiceJournal.mergePlayedAck` with the exported reducer never clears `speaking` after a drained ACK. Only `retirePlayback` (interrupt, finish, attach, transport loss) clears it. In half duplex, `session.capture` therefore returns false forever after the first response finishes playing. Idle also ignores rendered output. The 31 passing scenarios exercise the fixture's logic, not the library contract.",
+      "evidence": "testkit/voice.ts:36-41: `s.generations[g.id] = g; ... s.listening = ...; s.speaking = Object.values(...).some(...); if (...) s.lastActivityAt = now;`. playback.ts:3-17: `mergePlayedAck` returns `{ ...g, offset, uncertain, status }` only. session.ts:118: `|| (!options.aecQualified && s.speaking)) return false;`. session.ts:129: `issuePlayback` sets `s.speaking = true`.",
+      "proposed_check": "Implement a minimal journal whose `mergePlayedAck` does `transact(fence, s => { const g = mergePlayedAck(s, ack, now); s.generations[g.id] = g; return {state:s, events:[], value:g}; })`. Issue a generation, ACK it 'drained' at the issued offset, then call `session.capture(pcm)`. It returns false indefinitely.",
+      "remedy": "Move the post-merge state reduction (generation store, retired evidence, speaking/listening, activity) into an exported library reducer, e.g. `applyPlayedAck(state, ack, now)`. Make the testkit call that reducer unchanged."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 40,
+      "problem": "Realtime input admission bypasses `VoiceSession` turn admission. Accepted Realtime input is written directly into `acceptedTurns` inside the response intent. It never goes through `session.acceptTurn`, so `lastActivityAt`, `pending`/`backendWorking` and the `voice.input` event are never produced. `session.tick` closes the session when `utc >= lastActivityAt + 300000`. A speech-to-speech session with continuous conversation is therefore shut down about 5 minutes after the last library-level activity, even mid-conversation. Accepted user turns also lack the canonical `voice.input` observation.",
+      "evidence": "session.ts (realtime) 40-43 write `acceptedTurns` inside `intent()`. voice/session.ts:144 is the only library code that sets `lastActivityAt`. Line 163: `if (... clock.utc() >= s.lastActivityAt + 300000) await shutdown('deadline');`.",
+      "proposed_check": "Combine `createVoiceSession` and `createRealtimeConnection` on one test journal. Commit and answer inputs every 30 s of fake time for 6 minutes, calling `session.tick` each time. Assert that the connection becomes 'closed'.",
+      "remedy": "Have Realtime admission go through a shared library admission reducer, used by both the session and the connection, that updates `lastActivityAt` and the lane and emits `voice.input` in the same transaction as the response intent."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/browser/index.ts",
+      "line": 51,
+      "problem": "The browser renderer can play only one generation per media epoch, while the host contract issues many generations per media attachment. `attach` binds a single `generation` and requires a strictly greater `mediaEpoch`. `enqueue` rejects any other generation. The worklet becomes permanently `stopped` after 'drained' or 'stop' until another attach. Playing a second response therefore needs a new media epoch. The host's `attachMedia` requires a higher epoch and renderer lease and retires all generations. Normal multi-turn playback either cannot render, or forces a media re-attach per response that retires ACK state.",
+      "evidence": "browser/index.ts:52-54: `next.mediaEpoch <= epoch ... throw`; `identity = { ...next }`. Line 59: `generation !== identity.generation ... return false`. worklet.ts:24 and 53 set `stopped = true`; only the attach branch (line 25-28) resets it. voice/session.ts:126-127 allows multiple generations with `g.mediaEpoch === media.mediaEpoch`. Line 111-112 shows `attachMedia` retires everything.",
+      "proposed_check": "Browser fake-port fixture: attach epoch 1 generation 'g1', enqueue, simulate the drained ACK. Then call `client.enqueue(pcm, 'g2')`. It returns false, and `attach({mediaEpoch:1, generation:'g2'})` throws.",
+      "remedy": "Separate generation start from media attach. Add a `startGeneration(id)` message that resets the per-generation offset and stopped state within the same media epoch and lease, and keep the epoch fence for reconnect only."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/cascade.ts",
+      "line": 36,
+      "problem": "Old-generation text can reach a fresh Aura socket. Every `createSpokenOutput` instance holds the same mutable `aura.sink`. `replace()` swaps the transport under that sink. Scenario: an interrupt clears Aura while an opaque native run keeps going, which is the intended policy. A later `speakAgent` (e.g. with another driver instance, since `busy` is per-driver) replaces the socket. The first run's still-live spoken output, which `clear()` did not fence, then submits clauses into the new socket. Speech from a fenced generation is synthesized and played. This violates 'Later normalized text from a fenced opaque-effect native run ... cannot silently start a fresh speech generation'.",
+      "evidence": "cascade.ts:35-36: `if (!aura.active) aura.replace(await options.replaceTts(...)); const speech = createSpokenOutput({ sink: aura.sink, ... })`. cascade.ts:29: `clear: () => aura.sink.clear()` does not touch the `speech` objects. aura.ts:51-54: `replace` sets `transport = next; active = true`. agent-driver.ts:79 submits only `if (!fenced)` local to that output.",
+      "proposed_check": "Fixture: driver A emits a clause, then `connection.clear()`. Call `speakAgent` with driver B (a new transport). Then driver A emits 'Late! '. Assert that the new transport received a Speak with 'Late!'.",
+      "remedy": "Bind each spoken output to the Aura epoch at creation. Have `submitClause` reject clauses tagged with a stale epoch, or fence all outstanding spoken outputs when the connection is cleared."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/aura.ts",
+      "line": 39,
+      "problem": "Every Speak is followed by a Flush, so sustained speech hits the documented 20 Flush/60 s limit after 19 clauses per rolling minute. After that, clauses are rejected as 'throttled' and dropped mid-answer while later sentences may still be spoken once the window frees, which produces gapped and incoherent speech. The plan requires coalescing short clauses ('continuous Speak writes need not each Flush') and reserving Flush for the first clause and completion.",
+      "evidence": "line 39: `return flush(false);` after every Speak. Lines 32-34 refuse Speak when `flushes.length >= flushesPerMinute - 1`. 04-deepgram-cascade.md:19: 'reserve turn-completion capacity and coalesce short clauses. A budgeted early Flush may start the first short clause; continuous Speak writes need not each Flush.'",
+      "proposed_check": "Fixture with documented limits and fake time fixed: submit 25 short clauses ('One!' ...) within one minute. Assert that clauses 20-25 return 'throttled' even though the character budget (well under 2,400) permits them.",
+      "remedy": "Flush only on the first clause of a turn, on coalescing timer or size boundaries, and on `finish`. Speak writes should consume only the character budget."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/session.ts",
+      "line": 162,
+      "problem": "After a deadline shutdown, every later `tick` still sees `lastActivityAt + 300000` exceeded. It calls `shutdown` again, which runs `change`, increments `version` and appends a `voice.session` envelope each tick. A host ticking each second grows the journal without bound until the journal cap, and then hits journal failures that set `blocked`.",
+      "evidence": "line 163: `if (clock.utc() >= s.startedAt + 2700000 || clock.utc() >= s.lastActivityAt + 300000) await shutdown('deadline');` with no `s.connection` check. Lines 55-58: `shutdown` always transacts.",
+      "proposed_check": "Use the existing session fixture: advance 300001 ms, call `tick` ten times, and assert that `sequence` grows by 10.",
+      "remedy": "Return early from `tick` when `connection` is already 'closed' (or 'failed'), and make `shutdown` idempotent."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/session.ts",
+      "line": 134,
+      "problem": "Any rejected ACK stops the current renderer. Examples: a final stop ACK for a generation retired more than 30 s ago, an ACK whose generation was evicted, or a malformed renderer message. All of them call `stopRenderer()`, which cuts off unrelated current speech. The plan says ACK storage failure retains the prior high-water and surfaces uncertainty. It does not say output stops.",
+      "evidence": "lines 132-135: `try { return await journal.mergePlayedAck(...) } catch (error) { options.stopRenderer(); throw error; }`. playback.ts:9 rejects when `now - g.retiredAt > 30000`.",
+      "proposed_check": "Issue generation g1, interrupt, advance 31 s, issue g2. Send a late stopped ACK for g1 and assert that `stopped()` increments.",
+      "remedy": "Reject invalid or late ACKs without touching playout. Stop the renderer only on lease or media-fence loss."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/deepgram/stt.ts",
+      "line": 63,
+      "problem": "After the 180 s utterance cap fires, `captureStopped` and `capUncertain` are never reset. Every later `capture()` throws and every later turn is marked uncertain for the life of the STT instance. No API exists to start the 'new capture turn' the error message asks for.",
+      "evidence": "line 19: `if (captureStopped) throw new Error('Utterance cap requires confirmation and a new capture turn.')`. Line 63 sets both flags. `confirm` (lines 11-16) resets only `finalizeAt` and `utteranceAt`.",
+      "proposed_check": "Flux fixture: send StartOfTurn, advance fake time 180001, call `tick`, deliver EndOfTurn, then call `capture(new Uint8Array(640))`. It rejects.",
+      "remedy": "Reset `captureStopped` and `capUncertain` after the capped turn is confirmed or explicitly resumed, or expose an explicit `resumeCapture()`."
+    },
+    {
+      "severity": "minor",
+      "path": "adapters/pi-host/src/runtime.ts",
+      "line": 193,
+      "problem": "Trigger: the injected stream yields `{kind:'text', text:''}` followed by a tool call. The progressive path pushes `start` and `text_start` and creates `content[0]` as a text part. Because `collected.text` is empty, `emitAssistant` never pushes `text_end` and keeps `index = 0`. It then appends the tool call at `content[1]` but emits `toolcall_start` and `toolcall_end` with `contentIndex: 0`. The Pi event stream is left with an unclosed text block and mis-indexed tool events.",
+      "evidence": "lines 240-244 create the text part on any delta, including an empty one. Line 193: `if (collected.text.length > 0) {...}`. Lines 212-213: `message.content = [...message.content, toolCall]; stream.push({ type: 'toolcall_start', contentIndex: index, ... })`.",
+      "proposed_check": "Run the pi-streaming fixture with a stream yielding `{kind:'text',text:''}` and then a declared tool call. Inspect the pushed events for `text_start` with no `text_end`, and for `toolcall_start` with `contentIndex` 0.",
+      "remedy": "Ignore empty text deltas in progressive mode, or close the progressive text part whenever it was started and set `index` from the actual content length."
+    }
+  ],
+  "coverage_gaps": [
+    "The historical .agents/plans/live-voice/research/ artifacts (61 files, hash-inventoried) were omitted. They are generated planning provenance, not implementation source, so the omission does not block correctness review of the implementation.",
+    "No production VoiceJournal, materializer or host wiring exists in scope. Findings about journal and state integration are derived from the library contract and the test journal only."
+  ]
+}

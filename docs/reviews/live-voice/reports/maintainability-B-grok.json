@@ -1,0 +1,26 @@
+{
+  "request_id": "7f6facd7f3d7e768bae1540e63ec26d6284e18f2c8f3f94711ef94a82f522e52",
+  "findings": [
+    {
+      "severity": "critical",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 83,
+      "problem": "A tool-result follow-up parked while the user is speaking occupies the single response slot, and the next committed user item is deleted. Session setup disables interrupt_response, so a response can finish during speech. promote() then does `l.waiting = pending.result` and sets that followup effect to complete before the userSpeaking/phase guard. speech_stopped only clears userSpeaking and does not promote. The following input_audio_buffer.committed, even when admitInput returns accepted, hits `l.waiting !== null`, journals voice.input.rejected reason overflow, and sends conversation.item.delete. The utterance never reaches acceptedTurns. User-input overflow (active response plus one waiting input) is a different case and stays valid.",
+      "evidence": "promote installs the follow-up before the guard: `if (!l.waiting) { const pending = Object.values(s.operations).find(op => op.id.startsWith(`followup:${options.epoch}:`) && op.effect === 'none'); if (pending) { l.waiting = pending.result as unknown as ResponseRef; pending.effect = 'complete'; queueResponse(s, l, l.waiting); } } if (admissionBlocked || l.interrupting || l.phase !== 'idle' || l.userSpeaking || ... ) return`. deliverFunctionOutput stores `{ ref: tool-result-${callId}, origin: 'tool-result' }` with effect none. Committed input deletes whenever that slot is set: `if (decision !== 'accepted' || l.waiting !== null) { ... conversation.item.delete ... reason: 'overflow' }`. speech_started/speech_stopped only assign l.userSpeaking. Plan 05 requires follow-up response.create only at a quiet boundary with no committed input waiting, and a committed item must be journaled before response.create.",
+      "proposed_check": "With the review-regressions realtime() helper: speech_started, commit 'a', response.created, deliverFunctionOutput during response.done, speech_stopped, commit 'b' with admitInput accepted. Fail if delete:1:b is sent or acceptedTurns.b is missing. The existing third-input deletion test (commit c while b is already waiting) must still delete only c.",
+      "remedy": "Hoist a followup into l.waiting only after the idle/not-speaking/not-interrupting guards pass, and then promote it in that same transaction. While the user is speaking, leave effect none so the committed user item takes the slot. Keep deleting only when admitInput is not accepted or the occupant origin is already input."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/aura.ts",
+      "line": 40,
+      "problem": "An early Flush that loses a race with clear() is reported as accepted, so spoken output records the clause and skips the omission gap. clear() settles the group with omitted and drops processing. flush() still returns accepted because any settled group is treated as success. submitClause returns that value for the first flush. createSpokenOutput calls onClause only when pressure is accepted, otherwise onOmission. Finish is spared because it awaits g.done, which is already omitted. The Speak path already returns omitted when current(g) is false after the write.",
+      "evidence": "settle stores only a boolean: `function settle(g, value) { if (!g.settled) { g.settled = true; g.resolve(value); } }` and clear() calls `settle(group, 'omitted')`. flush ends with `return current(g) || g.settled ? 'accepted' : 'omitted'`. submitClause does `if (!g.earlyFlushed) { g.earlyFlushed = true; return flush(g, false); }`. speech.ts submit uses `if (pressure !== 'accepted') options.onOmission(pressure); else options.onClause?.(clause)`.",
+      "proposed_check": "Begin an Aura group, start submitClause so the early Flush send is awaiting, call clear() before that send resolves, and assert the submitClause promise is omitted. Through createSpokenOutput, the same race must call onOmission and must not call onClause. A final Flushed that settles the group as accepted during finish() must still resolve accepted.",
+      "remedy": "Keep the settled SpeechPressure on the group. After the Flush write, return that pressure when the group is already settled, and return accepted only when the group is still current."
+    }
+  ],
+  "coverage_gaps": [
+    "Omitted .agents/plans/live-voice/research/ historical packets and CLI transcripts are inventoried with hashes and are not implementation source. Their absence does not block review of providers, AG-UI, browser, or packaging."
+  ]
+}

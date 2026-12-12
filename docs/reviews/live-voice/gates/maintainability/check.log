@@ -1,0 +1,31 @@
+
+> @operatorworks/switchboard@0.0.0 check
+> tsc -p tsconfig.json --noEmit && npm run check:pi && npm run check:codex && npm run check:claude && npm run check:pi-host && npm run check:claude-host && npm run check:cursor && npm run check:browser
+
+
+> @operatorworks/switchboard@0.0.0 check:pi
+> tsc -p tsconfig.json --emitDeclarationOnly --outDir dist && tsc -p adapters/pi/tsconfig.json --noEmit
+
+
+> @operatorworks/switchboard@0.0.0 check:codex
+> tsc -p tsconfig.json --emitDeclarationOnly --outDir dist && tsc -p adapters/codex/tsconfig.json --noEmit
+
+
+> @operatorworks/switchboard@0.0.0 check:claude
+> tsc -p tsconfig.json --emitDeclarationOnly --outDir dist && tsc -p adapters/claude/tsconfig.json --noEmit
+
+
+> @operatorworks/switchboard@0.0.0 check:pi-host
+> tsc -p tsconfig.json --emitDeclarationOnly --outDir dist && tsc -p adapters/pi-host/tsconfig.json --noEmit
+
+
+> @operatorworks/switchboard@0.0.0 check:claude-host
+> tsc -p tsconfig.json --emitDeclarationOnly --outDir dist && tsc -p adapters/claude-host/tsconfig.json --noEmit
+
+
+> @operatorworks/switchboard@0.0.0 check:cursor
+> tsc -p tsconfig.json --emitDeclarationOnly --outDir dist && tsc -p adapters/cursor/tsconfig.json --noEmit
+
+
+> @operatorworks/switchboard@0.0.0 check:browser
+> tsc -p tsconfig.browser.json --noEmit

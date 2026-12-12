@@ -1,0 +1,99 @@
+{
+  "request_id": "fe762953269d81c1dad574ab695d6e7b6115aa64f960d9b8ec6b76c4db3002ae",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/browser/index.ts",
+      "line": 51,
+      "problem": "Trigger: a second assistant generation on the same media attachment, or any generation after a local Interrupt. The browser client and worklet bind exactly one generation per media epoch. `attach` requires a strictly higher mediaEpoch and stores a single `identity.generation`, and `enqueue` rejects any other generation. In the worklet, `stop` and `drained` latch `stopped=true`, which only a new `attach` with a higher mediaEpoch clears. On the host side, `attachMedia` requires a higher mediaEpoch and rendererLease and calls `retirePlayback`, while `issuePlayback` permits many generations per media epoch. Result: after the first response finishes or is interrupted, the next turn's audio is dropped (`enqueue` returns false, or the worklet ignores it) unless the host tears down and reattaches media. That reattachment retires all evidence. Generation and media epoch are meant to be distinct identities, and V7 needs multi-turn playback.",
+      "evidence": "browser/index.ts attach: `next.mediaEpoch <= epoch ... throw 'Stale browser voice attachment.'`; enqueue: `generation !== identity.generation ... return false`; worklet.ts: `if (m?.kind === 'stop') {... this.stopped = true; }`, and audio is accepted only when `!this.stopped && !this.finished`, which only an `attach` with a greater mediaEpoch resets; session.ts issuePlayback only checks `g.mediaEpoch === media.mediaEpoch`.",
+      "proposed_check": "Fake-port test: attach({mediaEpoch:1, generation:'g1'}), enqueue g1, finish, then try to play generation 'g2' within mediaEpoch 1 (or after client.interrupt()). Assert that g2 audio is rendered and ACKed. It currently cannot be.",
+      "remedy": "Separate the generation lifecycle from the attachment. Add a `beginGeneration(id)` message that resets issued/offset/finished/stopped per generation under the current mediaEpoch, and key ACKs by generation."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 40,
+      "problem": "Trigger: `completeAtQuietBoundary(..., narrate=true)`. Inside the narration intent, `createResponse('completion-<taskRef>-<rev>')` records `response:<epoch>:completion-...`. The generic `intent` helper writes `acceptedTurns[item] ??= '[audio input: transcription pending]'` for every `response:` id. This fabricates a user-input turn for a host task-completion narration and pollutes the accepted-input ledger used by grants (`grant()` accepts any key in acceptedTurns). The plan requires that tool-result and completion follow-ups correlate to existing task/input without duplicating user turns.",
+      "evidence": "`if (id.startsWith(`response:${options.epoch}:`)) { const item = ...; s.acceptedTurns[item] ??= '[audio input: transcription pending]'; }` together with `if (narrate) await intent(`narration:...`, ..., () => createResponse(`completion-${taskRef}-${revision}`))`.",
+      "proposed_check": "Run completeAtQuietBoundary with narrate=true on a ready fake journal (connection 'ready', media set). Read the journal and assert that acceptedTurns has no `completion-*` key. It currently does.",
+      "remedy": "Record accepted-input identity only on the `input_audio_buffer.committed` path. Give completion responses a distinct intent kind that does not touch acceptedTurns."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 102,
+      "problem": "Trigger: three committed inputs while a response is active. Host `admitInput` returns 'accepted' for the third, but `waitingInput` is already occupied. The library then throws 'Response lane overflow' without journaling a rejection or sending `conversation.item.delete`. The committed provider item stays in Realtime context and is implicitly answered by the next response.create. This violates the overflow and rejected-input deletion contract. The throw also leaves the host-accepted decision unreconciled.",
+      "evidence": "`if (response || pendingInput) { if (waitingInput) { options.onGap('response-lane-overflow'); throw new Error('Response lane overflow.'); } waitingInput = item; }`. The deletion path exists only for `admitted === 'overflow'`.",
+      "proposed_check": "Fake transport, relay mode: commit 'a', receive response.created for 'a', then commit 'b' and 'c'. Assert that a `conversation.item.delete` for 'c' was sent and a rejection was journaled. Currently neither happens.",
+      "remedy": "Route saturated-lane overflow through the same journaled reject-and-delete path as `admitted === 'overflow'`, or check lane capacity before calling admitInput."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 132,
+      "problem": "Trigger: any rejected ACK, such as a late ACK for a generation evicted after 30 s or beyond 64, an identity mismatch from a stale tab, or an injected ACK-store fault. `played` calls `options.stopRenderer()` on every merge failure. A stale or invalid ACK from a retired renderer therefore silences the currently playing valid generation. The plan says identity mismatch rejects and ACK storage failure keeps prior evidence. Output stops only when the lease or media attachment fails.",
+      "evidence": "`played: (raw) => serialize(async () => { try { return await journal.mergePlayedAck(...); } catch (error) { options.stopRenderer(); throw error; } })`; mergePlayedAck throws 'Played ACK identity or range rejected.' for evicted or mismatched generations.",
+      "proposed_check": "Session fixture: issue generation g2, then call played() with an ACK for an unknown or evicted generation id. Assert that stopped() is still 0. It is currently 1.",
+      "remedy": "Do not stop the renderer on validation rejection. Only call stopRenderer when the failure is a fence or lease loss, signalled by a distinct error type from the journal."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 92,
+      "problem": "Trigger: `interrupt-speech` on a Realtime WS relay strategy. The VoiceSession command only calls `provider.clear()`, which cancels the response. It never sends `conversation.item.truncate` with a cutoff from the last durable rendered ACK. Truncation is reachable only through the separate `realtime.interrupt(generation)` helper, which takes a caller-supplied generation rather than committed state. Through the shared command surface, provider context keeps unheard audio. This contradicts the WS interrupt contract that both transports share the same VoiceSession commands.",
+      "evidence": "session.ts: `else if (command.kind === 'interrupt-speech') { options.stopRenderer(); await provider!.clear(); }`; openai-realtime clear(): cancel plus a sideband-only `output_audio_buffer.clear`; truncate is invoked only from `interrupt(generation)`.",
+      "proposed_check": "Wire createRealtimeConnection(...).connection as the strategy provider, issue a generation with providerItem, and ACK it. Run command interrupt-speech. Assert that one conversation.item.truncate is sent. Currently none is sent.",
+      "remedy": "Have the interrupt-speech command read the committed active generation and call provider.truncate(item, contentIndex, providerCutoff(g)) when truncate.available, serialized after clear."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 53,
+      "problem": "`createResponse` sets `pendingInput` and `responseAllowed` before the intent and write. If the write fails, the intent rethrows 'Provider operation requires reconciliation'. If the intent already existed (not fresh), the write is skipped. In both cases `pendingInput` stays set with no reconciliation API to clear it. Every later commit then queues behind it or overflows, so the response lane is wedged for the life of the connection.",
+      "evidence": "`pendingInput = item; responseAllowed = true; await intent(...)`, with no reset in a catch or the non-fresh path.",
+      "proposed_check": "Make transport.send throw on response.create, commit an input, then commit two more. Observe the overflow throw instead of recovery.",
+      "remedy": "On write failure or a non-fresh intent, surface the input as unknown and expose a reconcile or clear method that resets pendingInput after host lookup."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/deepgram/stt.ts",
+      "line": 63,
+      "problem": "After the 180 s utterance cap fires, `captureStopped` and `capUncertain` are set but never reset, and confirm() does not clear them. Every later capture() throws, and every later confirmed turn is marked uncertain for the life of the STT instance. The plan expects host or user confirmation followed by a new capture turn, but there is no API to start one.",
+      "evidence": "tick(): `captureStopped = true; capUncertain = true;`; capture(): `if (captureStopped) throw ...`; no code path sets either flag back to false.",
+      "proposed_check": "Fake clock: StartOfTurn, advance 180001 ms, tick, deliver EndOfTurn, then capture() again. It throws.",
+      "remedy": "Clear both flags in confirm() for the capped turn, or add an explicit `resumeCapture()` after host confirmation."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/agent-driver.ts",
+      "line": 88,
+      "problem": "A single non-extending revision sets `fenced=true` permanently for the whole spoken-output instance. Later safe messages and revisions are silently omitted for the rest of the turn. The plan says to stop the affected generation and select the next safe generation.",
+      "evidence": "`if (event.revised) { fenced = true; ... options.onOmission('source-revision'); return; }`; `text()` returns early on `fenced` for all later events.",
+      "proposed_check": "Push a revision for message A, then a delta for message B. B never reaches the sink.",
+      "remedy": "Fence per message or revision, and start a new sink epoch for the next safe content."
+    },
+    {
+      "severity": "minor",
+      "path": "src/testkit/voice.ts",
+      "line": 59,
+      "problem": "The 'echo' synthetic signal is byte-identical to 'two-tone' at the fixture size (24000 Hz, 2400 samples). The echo term is added only when `i > rate/10` (i > 2400), which never happens. The manifest records the same SHA-256 for both, so the echo-shaped fixture required by V6 is vacuous.",
+      "evidence": "`kind === 'echo' ? tone(i) + (i > rate / 10 ? ...) : tone(i)` with samples=2400; signals.json has echo and two-tone both equal to `9f7be374...`.",
+      "proposed_check": "Compare syntheticPcm('echo',24000,2400) with syntheticPcm('two-tone',24000,2400). They are equal.",
+      "remedy": "Use a shorter delay (e.g. rate/100) or a longer fixture, regenerate the hash, and assert the two hashes differ."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/deepgram/aura.ts",
+      "line": 39,
+      "problem": "Every accepted clause issues its own Flush, with no coalescing. With the documented 20 Flush per 60 s and one slot reserved, a reply with more than about 19 clauses per minute gets mid-answer sentences returned as 'throttled' and dropped. Speech then skips interior sentences, while the plan requires coalescing short clauses and continuous Speak writes that do not each Flush.",
+      "evidence": "submitClause ends with `return flush(false);` after every Speak; the test shows the third clause 'throttled' under flushesPerMinute=3.",
+      "proposed_check": "Fake clock, documented limits, 25 short clauses within 60 s. Count the 'throttled' clauses.",
+      "remedy": "Flush only the first clause early, then coalesce: send Speak without Flush and flush on a timer or boundary within the budget."
+    }
+  ],
+  "coverage_gaps": [
+    "The 61 historical generated research artifacts (~3.3 MB) were omitted by design. They are not implementation source and do not block correctness review of the implementation.",
+    "The excluded `.agents/research/` inputs do not affect this review."
+  ]
+}

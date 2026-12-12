@@ -1,0 +1,2369 @@
+
+> @operatorworks/switchboard@0.0.0 verify:package
+> node scripts/verify-package.mjs
+
+
+> @operatorworks/switchboard@0.0.0 build
+> npm run clean && tsc -p tsconfig.json && npm run build:pi && npm run build:codex && npm run build:claude && npm run build:pi-host && npm run build:claude-host && npm run build:cursor && npm run build:browser
+
+
+> @operatorworks/switchboard@0.0.0 clean
+> node --input-type=module -e 'import { rmSync } from "node:fs"; rmSync("dist", { recursive: true, force: true });'
+
+
+> @operatorworks/switchboard@0.0.0 build:pi
+> tsc -p adapters/pi/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:codex
+> tsc -p adapters/codex/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:claude
+> tsc -p adapters/claude/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:pi-host
+> tsc -p adapters/pi-host/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:claude-host
+> tsc -p adapters/claude-host/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:cursor
+> tsc -p adapters/cursor/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:browser
+> tsc -p tsconfig.browser.json
+
+
+added 3 packages in 673ms
+PASS installed voice/provider/browser imports without optional peers
+TAP version 13
+# Subtest: direct native sign-in preserves adapter material, options and qualified route
+ok 1 - direct native sign-in preserves adapter material, options and qualified route
+  ---
+  duration_ms: 1.230937
+  type: 'test'
+  ...
+# Subtest: config, scope and boundary mutations cannot cross concurrent credential scopes
+ok 2 - config, scope and boundary mutations cannot cross concurrent credential scopes
+  ---
+  duration_ms: 0.56162
+  type: 'test'
+  ...
+# Subtest: each explicit boundary resolves afresh, including work resumed by the caller
+ok 3 - each explicit boundary resolves afresh, including work resumed by the caller
+  ---
+  duration_ms: 0.233794
+  type: 'test'
+  ...
+# Subtest: invalid known configuration fails before resolution or native dispatch
+ok 4 - invalid known configuration fails before resolution or native dispatch
+  ---
+  duration_ms: 0.494371
+  type: 'test'
+  ...
+# Subtest: host-authorized HTTP and HTTPS roots and custom protocols remain exact
+ok 5 - host-authorized HTTP and HTTPS roots and custom protocols remain exact
+  ---
+  duration_ms: 0.247233
+  type: 'test'
+  ...
+# Subtest: proxy result validation cannot fall back to direct auth
+ok 6 - proxy result validation cannot fall back to direct auth
+  ---
+  duration_ms: 0.358386
+  type: 'test'
+  ...
+# Subtest: resolver exceptions, rejected thenables and throwing result accessors return safe failures
+ok 7 - resolver exceptions, rejected thenables and throwing result accessors return safe failures
+  ---
+  duration_ms: 0.309299
+  type: 'test'
+  ...
+# Subtest: invalid boundaries fail before resolution and abort prevents successful credential dispatch
+ok 8 - invalid boundaries fail before resolution and abort prevents successful credential dispatch
+  ---
+  duration_ms: 0.211873
+  type: 'test'
+  ...
+# Subtest: known fields are captured once before validation, including accessor-backed inputs
+ok 9 - known fields are captured once before validation, including accessor-backed inputs
+  ---
+  duration_ms: 0.240737
+  type: 'test'
+  ...
+# Subtest: every qualified domain code gets its fixed bounded error wrapper
+ok 10 - every qualified domain code gets its fixed bounded error wrapper
+  ---
+  duration_ms: 1.199097
+  type: 'test'
+  ...
+# Subtest: unowned structural native codes, errors, clones and forgeries lose provenance
+ok 11 - unowned structural native codes, errors, clones and forgeries lose provenance
+  ---
+  duration_ms: 0.251186
+  type: 'test'
+  ...
+# Subtest: all returned records and nested errors are immutable
+ok 12 - all returned records and nested errors are immutable
+  ---
+  duration_ms: 0.458163
+  type: 'test'
+  ...
+# Subtest: secrets across endpoint, headers, credentials, checkpoints and nested native errors are suppressed whole
+ok 13 - secrets across endpoint, headers, credentials, checkpoints and nested native errors are suppressed whole
+  ---
+  duration_ms: 0.27813
+  type: 'test'
+  ...
+# Subtest: malformed runtime boundaries and hostile nested values run zero hooks and throw no exceptions
+ok 14 - malformed runtime boundaries and hostile nested values run zero hooks and throw no exceptions
+  ---
+  duration_ms: 1.690621
+  type: 'test'
+  ...
+# Subtest: an installed event stream delivers owned projections for listener serialization
+ok 15 - an installed event stream delivers owned projections for listener serialization
+  ---
+  duration_ms: 0.389267
+  type: 'test'
+  ...
+# Subtest: records from a separate installed package instance have no local provenance
+ok 16 - records from a separate installed package instance have no local provenance
+  ---
+  duration_ms: 18.503367
+  type: 'test'
+  ...
+# Subtest: real fixture traversal, empty roots, root aliases and filtering preserve bytes and counts
+ok 17 - real fixture traversal, empty roots, root aliases and filtering preserve bytes and counts
+  ---
+  duration_ms: 29.05954
+  type: 'test'
+  ...
+# Subtest: all input and binding checks precede filesystem access
+ok 18 - all input and binding checks precede filesystem access
+  ---
+  duration_ms: 4.407681
+  type: 'test'
+  ...
+# Subtest: missing and non-directory roots are inaccessible
+ok 19 - missing and non-directory roots are inaccessible
+  ---
+  duration_ms: 1.799005
+  type: 'test'
+  ...
+# Subtest: descendant links, prefix siblings, links inside root and nonregular leaves are rejected
+ok 20 - descendant links, prefix siblings, links inside root and nonregular leaves are rejected
+  ---
+  duration_ms: 16.312071
+  type: 'test'
+  ...
+# Subtest: unreadable fixture leaves and roots report permission failures
+ok 21 - unreadable fixture leaves and roots report permission failures
+  ---
+  duration_ms: 2.43725
+  type: 'test'
+  ...
+# Subtest: corruption is adapter-declared, skip is filtering and callback faults are structured
+ok 22 - corruption is adapter-declared, skip is filtering and callback faults are structured
+  ---
+  duration_ms: 6.064653
+  type: 'test'
+  ...
+# Subtest: exact result, examined and depth bounds remain conservatively truncated
+ok 23 - exact result, examined and depth bounds remain conservatively truncated
+  ---
+  duration_ms: 18.461495
+  type: 'test'
+  ...
+# Subtest: file and total byte limits establish EOF before decoding and charge the growth sentinel
+ok 24 - file and total byte limits establish EOF before decoding and charge the growth sentinel
+  ---
+  duration_ms: 4.011214
+  type: 'test'
+  ...
+# Subtest: growth after stat is bounded by actual bytes including an oversize sentinel
+ok 25 - growth after stat is bounded by actual bytes including an oversize sentinel
+  ---
+  duration_ms: 1.908222
+  type: 'test'
+  ...
+# Subtest: disappearance, leaf replacement and post-open path changes use verified handles
+    # Subtest: absent
+    ok 1 - absent
+      ---
+      duration_ms: 1.713452
+      type: 'test'
+      ...
+    # Subtest: replacement
+    ok 2 - replacement
+      ---
+      duration_ms: 1.576939
+      type: 'test'
+      ...
+    # Subtest: symlink
+    ok 3 - symlink
+      ---
+      duration_ms: 1.803869
+      type: 'test'
+      ...
+    # Subtest: fifo
+    ok 4 - fifo
+      ---
+      duration_ms: 10.344171
+      type: 'test'
+      ...
+    # Subtest: same-handle
+    ok 5 - same-handle
+      ---
+      duration_ms: 2.245105
+      type: 'test'
+      ...
+    1..5
+ok 26 - disappearance, leaf replacement and post-open path changes use verified handles
+  ---
+  duration_ms: 18.325573
+  type: 'test'
+  ...
+# Subtest: directory replacement after open is detected before entry reads
+ok 27 - directory replacement after open is detected before entry reads
+  ---
+  duration_ms: 1.964542
+  type: 'test'
+  ...
+# Subtest: unknown I/O failures remain errors and close every acquired handle
+    # Subtest: realpath
+    ok 1 - realpath
+      ---
+      duration_ms: 1.335578
+      type: 'test'
+      ...
+    # Subtest: lstat
+    ok 2 - lstat
+      ---
+      duration_ms: 0.950487
+      type: 'test'
+      ...
+    # Subtest: read
+    ok 3 - read
+      ---
+      duration_ms: 1.992111
+      type: 'test'
+      ...
+    # Subtest: dir-read
+    ok 4 - dir-read
+      ---
+      duration_ms: 1.306554
+      type: 'test'
+      ...
+    1..4
+ok 28 - unknown I/O failures remain errors and close every acquired handle
+  ---
+  duration_ms: 5.93518
+  type: 'test'
+  ...
+# Subtest: abort during handle acquisition or partial reads waits for cleanup and never decodes a prefix
+    # Subtest: directory
+    ok 1 - directory
+      ---
+      duration_ms: 1.297002
+      type: 'test'
+      ...
+    # Subtest: file
+    ok 2 - file
+      ---
+      duration_ms: 2.895605
+      type: 'test'
+      ...
+    # Subtest: read
+    ok 3 - read
+      ---
+      duration_ms: 4.116206
+      type: 'test'
+      ...
+    1..3
+ok 29 - abort during handle acquisition or partial reads waits for cleanup and never decodes a prefix
+  ---
+  duration_ms: 8.640159
+  type: 'test'
+  ...
+# Subtest: elapsed duration and abort after callbacks stop further work
+    # Subtest: await
+    ok 1 - await
+      ---
+      duration_ms: 25.535275
+      type: 'test'
+      ...
+    # Subtest: select
+    ok 2 - select
+      ---
+      duration_ms: 1.143753
+      type: 'test'
+      ...
+    # Subtest: decode
+    ok 3 - decode
+      ---
+      duration_ms: 1.232329
+      type: 'test'
+      ...
+    1..3
+ok 30 - elapsed duration and abort after callbacks stop further work
+  ---
+  duration_ms: 28.214174
+  type: 'test'
+  ...
+# Subtest: configuration snapshots read known getters once and ignore extra fields
+ok 31 - configuration snapshots read known getters once and ignore extra fields
+  ---
+  duration_ms: 1.558907
+  type: 'test'
+  ...
+# Subtest: throwing configuration getters return a sanitized error before I/O
+ok 32 - throwing configuration getters return a sanitized error before I/O
+  ---
+  duration_ms: 0.670453
+  type: 'test'
+  ...
+# Subtest: the total byte budget is shared across files and growth cannot enlarge it
+ok 33 - the total byte budget is shared across files and growth cannot enlarge it
+  ---
+  duration_ms: 3.629547
+  type: 'test'
+  ...
+# Subtest: abort after a returned directory entry charges the entry before closing
+ok 34 - abort after a returned directory entry charges the entry before closing
+  ---
+  duration_ms: 1.042471
+  type: 'test'
+  ...
+# Subtest: deadline checks include time spent inside either synchronous callback
+    # Subtest: selectFile
+    ok 1 - selectFile
+      ---
+      duration_ms: 125.328354
+      type: 'test'
+      ...
+    # Subtest: decode
+    ok 2 - decode
+      ---
+      duration_ms: 126.332633
+      type: 'test'
+      ...
+    1..2
+ok 35 - deadline checks include time spent inside either synchronous callback
+  ---
+  duration_ms: 251.992429
+  type: 'test'
+  ...
+# Subtest: short reads assemble the whole file before decoding
+ok 36 - short reads assemble the whole file before decoding
+  ---
+  duration_ms: 2.827861
+  type: 'test'
+  ...
+# Subtest: interrupted session dispatch recovers its one effect without resubmission
+ok 37 - interrupted session dispatch recovers its one effect without resubmission
+  ---
+  duration_ms: 1.451434
+  type: 'test'
+  ...
+# Subtest: interrupted new-session dispatch recovers its one effect without resubmission
+ok 38 - interrupted new-session dispatch recovers its one effect without resubmission
+  ---
+  duration_ms: 0.187857
+  type: 'test'
+  ...
+# Subtest: fresh reconciliation is immediately not-ready until run settles and never starts run
+ok 39 - fresh reconciliation is immediately not-ready until run settles and never starts run
+  ---
+  duration_ms: 0.332082
+  type: 'test'
+  ...
+# Subtest: lookup reservation coalesces publication, callback and getter reentry and owns the first signal
+ok 40 - lookup reservation coalesces publication, callback and getter reentry and owns the first signal
+  ---
+  duration_ms: 0.322146
+  type: 'test'
+  ...
+# Subtest: unknown lookup preserves accepted evidence and later explicit lookup refines to a latched result
+ok 41 - unknown lookup preserves accepted evidence and later explicit lookup refines to a latched result
+  ---
+  duration_ms: 0.26533
+  type: 'test'
+  ...
+# Subtest: missing and ambiguous records leave identity-only recovery unknown across explicit calls
+ok 42 - missing and ambiguous records leave identity-only recovery unknown across explicit calls
+  ---
+  duration_ms: 0.146146
+  type: 'test'
+  ...
+# Subtest: terminal restored and fresh observations require no lookup
+ok 43 - terminal restored and fresh observations require no lookup
+  ---
+  duration_ms: 0.270946
+  type: 'test'
+  ...
+# Subtest: abort owns no inferred outcome, while positive native evidence remains valid after abort
+ok 44 - abort owns no inferred outcome, while positive native evidence remains valid after abort
+  ---
+  duration_ms: 0.392067
+  type: 'test'
+  ...
+# Subtest: failed and malformed lookups preserve previous evidence without reading thrown values
+ok 45 - failed and malformed lookups preserve previous evidence without reading thrown values
+  ---
+  duration_ms: 0.929495
+  type: 'test'
+  ...
+# Subtest: lookup identity conflicts cover the exact operation, target, reference and every binding field
+ok 46 - lookup identity conflicts cover the exact operation, target, reference and every binding field
+  ---
+  duration_ms: 0.576836
+  type: 'test'
+  ...
+# Subtest: malformed evidence fails closed and accepted null IDs retain known receipts
+ok 47 - malformed evidence fails closed and accepted null IDs retain known receipts
+  ---
+  duration_ms: 0.748614
+  type: 'test'
+  ...
+# Subtest: recovery construction copies finite envelopes and never reads dispatch or opaque fields
+ok 48 - recovery construction copies finite envelopes and never reads dispatch or opaque fields
+  ---
+  duration_ms: 0.447715
+  type: 'test'
+  ...
+# Subtest: durable intent barrier precedes one effect whose acknowledgement is lost despite all forms of reentry
+ok 49 - durable intent barrier precedes one effect whose acknowledgement is lost despite all forms of reentry
+  ---
+  duration_ms: 2.413474
+  type: 'test'
+  ...
+# Subtest: intent throws, rejections and hostile thenables prevent native entry without inspecting thrown values
+ok 50 - intent throws, rejections and hostile thenables prevent native entry without inspecting thrown values
+  ---
+  duration_ms: 0.397011
+  type: 'test'
+  ...
+# Subtest: abort before intent, at either publication, and after the durable barrier prevents native entry
+ok 51 - abort before intent, at either publication, and after the durable barrier prevents native entry
+  ---
+  duration_ms: 0.329907
+  type: 'test'
+  ...
+# Subtest: both targets retain acceptance and exact native outcomes after cancellation without freezing opaque values
+ok 52 - both targets retain acceptance and exact native outcomes after cancellation without freezing opaque values
+  ---
+  duration_ms: 0.663413
+  type: 'test'
+  ...
+# Subtest: every native failure after entry is unknown including AbortError and inaccessible observations
+ok 53 - every native failure after entry is unknown including AbortError and inaccessible observations
+  ---
+  duration_ms: 0.377603
+  type: 'test'
+  ...
+# Subtest: positive observations require complete finite evidence corresponding to every exact identity field
+ok 54 - positive observations require complete finite evidence corresponding to every exact identity field
+  ---
+  duration_ms: 4.342288
+  type: 'test'
+  ...
+# Subtest: construction failures expose only a fixed TypeError and execute no callbacks
+ok 55 - construction failures expose only a fixed TypeError and execute no callbacks
+  ---
+  duration_ms: 0.491908
+  type: 'test'
+  ...
+# Subtest: proxy signals fail construction without invoking any traps or callbacks
+ok 56 - proxy signals fail construction without invoking any traps or callbacks
+  ---
+  duration_ms: 0.259394
+  type: 'test'
+  ...
+# Subtest: signal invalidation rejects the cached promise with a fixed TypeError before native entry
+ok 57 - signal invalidation rejects the cached promise with a fixed TypeError before native entry
+  ---
+  duration_ms: 0.540484
+  type: 'test'
+  ...
+# Subtest: known fields are read once, options are captured, and opaque proxies are never inspected
+ok 58 - known fields are read once, options are captured, and opaque proxies are never inspected
+  ---
+  duration_ms: 0.373459
+  type: 'test'
+  ...
+# Subtest: throwing publishers, disposed observers, overflow, listener failure and closed streams preserve acceptance
+ok 59 - throwing publishers, disposed observers, overflow, listener failure and closed streams preserve acceptance
+  ---
+  duration_ms: 0.462884
+  type: 'test'
+  ...
+# Subtest: independent handles progress independently and duplicate identities require host admission
+ok 60 - independent handles progress independently and duplicate identities require host admission
+  ---
+  duration_ms: 0.116065
+  type: 'test'
+  ...
+# Subtest: bounds reject invalid counts and unsafe products
+ok 61 - bounds reject invalid counts and unsafe products
+  ---
+  duration_ms: 0.754901
+  type: 'test'
+  ...
+# Subtest: publication is synchronous, delivery is asynchronous FIFO, and no replay exists
+ok 62 - publication is synchronous, delivery is asynchronous FIFO, and no replay exists
+  ---
+  duration_ms: 0.694069
+  type: 'test'
+  ...
+# Subtest: native payloads keep their identity and undefined is a deliverable value
+ok 63 - native payloads keep their identity and undefined is a deliverable value
+  ---
+  duration_ms: 0.141761
+  type: 'test'
+  ...
+# Subtest: one slow observer cannot stall an independent observer
+ok 64 - one slow observer cannot stall an independent observer
+  ---
+  duration_ms: 0.181586
+  type: 'test'
+  ...
+# Subtest: overflow counts the active callback, disconnects explicitly, and drops its suffix
+ok 65 - overflow counts the active callback, disconnects explicitly, and drops its suffix
+  ---
+  duration_ms: 7.477446
+  type: 'test'
+  ...
+# Subtest: capacity one also overflows before its scheduled callback starts
+ok 66 - capacity one also overflows before its scheduled callback starts
+  ---
+  duration_ms: 1.859358
+  type: 'test'
+  ...
+# Subtest: callback publication cannot overtake an already queued event or run concurrently
+ok 67 - callback publication cannot overtake an already queued event or run concurrently
+  ---
+  duration_ms: 0.23141
+  type: 'test'
+  ...
+# Subtest: overflow abort handlers cannot reorder publication for remaining observers
+ok 68 - overflow abort handlers cannot reorder publication for remaining observers
+  ---
+  duration_ms: 0.212401
+  type: 'test'
+  ...
+# Subtest: throw failure is isolated and exposes only a safe terminal code
+ok 69 - throw failure is isolated and exposes only a safe terminal code
+  ---
+  duration_ms: 0.299522
+  type: 'test'
+  ...
+# Subtest: reject failure is isolated and exposes only a safe terminal code
+ok 70 - reject failure is isolated and exposes only a safe terminal code
+  ---
+  duration_ms: 0.147985
+  type: 'test'
+  ...
+# Subtest: thenable failure is isolated and exposes only a safe terminal code
+ok 71 - thenable failure is isolated and exposes only a safe terminal code
+  ---
+  duration_ms: 0.080961
+  type: 'test'
+  ...
+# Subtest: already-aborted subscriptions take no lease, even when admission is full
+ok 72 - already-aborted subscriptions take no lease, even when admission is full
+  ---
+  duration_ms: 0.108736
+  type: 'test'
+  ...
+# Subtest: input abort survives stopped propagation during idle delivery
+ok 73 - input abort survives stopped propagation during idle delivery
+  ---
+  duration_ms: 1.248473
+  type: 'test'
+  ...
+# Subtest: input abort survives stopped propagation during scheduled delivery
+ok 74 - input abort survives stopped propagation during scheduled delivery
+  ---
+  duration_ms: 0.245474
+  type: 'test'
+  ...
+# Subtest: input abort survives stopped propagation during active delivery
+ok 75 - input abort survives stopped propagation during active delivery
+  ---
+  duration_ms: 0.245122
+  type: 'test'
+  ...
+# Subtest: disposed detaches immediately, preserves native work, and consumes late rejection
+ok 76 - disposed detaches immediately, preserves native work, and consumes late rejection
+  ---
+  duration_ms: 0.25085
+  type: 'test'
+  ...
+# Subtest: aborted detaches immediately, preserves native work, and consumes late rejection
+ok 77 - aborted detaches immediately, preserves native work, and consumes late rejection
+  ---
+  duration_ms: 0.149185
+  type: 'test'
+  ...
+# Subtest: closed detaches immediately, preserves native work, and consumes late rejection
+ok 78 - closed detaches immediately, preserves native work, and consumes late rejection
+  ---
+  duration_ms: 0.148881
+  type: 'test'
+  ...
+# Subtest: repeated subscribe/dispose cannot accumulate unlimited hung callbacks
+ok 79 - repeated subscribe/dispose cannot accumulate unlimited hung callbacks
+  ---
+  duration_ms: 0.350627
+  type: 'test'
+  ...
+# Subtest: close clears every queue before reentrant abort handlers and stays idempotent
+ok 80 - close clears every queue before reentrant abort handlers and stays idempotent
+  ---
+  duration_ms: 0.232226
+  type: 'test'
+  ...
+# Subtest: every adapter, situation, admission and mechanism is accepted or rejected per the capability table
+ok 81 - every adapter, situation, admission and mechanism is accepted or rejected per the capability table
+  ---
+  duration_ms: 20.181603
+  type: 'test'
+  ...
+# Subtest: options carry honest delivery classes and qualification labels
+ok 82 - options carry honest delivery classes and qualification labels
+  ---
+  duration_ms: 4.224078
+  type: 'test'
+  ...
+# Subtest: capability tables name paired repair as unavailable everywhere and settle and defer as native-free
+ok 83 - capability tables name paired repair as unavailable everywhere and settle and defer as native-free
+  ---
+  duration_ms: 0.237666
+  type: 'test'
+  ...
+# Subtest: observations classify epochs, partial output and unobservable native state
+ok 84 - observations classify epochs, partial output and unobservable native state
+  ---
+  duration_ms: 0.938983
+  type: 'test'
+  ...
+# Subtest: situation keys are deterministic and change with the batch, observation and admission
+ok 85 - situation keys are deterministic and change with the batch, observation and admission
+  ---
+  duration_ms: 0.638772
+  type: 'test'
+  ...
+# Subtest: no policy defers, a failing policy is a typed error and an unavailable policy choice is rejected
+ok 86 - no policy defers, a failing policy is a typed error and an unavailable policy choice is rejected
+  ---
+  duration_ms: 1.380026
+  type: 'test'
+  ...
+# Subtest: class, configured and this-using policies run as methods on the policy object
+ok 87 - class, configured and this-using policies run as methods on the policy object
+  ---
+  duration_ms: 0.321938
+  type: 'test'
+  ...
+# Subtest: decisions are write-once by situation key with idempotent replay
+ok 88 - decisions are write-once by situation key with idempotent replay
+  ---
+  duration_ms: 1.964383
+  type: 'test'
+  ...
+# Subtest: situations are re-derived, so tampered or forged situations are rejected everywhere
+ok 89 - situations are re-derived, so tampered or forged situations are rejected everywhere
+  ---
+  duration_ms: 2.700372
+  type: 'test'
+  ...
+# Subtest: a decision for an earlier situation of the same batch is stale, not tampered
+ok 90 - a decision for an earlier situation of the same batch is stale, not tampered
+  ---
+  duration_ms: 0.273698
+  type: 'test'
+  ...
+# Subtest: batches whose public IDs could overflow a fact are rejected at parse, so every fact fits maxFactBytes
+ok 91 - batches whose public IDs could overflow a fact are rejected at parse, so every fact fits maxFactBytes
+  ---
+  duration_ms: 15.526178
+  type: 'test'
+  ...
+# Subtest: CUSTOM facts are versioned, carry only public correlations and never encode a terminal
+ok 92 - CUSTOM facts are versioned, carry only public correlations and never encode a terminal
+  ---
+  duration_ms: 0.646837
+  type: 'test'
+  ...
+# Subtest: boundary parsing rejects malformed or mismatched batch envelopes
+ok 93 - boundary parsing rejects malformed or mismatched batch envelopes
+  ---
+  duration_ms: 2.125823
+  type: 'test'
+  ...
+# Subtest: host conformance names its contracts
+ok 94 - host conformance names its contracts
+  ---
+  duration_ms: 0.790613
+  type: 'test'
+  ...
+# Subtest: host conformance (default): segments
+ok 95 - host conformance (default): segments
+  ---
+  duration_ms: 5.23775
+  type: 'test'
+  ...
+# Subtest: host conformance (default): interaction
+ok 96 - host conformance (default): interaction
+  ---
+  duration_ms: 1.335898
+  type: 'test'
+  ...
+# Subtest: host conformance (default): history
+ok 97 - host conformance (default): history
+  ---
+  duration_ms: 0.385603
+  type: 'test'
+  ...
+# Subtest: host conformance (default): interrupt
+ok 98 - host conformance (default): interrupt
+  ---
+  duration_ms: 60.991565
+  type: 'test'
+  ...
+# Subtest: host conformance (default): host-launcher
+ok 99 - host conformance (default): host-launcher
+  ---
+  duration_ms: 0.494371
+  type: 'test'
+  ...
+# Subtest: host conformance (fresh-process, two pending, fingerprint after exit): segments
+ok 100 - host conformance (fresh-process, two pending, fingerprint after exit): segments
+  ---
+  duration_ms: 0.762693
+  type: 'test'
+  ...
+# Subtest: host conformance (fresh-process, two pending, fingerprint after exit): interaction
+ok 101 - host conformance (fresh-process, two pending, fingerprint after exit): interaction
+  ---
+  duration_ms: 0.608597
+  type: 'test'
+  ...
+# Subtest: host conformance (fresh-process, two pending, fingerprint after exit): history
+ok 102 - host conformance (fresh-process, two pending, fingerprint after exit): history
+  ---
+  duration_ms: 0.148881
+  type: 'test'
+  ...
+# Subtest: host conformance (fresh-process, two pending, fingerprint after exit): interrupt
+ok 103 - host conformance (fresh-process, two pending, fingerprint after exit): interrupt
+  ---
+  duration_ms: 60.492889
+  type: 'test'
+  ...
+# Subtest: host conformance (fresh-process, two pending, fingerprint after exit): host-launcher
+ok 104 - host conformance (fresh-process, two pending, fingerprint after exit): host-launcher
+  ---
+  duration_ms: 0.23917
+  type: 'test'
+  ...
+# Subtest: host conformance (no inspect, no fingerprint): segments
+ok 105 - host conformance (no inspect, no fingerprint): segments
+  ---
+  duration_ms: 0.480883
+  type: 'test'
+  ...
+# Subtest: host conformance (no inspect, no fingerprint): interaction
+ok 106 - host conformance (no inspect, no fingerprint): interaction
+  ---
+  duration_ms: 0.332002
+  type: 'test'
+  ...
+# Subtest: host conformance (no inspect, no fingerprint): history
+ok 107 - host conformance (no inspect, no fingerprint): history
+  ---
+  duration_ms: 0.037648
+  type: 'test'
+  ...
+# Subtest: host conformance (no inspect, no fingerprint): interrupt
+ok 108 - host conformance (no inspect, no fingerprint): interrupt
+  ---
+  duration_ms: 61.513953
+  type: 'test'
+  ...
+# Subtest: host conformance (no inspect, no fingerprint): host-launcher
+ok 109 - host conformance (no inspect, no fingerprint): host-launcher
+  ---
+  duration_ms: 0.212993
+  type: 'test'
+  ...
+# Subtest: host-launcher conformance rejects a fallback after a denied launch
+ok 110 - host-launcher conformance rejects a fallback after a denied launch
+  ---
+  duration_ms: 1.0722
+  type: 'test'
+  ...
+# Subtest: interaction conformance rejects a host call dropped beyond the pending limit
+ok 111 - interaction conformance rejects a host call dropped beyond the pending limit
+  ---
+  duration_ms: 0.520036
+  type: 'test'
+  ...
+# Subtest: a denied host launch is an open error and never reaches native work
+ok 112 - a denied host launch is an open error and never reaches native work
+  ---
+  duration_ms: 0.078337
+  type: 'test'
+  ...
+# Subtest: a same-process adapter refuses a continuation reopened in another process
+ok 113 - a same-process adapter refuses a continuation reopened in another process
+  ---
+  duration_ms: 0.146993
+  type: 'test'
+  ...
+# Subtest: a failing scenario still disposes its subject
+ok 114 - a failing scenario still disposes its subject
+  ---
+  duration_ms: 0.210721
+  type: 'test'
+  ...
+# Subtest: Crew reconstructs persisted command ownership
+ok 115 - Crew reconstructs persisted command ownership
+  ---
+  duration_ms: 5.267062
+  type: 'test'
+  ...
+# Subtest: AgentUI keeps view and command ownership separate
+ok 116 - AgentUI keeps view and command ownership separate
+  ---
+  duration_ms: 1.491035
+  type: 'test'
+  ...
+# Subtest: host admission rechecks the journal before native entry
+ok 117 - host admission rechecks the journal before native entry
+  ---
+  duration_ms: 0.570596
+  type: 'test'
+  ...
+# Subtest: host controls reject missing intent bytes without native entry
+ok 118 - host controls reject missing intent bytes without native entry
+  ---
+  duration_ms: 1.282457
+  type: 'test'
+  ...
+# Subtest: host controls reject unsafe resubmission
+ok 119 - host controls reject unsafe resubmission
+  ---
+  duration_ms: 0.89367
+  type: 'test'
+  ...
+# Subtest: host controls reject command closure with a view
+ok 120 - host controls reject command closure with a view
+  ---
+  duration_ms: 0.642565
+  type: 'test'
+  ...
+# Subtest: host controls reject approval validation delegated to the backend
+ok 121 - host controls reject approval validation delegated to the backend
+  ---
+  duration_ms: 0.57274
+  type: 'test'
+  ...
+# Subtest: a no-auth loopback route resolves without material and keeps its principal across ports
+ok 122 - a no-auth loopback route resolves without material and keeps its principal across ports
+  ---
+  duration_ms: 1.417226
+  type: 'test'
+  ...
+# Subtest: a host bearer resolves per boundary with its account header and no /v1 suffix
+ok 123 - a host bearer resolves per boundary with its account header and no /v1 suffix
+  ---
+  duration_ms: 0.267186
+  type: 'test'
+  ...
+# Subtest: the helper form resolves without material
+ok 124 - the helper form resolves without material
+  ---
+  duration_ms: 0.123585
+  type: 'test'
+  ...
+# Subtest: material that does not match the declared form is unavailable, never another route
+ok 125 - material that does not match the declared form is unavailable, never another route
+  ---
+  duration_ms: 0.388099
+  type: 'test'
+  ...
+# Subtest: host route configuration requires its purpose, form, principal, endpoint and protocol
+ok 126 - host route configuration requires its purpose, form, principal, endpoint and protocol
+  ---
+  duration_ms: 0.229202
+  type: 'test'
+  ...
+# Subtest: the litellm-proxy route is unchanged beside the host route
+ok 127 - the litellm-proxy route is unchanged beside the host route
+  ---
+  duration_ms: 0.139601
+  type: 'test'
+  ...
+# Subtest: installed approval continuation preserves native choices with or without a tool
+ok 128 - installed approval continuation preserves native choices with or without a tool
+  ---
+  duration_ms: 1.572907
+  type: 'test'
+  ...
+# Subtest: every binding field, session token, target kind and native ID must correspond
+ok 129 - every binding field, session token, target kind and native ID must correspond
+  ---
+  duration_ms: 0.670181
+  type: 'test'
+  ...
+# Subtest: delegation requires an exact order-independent set, including session identity
+ok 130 - delegation requires an exact order-independent set, including session identity
+  ---
+  duration_ms: 0.21189
+  type: 'test'
+  ...
+# Subtest: effect, delivery and result facts allow their entire cross-product
+ok 131 - effect, delivery and result facts allow their entire cross-product
+  ---
+  duration_ms: 0.486708
+  type: 'test'
+  ...
+# Subtest: malformed expected records and continuation envelopes fail without opaque errors
+ok 132 - malformed expected records and continuation envelopes fail without opaque errors
+  ---
+  duration_ms: 1.097112
+  type: 'test'
+  ...
+# Subtest: choice and child lists are nonempty, bounded, dense and unique
+ok 133 - choice and child lists are nonempty, bounded, dense and unique
+  ---
+  duration_ms: 7.301909
+  type: 'test'
+  ...
+# Subtest: known envelopes are copied and frozen, unknown fields discarded, opaque payloads retained
+ok 134 - known envelopes are copied and frozen, unknown fields discarded, opaque payloads retained
+  ---
+  duration_ms: 0.463891
+  type: 'test'
+  ...
+# Subtest: thrown proxies are redacted without inspecting their prototype or properties
+ok 135 - thrown proxies are redacted without inspecting their prototype or properties
+  ---
+  duration_ms: 0.115057
+  type: 'test'
+  ...
+# Subtest: thrown revoked proxies return a frozen invalid-input outcome
+ok 136 - thrown revoked proxies return a frozen invalid-input outcome
+  ---
+  duration_ms: 0.092241
+  type: 'test'
+  ...
+# Subtest: input-access exceptions are redacted and known fields are read once
+ok 137 - input-access exceptions are redacted and known fields are read once
+  ---
+  duration_ms: 0.268626
+  type: 'test'
+  ...
+# Subtest: installed discovery retains sessions and unidentified file failures for every termination
+ok 138 - installed discovery retains sessions and unidentified file failures for every termination
+  ---
+  duration_ms: 2.472178
+  type: 'test'
+  ...
+# Subtest: installed discovery preserves settled failures on abort and returns an empty pre-aborted page
+ok 139 - installed discovery preserves settled failures on abort and returns an empty pre-aborted page
+  ---
+  duration_ms: 0.482596
+  type: 'test'
+  ...
+# Subtest: installed controlled discovery retains a settled fatal page through later abort and cleanup
+ok 140 - installed controlled discovery retains a settled fatal page through later abort and cleanup
+  ---
+  duration_ms: 0.726309
+  type: 'test'
+  ...
+# Subtest: installed controlled discovery settles abort before an outstanding failure without inventing a diagnostic
+ok 141 - installed controlled discovery settles abort before an outstanding failure without inventing a diagnostic
+  ---
+  duration_ms: 0.348866
+  type: 'test'
+  ...
+# Subtest: installed controlled discovery can return a failed page before any observation settles
+ok 142 - installed controlled discovery can return a failed page before any observation settles
+  ---
+  duration_ms: 0.335138
+  type: 'test'
+  ...
+# Subtest: installed discovery file diagnostics grant no session reference or safe serialization provenance
+ok 143 - installed discovery file diagnostics grant no session reference or safe serialization provenance
+  ---
+  duration_ms: 0.507155
+  type: 'test'
+  ...
+# Subtest: installed session parsers copy and freeze known envelope fields
+ok 144 - installed session parsers copy and freeze known envelope fields
+  ---
+  duration_ms: 0.991959
+  type: 'test'
+  ...
+# Subtest: every native binding dimension must match for sessions and checkpoints
+ok 145 - every native binding dimension must match for sessions and checkpoints
+  ---
+  duration_ms: 0.26597
+  type: 'test'
+  ...
+# Subtest: persisted envelopes reject malformed shapes, text and unsupported versions
+ok 146 - persisted envelopes reject malformed shapes, text and unsupported versions
+  ---
+  duration_ms: 0.648324
+  type: 'test'
+  ...
+# Subtest: opaque references are not interpreted or authenticated by core
+ok 147 - opaque references are not interpreted or authenticated by core
+  ---
+  duration_ms: 0.137825
+  type: 'test'
+  ...
+# Subtest: bounds require positive integers below all ceilings and copy the result
+ok 148 - bounds require positive integers below all ceilings and copy the result
+  ---
+  duration_ms: 0.192849
+  type: 'test'
+  ...
+1..148
+# tests 165
+# suites 0
+# pass 165
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 667.313618
+PASS Cursor control omission: cloned SDK baseline, 17 required fields and resume-only tools
+TAP version 13
+# Subtest: async fake qualification: uncertainty
+ok 1 - async fake qualification: uncertainty
+  ---
+  duration_ms: 5.163942
+  type: 'test'
+  ...
+# Subtest: async fake qualification: sessions
+ok 2 - async fake qualification: sessions
+  ---
+  duration_ms: 0.997287
+  type: 'test'
+  ...
+# Subtest: async fake qualification: interaction
+ok 3 - async fake qualification: interaction
+  ---
+  duration_ms: 1.812493
+  type: 'test'
+  ...
+# Subtest: async fake qualification: events
+ok 4 - async fake qualification: events
+  ---
+  duration_ms: 3.098582
+  type: 'test'
+  ...
+# Subtest: fake qualification: uncertainty
+ok 5 - fake qualification: uncertainty
+  ---
+  duration_ms: 5.876427
+  type: 'test'
+  ...
+# Subtest: qualification preserves failed acquisition: uncertainty
+ok 6 - qualification preserves failed acquisition: uncertainty
+  ---
+  duration_ms: 0.385859
+  type: 'test'
+  ...
+# Subtest: qualification preserves falsy abort: uncertainty
+ok 7 - qualification preserves falsy abort: uncertainty
+  ---
+  duration_ms: 0.29053
+  type: 'test'
+  ...
+# Subtest: qualification retains primary and cleanup failures: uncertainty
+ok 8 - qualification retains primary and cleanup failures: uncertainty
+  ---
+  duration_ms: 0.432275
+  type: 'test'
+  ...
+# Subtest: fake qualification: sessions
+ok 9 - fake qualification: sessions
+  ---
+  duration_ms: 0.737749
+  type: 'test'
+  ...
+# Subtest: qualification preserves failed acquisition: sessions
+ok 10 - qualification preserves failed acquisition: sessions
+  ---
+  duration_ms: 0.174609
+  type: 'test'
+  ...
+# Subtest: qualification preserves falsy abort: sessions
+ok 11 - qualification preserves falsy abort: sessions
+  ---
+  duration_ms: 0.139041
+  type: 'test'
+  ...
+# Subtest: qualification retains primary and cleanup failures: sessions
+ok 12 - qualification retains primary and cleanup failures: sessions
+  ---
+  duration_ms: 0.214401
+  type: 'test'
+  ...
+# Subtest: fake qualification: interaction
+ok 13 - fake qualification: interaction
+  ---
+  duration_ms: 1.758605
+  type: 'test'
+  ...
+# Subtest: qualification preserves failed acquisition: interaction
+ok 14 - qualification preserves failed acquisition: interaction
+  ---
+  duration_ms: 0.230641
+  type: 'test'
+  ...
+# Subtest: qualification preserves falsy abort: interaction
+ok 15 - qualification preserves falsy abort: interaction
+  ---
+  duration_ms: 0.160385
+  type: 'test'
+  ...
+# Subtest: qualification retains primary and cleanup failures: interaction
+ok 16 - qualification retains primary and cleanup failures: interaction
+  ---
+  duration_ms: 0.278242
+  type: 'test'
+  ...
+# Subtest: fake qualification: events
+ok 17 - fake qualification: events
+  ---
+  duration_ms: 3.705419
+  type: 'test'
+  ...
+# Subtest: qualification preserves failed acquisition: events
+ok 18 - qualification preserves failed acquisition: events
+  ---
+  duration_ms: 0.184066
+  type: 'test'
+  ...
+# Subtest: qualification preserves falsy abort: events
+ok 19 - qualification preserves falsy abort: events
+  ---
+  duration_ms: 0.169921
+  type: 'test'
+  ...
+# Subtest: qualification retains primary and cleanup failures: events
+ok 20 - qualification retains primary and cleanup failures: events
+  ---
+  duration_ms: 0.233346
+  type: 'test'
+  ...
+# Subtest: qualification rejects recovery dispatch
+ok 21 - qualification rejects recovery dispatch
+  ---
+  duration_ms: 1.217369
+  type: 'test'
+  ...
+# Subtest: qualification rejects false certainty
+ok 22 - qualification rejects false certainty
+  ---
+  duration_ms: 0.352722
+  type: 'test'
+  ...
+# Subtest: qualification rejects async close promise replacement
+ok 23 - qualification rejects async close promise replacement
+  ---
+  duration_ms: 1.553067
+  type: 'test'
+  ...
+# Subtest: qualification rejects effect-derived delivery
+ok 24 - qualification rejects effect-derived delivery
+  ---
+  duration_ms: 1.278841
+  type: 'test'
+  ...
+# Subtest: qualification isolates rejected continuation inputs
+ok 25 - qualification isolates rejected continuation inputs
+  ---
+  duration_ms: 0.920439
+  type: 'test'
+  ...
+# Subtest: qualification rejects ignored subscription abort
+ok 26 - qualification rejects ignored subscription abort
+  ---
+  duration_ms: 251.058623
+  type: 'test'
+  ...
+# PASS installed voice/provider/browser imports without optional peers
+# Subtest: qualification/voice.consumer.mjs
+ok 3 - qualification/voice.consumer.mjs
+  ---
+  duration_ms: 191.154764
+  type: 'test'
+  ...
+1..27
+# tests 27
+# suites 0
+# pass 27
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 485.981306
+Verified installed testkit factory declarations, isolation, and import without test registration.
+
+added 3 packages in 553ms
+TAP version 13
+# Subtest: alias qualification: uncertainty
+ok 1 - alias qualification: uncertainty
+  ---
+  duration_ms: 5.387399
+  type: 'test'
+  ...
+# Subtest: alias qualification: sessions
+ok 2 - alias qualification: sessions
+  ---
+  duration_ms: 1.15524
+  type: 'test'
+  ...
+# Subtest: alias qualification: interaction
+ok 3 - alias qualification: interaction
+  ---
+  duration_ms: 1.746509
+  type: 'test'
+  ...
+# Subtest: alias qualification: events
+ok 4 - alias qualification: events
+  ---
+  duration_ms: 3.271448
+  type: 'test'
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 4
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 324.581859
+Verified dev-only artifact alias without a separate canonical core install.
+
+added 4 packages in 752ms
+Verified 16 exact installed observability negative type diagnostics.
+Verified installed observability with only its API peer and strict negative type fixtures.
+npm warn deprecated @opentelemetry/sdk-trace-node@2.12.0: Use @opentelemetry/sdk-trace package
+npm warn deprecated @opentelemetry/sdk-trace-base@2.12.0: Use @opentelemetry/sdk-trace package
+
+added 23 packages in 993ms
+observability-sdk-consumer@ /tmp/switchboard-package-66Hsha/observability-sdk-consumer
+├── @ag-ui/core@1.0.4
+├── @opentelemetry/api@1.9.0
+├─┬ @opentelemetry/exporter-trace-otlp-proto@0.223.0
+│ ├── @opentelemetry/api@1.9.0 deduped
+│ ├─┬ @opentelemetry/otlp-exporter-base@0.223.0
+│ │ └── @opentelemetry/api@1.9.0 deduped
+│ ├─┬ @opentelemetry/otlp-transformer@0.223.0
+│ │ ├─┬ @opentelemetry/api-logs@0.223.0
+│ │ │ └── @opentelemetry/api@1.9.0 deduped
+│ │ ├── @opentelemetry/api@1.9.0 deduped
+│ │ ├── @opentelemetry/resources@2.12.0 deduped
+│ │ ├─┬ @opentelemetry/sdk-logs@0.223.0
+│ │ │ ├── @opentelemetry/api@1.9.0 deduped
+│ │ │ └── @opentelemetry/resources@2.12.0 deduped
+│ │ └─┬ @opentelemetry/sdk-metrics@2.12.0
+│ │   ├── @opentelemetry/api@1.9.0 deduped
+│ │   └── @opentelemetry/resources@2.12.0 deduped
+│ └─┬ @opentelemetry/sdk-trace@2.12.0
+│   ├── @opentelemetry/api@1.9.0 deduped
+│   └── @opentelemetry/resources@2.12.0 deduped
+├─┬ @opentelemetry/resources@2.12.0
+│ ├── @opentelemetry/api@1.9.0 deduped
+│ └─┬ @opentelemetry/core@2.12.0
+│   └── @opentelemetry/api@1.9.0 deduped
+├─┬ @opentelemetry/sdk-trace-base@2.12.0
+│ ├── @opentelemetry/api@1.9.0 deduped
+│ └── @opentelemetry/resources@2.12.0 deduped
+├─┬ @opentelemetry/sdk-trace-node@2.12.0
+│ ├── @opentelemetry/api@1.9.0 deduped
+│ ├─┬ @opentelemetry/context-async-hooks@2.12.0
+│ │ └── @opentelemetry/api@1.9.0 deduped
+│ └── @opentelemetry/sdk-trace-base@2.12.0 deduped
+├─┬ @operatorworks/switchboard@0.0.0
+│ ├── @ag-ui/core@1.0.4 deduped
+│ └── @opentelemetry/api@1.9.0 deduped
+├── @types/node@24.19.2
+└── ajv@8.20.0
+
+TAP version 13
+# Subtest: installed baseline maps one observed turn into AG-UI events and payload-free spans
+ok 1 - installed baseline maps one observed turn into AG-UI events and payload-free spans
+  ---
+  duration_ms: 5.754954
+  type: 'test'
+  ...
+# Subtest: real HTTP host records success-none
+ok 2 - real HTTP host records success-none
+  ---
+  duration_ms: 42.925399
+  type: 'test'
+  ...
+# Subtest: real HTTP host records success-sanitized
+ok 3 - real HTTP host records success-sanitized
+  ---
+  duration_ms: 34.978733
+  type: 'test'
+  ...
+# Subtest: real HTTP host records missing-usage
+ok 4 - real HTTP host records missing-usage
+  ---
+  duration_ms: 18.079778
+  type: 'test'
+  ...
+# Subtest: real HTTP host records http-error
+ok 5 - real HTTP host records http-error
+  ---
+  duration_ms: 2.520994
+  type: 'test'
+  ...
+# Subtest: real HTTP host records disconnect
+ok 6 - real HTTP host records disconnect
+  ---
+  duration_ms: 13.23672
+  type: 'test'
+  ...
+# Subtest: real HTTP host records cancelled
+ok 7 - real HTTP host records cancelled
+  ---
+  duration_ms: 1.483114
+  type: 'test'
+  ...
+# Subtest: real HTTP host records parallel
+ok 8 - real HTTP host records parallel
+  ---
+  duration_ms: 16.865659
+  type: 'test'
+  ...
+# Subtest: HTTP calls and success-none outcome survive disabled telemetry and a throwing exporter
+ok 9 - HTTP calls and success-none outcome survive disabled telemetry and a throwing exporter
+  ---
+  duration_ms: 99.008429
+  type: 'test'
+  ...
+# Subtest: HTTP calls and success-sanitized outcome survive disabled telemetry and a throwing exporter
+ok 10 - HTTP calls and success-sanitized outcome survive disabled telemetry and a throwing exporter
+  ---
+  duration_ms: 94.642254
+  type: 'test'
+  ...
+# Subtest: HTTP calls and missing-usage outcome survive disabled telemetry and a throwing exporter
+ok 11 - HTTP calls and missing-usage outcome survive disabled telemetry and a throwing exporter
+  ---
+  duration_ms: 48.988626
+  type: 'test'
+  ...
+# Subtest: HTTP calls and http-error outcome survive disabled telemetry and a throwing exporter
+ok 12 - HTTP calls and http-error outcome survive disabled telemetry and a throwing exporter
+  ---
+  duration_ms: 2.369937
+  type: 'test'
+  ...
+# Subtest: HTTP calls and disconnect outcome survive disabled telemetry and a throwing exporter
+ok 13 - HTTP calls and disconnect outcome survive disabled telemetry and a throwing exporter
+  ---
+  duration_ms: 31.768886
+  type: 'test'
+  ...
+# Subtest: HTTP calls and cancelled outcome survive disabled telemetry and a throwing exporter
+ok 14 - HTTP calls and cancelled outcome survive disabled telemetry and a throwing exporter
+  ---
+  duration_ms: 2.166015
+  type: 'test'
+  ...
+# Subtest: HTTP calls and parallel outcome survive disabled telemetry and a throwing exporter
+ok 15 - HTTP calls and parallel outcome survive disabled telemetry and a throwing exporter
+  ---
+  duration_ms: 49.723145
+  type: 'test'
+  ...
+# Subtest: Datadog copy preserves the readable span while adding only validated metadata
+ok 16 - Datadog copy preserves the readable span while adding only validated metadata
+  ---
+  duration_ms: 32.796141
+  type: 'test'
+  ...
+# Subtest: Datadog decorator preserves callback, flush, and shutdown contracts
+ok 17 - Datadog decorator preserves callback, flush, and shutdown contracts
+  ---
+  duration_ms: 0.298226
+  type: 'test'
+  ...
+# Subtest: real OTLP fanout delivers to the healthy endpoint when another endpoint refuses connections
+ok 18 - real OTLP fanout delivers to the healthy endpoint when another endpoint refuses connections
+  ---
+  duration_ms: 37.5584
+  type: 'test'
+  ...
+# Subtest: host owns provider lifecycle independently from the borrowed observer
+ok 19 - host owns provider lifecycle independently from the borrowed observer
+  ---
+  duration_ms: 1.428634
+  type: 'test'
+  ...
+# Subtest: observability records explicit parentage, independent requests, and missing versus zero usage
+ok 20 - observability records explicit parentage, independent requests, and missing versus zero usage
+  ---
+  duration_ms: 4.998821
+  type: 'test'
+  ...
+# Subtest: observability terminal outcomes remain separate from backend error status
+ok 21 - observability terminal outcomes remain separate from backend error status
+  ---
+  duration_ms: 2.340897
+  type: 'test'
+  ...
+# Subtest: observability supplies private validated metadata to real SDK sampling and onStart
+ok 22 - observability supplies private validated metadata to real SDK sampling and onStart
+  ---
+  duration_ms: 2.252832
+  type: 'test'
+  ...
+# Subtest: observability closes a real SDK span acquired after onStart revokes its reservation
+ok 23 - observability closes a real SDK span acquired after onStart revokes its reservation
+  ---
+  duration_ms: 1.433994
+  type: 'test'
+  ...
+# Subtest: observability bounds and close release ownership without SDK shutdown
+ok 24 - observability bounds and close release ownership without SDK shutdown
+  ---
+  duration_ms: 0.374115
+  type: 'test'
+  ...
+# Subtest: observability validates metadata and snapshots caller mutation without reading hostile objects
+ok 25 - observability validates metadata and snapshots caller mutation without reading hostile objects
+  ---
+  duration_ms: 0.393571
+  type: 'test'
+  ...
+# Subtest: observability none policy never traverses supplied content
+ok 26 - observability none policy never traverses supplied content
+  ---
+  duration_ms: 0.221282
+  type: 'test'
+  ...
+# Subtest: observability sanitized text matches independently pinned upstream schemas
+ok 27 - observability sanitized text matches independently pinned upstream schemas
+  ---
+  duration_ms: 24.226512
+  type: 'test'
+  ...
+# Subtest: observability rejects unsupported content and sanitizer output with a bounded diagnostic
+ok 28 - observability rejects unsupported content and sanitizer output with a bounded diagnostic
+  ---
+  duration_ms: 1.241961
+  type: 'test'
+  ...
+# Subtest: observability content limit applies to UTF-8 input and output together
+ok 29 - observability content limit applies to UTF-8 input and output together
+  ---
+  duration_ms: 0.237442
+  type: 'test'
+  ...
+# Subtest: observability isolates SDK creation and partial initialization faults
+ok 30 - observability isolates SDK creation and partial initialization faults
+  ---
+  duration_ms: 0.192706
+  type: 'test'
+  ...
+# Subtest: observability setter and end faults cannot retain capacity or escape finish and close
+ok 31 - observability setter and end faults cannot retain capacity or escape finish and close
+  ---
+  duration_ms: 0.159601
+  type: 'test'
+  ...
+# Subtest: observability reserves capacity before sanitizers and revokes reentrant starts on close
+ok 32 - observability reserves capacity before sanitizers and revokes reentrant starts on close
+  ---
+  duration_ms: 0.139617
+  type: 'test'
+  ...
+# Subtest: observability releases acquisition-time close exactly once even when terminal setters or end throw
+ok 33 - observability releases acquisition-time close exactly once even when terminal setters or end throw
+  ---
+  duration_ms: 0.088961
+  type: 'test'
+  ...
+# Subtest: observability latches finish before SDK reentrancy and rejects sanitizer updates after finish
+ok 34 - observability latches finish before SDK reentrancy and rejects sanitizer updates after finish
+  ---
+  duration_ms: 0.102593
+  type: 'test'
+  ...
+# Subtest: observability nonrecording tracers require no global registration
+ok 35 - observability nonrecording tracers require no global registration
+  ---
+  duration_ms: 0.136369
+  type: 'test'
+  ...
+# Subtest: observability rejects invalid configuration before acquisition
+ok 36 - observability rejects invalid configuration before acquisition
+  ---
+  duration_ms: 0.37101
+  type: 'test'
+  ...
+# Subtest: observability preserves trace state through safe explicit parent contexts
+ok 37 - observability preserves trace state through safe explicit parent contexts
+  ---
+  duration_ms: 0.444196
+  type: 'test'
+  ...
+# Subtest: observability contains rejected Promise sanitizer results without reading thenables
+ok 38 - observability contains rejected Promise sanitizer results without reading thenables
+  ---
+  duration_ms: 2.072431
+  type: 'test'
+  ...
+# Subtest: observability admits an observed tool name only when the host opts in, and never records tool payloads
+ok 39 - observability admits an observed tool name only when the host opts in, and never records tool payloads
+  ---
+  duration_ms: 0.336802
+  type: 'test'
+  ...
+1..39
+# tests 39
+# suites 0
+# pass 39
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5709.430832
+Verified installed SDK recording, real HTTP boundaries, privacy schemas, lifecycle faults, and optional-entry coexistence.
+Verified 32 installed session discovery negative type fixtures within 108 exact core diagnostics.
+
+added 4 packages in 538ms
+Verified 33 installed NativeMessage negative type fixtures.
+TAP version 13
+# Subtest: state snapshots preserve every JSON root and state patches preserve six open operation shapes
+ok 1 - state snapshots preserve every JSON root and state patches preserve six open operation shapes
+  ---
+  duration_ms: 3.01095
+  type: 'test'
+  ...
+# Subtest: activity snapshots preserve replacement omission, explicit flags and message-domain identity
+ok 2 - activity snapshots preserve replacement omission, explicit flags and message-domain identity
+  ---
+  duration_ms: 1.372058
+  type: 'test'
+  ...
+# Subtest: replacing activity snapshots remint ownership while preserving snapshots and deltas require it
+ok 3 - replacing activity snapshots remint ownership while preserving snapshots and deltas require it
+  ---
+  duration_ms: 1.117528
+  type: 'test'
+  ...
+# Subtest: activity and basic message identities share collision and assistant-parent constraints
+ok 4 - activity and basic message identities share collision and assistant-parent constraints
+  ---
+  duration_ms: 0.980775
+  type: 'test'
+  ...
+# Subtest: raw and custom output contain only explicit versioned public selections
+ok 5 - raw and custom output contain only explicit versioned public selections
+  ---
+  duration_ms: 0.473796
+  type: 'test'
+  ...
+# Subtest: not-observable emits no events, retains a usable actor and never supplies native evidence
+ok 6 - not-observable emits no events, retains a usable actor and never supplies native evidence
+  ---
+  duration_ms: 0.5697
+  type: 'test'
+  ...
+# Subtest: availability and qualification preserve only explicit caller assertions
+ok 7 - availability and qualification preserve only explicit caller assertions
+  ---
+  duration_ms: 0.174721
+  type: 'test'
+  ...
+# Subtest: captured values and patches are detached and recursively frozen
+ok 8 - captured values and patches are detached and recursively frozen
+  ---
+  duration_ms: 0.425108
+  type: 'test'
+  ...
+# Subtest: malformed pointers, required fields and non-JSON values fault without partial output
+ok 9 - malformed pointers, required fields and non-JSON values fault without partial output
+  ---
+  duration_ms: 2.408289
+  type: 'test'
+  ...
+# Subtest: activity identities and attribution observations consume the single entity ceiling
+ok 10 - activity identities and attribution observations consume the single entity ceiling
+  ---
+  duration_ms: 0.603493
+  type: 'test'
+  ...
+# Subtest: expanded output bytes and value work limits cover complete advanced batches
+ok 11 - expanded output bytes and value work limits cover complete advanced batches
+  ---
+  duration_ms: 1.384026
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 20.295555
+TAP version 13
+# Subtest: text streams preserve observed fragments, owner, roles and complete boundaries
+ok 1 - text streams preserve observed fragments, owner, roles and complete boundaries
+  ---
+  duration_ms: 2.830692
+  type: 'test'
+  ...
+# Subtest: tool streams preserve malformed partial arguments and answer a distinct message
+ok 2 - tool streams preserve malformed partial arguments and answer a distinct message
+  ---
+  duration_ms: 0.659925
+  type: 'test'
+  ...
+# Subtest: all five content parts and three source forms preserve order and bounded metadata
+ok 3 - all five content parts and three source forms preserve order and bounded metadata
+  ---
+  duration_ms: 0.807558
+  type: 'test'
+  ...
+# Subtest: step identities remain distinct with repeated display names and legal reopening
+ok 4 - step identities remain distinct with repeated display names and legal reopening
+  ---
+  duration_ms: 0.486756
+  type: 'test'
+  ...
+# Subtest: scoped tuple identities are stable across actors and preserve lone surrogates
+ok 5 - scoped tuple identities are stable across actors and preserve lone surrogates
+  ---
+  duration_ms: 1.209337
+  type: 'test'
+  ...
+# Subtest: identical text and tool reopeners preserve descriptors and first-start ordering
+ok 6 - identical text and tool reopeners preserve descriptors and first-start ordering
+  ---
+  duration_ms: 0.617252
+  type: 'test'
+  ...
+# Subtest: pending tools require exactly unanswered first-start order when explicitly supplied
+ok 7 - pending tools require exactly unanswered first-start order when explicitly supplied
+  ---
+  duration_ms: 1.75286
+  type: 'test'
+  ...
+# Subtest: opener, parent and owner disagreement fault without emitting
+ok 8 - opener, parent and owner disagreement fault without emitting
+  ---
+  duration_ms: 2.084463
+  type: 'test'
+  ...
+# Subtest: unopened, duplicate-open, closed-content and duplicate-result sequences fault
+ok 9 - unopened, duplicate-open, closed-content and duplicate-result sequences fault
+  ---
+  duration_ms: 1.056456
+  type: 'test'
+  ...
+# Subtest: success and cancellation require all boundaries closed while native errors abandon
+ok 10 - success and cancellation require all boundaries closed while native errors abandon
+  ---
+  duration_ms: 0.972135
+  type: 'test'
+  ...
+# Subtest: entity tombstones, result identities and attribution owners consume the entity ceiling
+ok 11 - entity tombstones, result identities and attribution owners consume the entity ceiling
+  ---
+  duration_ms: 0.400659
+  type: 'test'
+  ...
+# Subtest: expanded IDs and complete output batches consume exact byte limits
+ok 12 - expanded IDs and complete output batches consume exact byte limits
+  ---
+  duration_ms: 0.392307
+  type: 'test'
+  ...
+# Subtest: entity and content boundaries reject invalid shapes rather than leaking or inventing fields
+ok 13 - entity and content boundaries reject invalid shapes rather than leaking or inventing fields
+  ---
+  duration_ms: 1.711804
+  type: 'test'
+  ...
+# Subtest: unseen assistant parents constrain all tool owners
+ok 14 - unseen assistant parents constrain all tool owners
+  ---
+  duration_ms: 0.508259
+  type: 'test'
+  ...
+# Subtest: unseen assistant parent identities cannot become tool result messages
+ok 15 - unseen assistant parent identities cannot become tool result messages
+  ---
+  duration_ms: 0.594789
+  type: 'test'
+  ...
+# Subtest: entity facts carry resolved ownership and omitted owner means root
+ok 16 - entity facts carry resolved ownership and omitted owner means root
+  ---
+  duration_ms: 0.236337
+  type: 'test'
+  ...
+1..16
+# tests 16
+# suites 0
+# pass 16
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 25.195303
+TAP version 13
+# Subtest: frontend restore facts project as one CUSTOM event each through the existing mapper
+ok 1 - frontend restore facts project as one CUSTOM event each through the existing mapper
+  ---
+  duration_ms: 2.766052
+  type: 'test'
+  ...
+# Subtest: a finished source run rejects restore facts, so restore never reopens or re-terminates it
+ok 2 - a finished source run rejects restore facts, so restore never reopens or re-terminates it
+  ---
+  duration_ms: 0.591092
+  type: 'test'
+  ...
+# Subtest: the largest parseable batches project within maxFactBytes plus envelope slack
+ok 3 - the largest parseable batches project within maxFactBytes plus envelope slack
+  ---
+  duration_ms: 21.657052
+  type: 'test'
+  ...
+1..3
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 32.099112
+TAP version 13
+# Subtest: actors map observed lifecycle independently and preserve exact host IDs
+ok 1 - actors map observed lifecycle independently and preserve exact host IDs
+  ---
+  duration_ms: 3.148535
+  type: 'test'
+  ...
+# Subtest: native errors are safe before start, during runs, and after either finish
+ok 2 - native errors are safe before start, during runs, and after either finish
+  ---
+  duration_ms: 0.781349
+  type: 'test'
+  ...
+# Subtest: invalid order faults only its actor and close is idempotent in every phase
+ok 3 - invalid order faults only its actor and close is idempotent in every phase
+  ---
+  duration_ms: 0.534708
+  type: 'test'
+  ...
+# Subtest: options and result JSON are detached and recursively frozen
+ok 4 - options and result JSON are detached and recursively frozen
+  ---
+  duration_ms: 0.419699
+  type: 'test'
+  ...
+# Subtest: only the implemented fact shape and safe failure classifications are accepted
+ok 5 - only the implemented fact shape and safe failure classifications are accepted
+  ---
+  duration_ms: 0.512452
+  type: 'test'
+  ...
+# Subtest: JSON rejects accessors, custom prototypes, sparse arrays, cycles, and nonfinite values
+ok 6 - JSON rejects accessors, custom prototypes, sparse arrays, cycles, and nonfinite values
+  ---
+  duration_ms: 0.881014
+  type: 'test'
+  ...
+# Subtest: proxy failures and revoked proxies never escape or expose thrown values
+ok 7 - proxy failures and revoked proxies never escape or expose thrown values
+  ---
+  duration_ms: 0.182898
+  type: 'test'
+  ...
+# Subtest: reentrant accept or close aborts the whole outer plan without emitting
+ok 8 - reentrant accept or close aborts the whole outer plan without emitting
+  ---
+  duration_ms: 0.118977
+  type: 'test'
+  ...
+# Subtest: all bounds require positive safe integers and options reject hostile or extra fields
+ok 9 - all bounds require positive safe integers and options reject hostile or extra fields
+  ---
+  duration_ms: 0.382979
+  type: 'test'
+  ...
+# Subtest: input depth, nodes, members, UTF-8 strings and encoded output overhead consume budgets
+ok 10 - input depth, nodes, members, UTF-8 strings and encoded output overhead consume budgets
+  ---
+  duration_ms: 1.047223
+  type: 'test'
+  ...
+# Subtest: the exact serialized batch byte ceiling succeeds and one byte less faults
+ok 11 - the exact serialized batch byte ceiling succeeds and one byte less faults
+  ---
+  duration_ms: 0.285026
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 16.239509
+TAP version 13
+# Subtest: all roles, parts and sources preserve opaque data and convert only scoped protocol references
+ok 1 - all roles, parts and sources preserve opaque data and convert only scoped protocol references
+  ---
+  duration_ms: 4.221646
+  type: 'test'
+  ...
+# Subtest: snapshot-only parents constrain actual tools but never become immutable explicit openers
+ok 2 - snapshot-only parents constrain actual tools but never become immutable explicit openers
+  ---
+  duration_ms: 1.82979
+  type: 'test'
+  ...
+# Subtest: unknown and omitted parents infer one current actual-tool constraint and charge it once
+ok 3 - unknown and omitted parents infer one current actual-tool constraint and charge it once
+  ---
+  duration_ms: 0.931959
+  type: 'test'
+  ...
+# Subtest: reminting clears current constraints while old tools continue and reopen with their explicit descriptor
+ok 4 - reminting clears current constraints while old tools continue and reopen with their explicit descriptor
+  ---
+  duration_ms: 0.711365
+  type: 'test'
+  ...
+# Subtest: explicit text reopening stays immutable across replacement, omission and active continuations
+ok 5 - explicit text reopening stays immutable across replacement, omission and active continuations
+  ---
+  duration_ms: 1.459515
+  type: 'test'
+  ...
+# Subtest: historical text reopeners preserve the current actual-tool parent constraint
+ok 6 - historical text reopeners preserve the current actual-tool parent constraint
+  ---
+  duration_ms: 1.321834
+  type: 'test'
+  ...
+# Subtest: actual activity promotes snapshot observations before text and result collisions
+ok 7 - actual activity promotes snapshot observations before text and result collisions
+  ---
+  duration_ms: 1.412826
+  type: 'test'
+  ...
+# Subtest: activity current baseline can coexist with immutable text and emitted-result evidence
+ok 8 - activity current baseline can coexist with immutable text and emitted-result evidence
+  ---
+  duration_ms: 1.098232
+  type: 'test'
+  ...
+# Subtest: activity omission is per role and same-ID replacements win over exemptions
+ok 9 - activity omission is per role and same-ID replacements win over exemptions
+  ---
+  duration_ms: 0.78983
+  type: 'test'
+  ...
+# Subtest: snapshots never create pending calls or results and actual first-start order survives
+ok 10 - snapshots never create pending calls or results and actual first-start order survives
+  ---
+  duration_ms: 2.218144
+  type: 'test'
+  ...
+# Subtest: snapshot and inferred identities share monotonic bounds, deduplicate owners and isolate actors
+ok 11 - snapshot and inferred identities share monotonic bounds, deduplicate owners and isolate actors
+  ---
+  duration_ms: 0.573396
+  type: 'test'
+  ...
+# Subtest: exact role fields, duplicate references and malformed values fail atomically
+ok 12 - exact role fields, duplicate references and malformed values fail atomically
+  ---
+  duration_ms: 2.00803
+  type: 'test'
+  ...
+# Subtest: expanded snapshot output and nested input consume exact byte, depth and work limits
+ok 13 - expanded snapshot output and nested input consume exact byte, depth and work limits
+  ---
+  duration_ms: 0.535588
+  type: 'test'
+  ...
+# Subtest: minimal roles preserve optional omission and reasoning omission has its own exemption
+ok 14 - minimal roles preserve optional omission and reasoning omission has its own exemption
+  ---
+  duration_ms: 0.608484
+  type: 'test'
+  ...
+# Subtest: snapshots may change role without amending active or closed tool opener evidence
+ok 15 - snapshots may change role without amending active or closed tool opener evidence
+  ---
+  duration_ms: 0.50682
+  type: 'test'
+  ...
+# Subtest: equal native IDs remain distinct across scopes within one actual snapshot
+ok 16 - equal native IDs remain distinct across scopes within one actual snapshot
+  ---
+  duration_ms: 0.316146
+  type: 'test'
+  ...
+1..16
+# tests 16
+# suites 0
+# pass 16
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 39.234268
+TAP version 13
+# Subtest: installed metadata matches the canonical pin without optional Zod
+ok 1 - installed metadata matches the canonical pin without optional Zod
+  ---
+  duration_ms: 1.036775
+  type: 'test'
+  ...
+# Subtest: all advanced output families keep availability and qualification separate
+ok 2 - all advanced output families keep availability and qualification separate
+  ---
+  duration_ms: 0.229794
+  type: 'test'
+  ...
+# Subtest: SDK sentinel exercises collection and is not Switchboard mapping evidence
+ok 3 - SDK sentinel exercises collection and is not Switchboard mapping evidence
+  ---
+  duration_ms: 0.232866
+  type: 'test'
+  ...
+1..3
+# tests 3
+# suites 0
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 8.51259
+TAP version 13
+# Subtest: reasoning family preserves undeclared availability and qualification
+ok 1 - reasoning family preserves undeclared availability and qualification
+  ---
+  duration_ms: 0.813765
+  type: 'test'
+  ...
+# Subtest: independent span and message lifecycles emit exact events without fabricated text or subagents
+ok 2 - independent span and message lifecycles emit exact events without fabricated text or subagents
+  ---
+  duration_ms: 1.519723
+  type: 'test'
+  ...
+# Subtest: complete and streamed message triads match, support empty content and multiple messages per span
+ok 3 - complete and streamed message triads match, support empty content and multiple messages per span
+  ---
+  duration_ms: 1.047447
+  type: 'test'
+  ...
+# Subtest: reasoning interleaves with text and tools and preserves pending call order
+ok 4 - reasoning interleaves with text and tools and preserves pending call order
+  ---
+  duration_ms: 0.923222
+  type: 'test'
+  ...
+# Subtest: encrypted tool promotion accepts actual first-start order with reopen false
+ok 5 - encrypted tool promotion accepts actual first-start order with reopen false
+  ---
+  duration_ms: 0.455972
+  type: 'test'
+  ...
+# Subtest: encrypted tool promotion rejects reversed first-start order with reopen false
+ok 6 - encrypted tool promotion rejects reversed first-start order with reopen false
+  ---
+  duration_ms: 0.419587
+  type: 'test'
+  ...
+# Subtest: encrypted tool promotion accepts actual first-start order with reopen true
+ok 7 - encrypted tool promotion accepts actual first-start order with reopen true
+  ---
+  duration_ms: 0.584692
+  type: 'test'
+  ...
+# Subtest: encrypted tool promotion rejects reversed first-start order with reopen true
+ok 8 - encrypted tool promotion rejects reversed first-start order with reopen true
+  ---
+  duration_ms: 0.394754
+  type: 'test'
+  ...
+# Subtest: orphan fragments and already open duplicates fault with no returned events
+ok 9 - orphan fragments and already open duplicates fault with no returned events
+  ---
+  duration_ms: 0.665908
+  type: 'test'
+  ...
+# Subtest: closed reopen preserves immutable owner and message identity kind
+ok 10 - closed reopen preserves immutable owner and message identity kind
+  ---
+  duration_ms: 1.380474
+  type: 'test'
+  ...
+# Subtest: every finish requires each open set closed while native failure abandons both
+ok 11 - every finish requires each open set closed while native failure abandons both
+  ---
+  duration_ms: 1.514683
+  type: 'test'
+  ...
+# Subtest: encrypted observations accept unknown, activity, closed and snapshot-only targets without lifecycle or owner checks
+ok 12 - encrypted observations accept unknown, activity, closed and snapshot-only targets without lifecycle or owner checks
+  ---
+  duration_ms: 1.292201
+  type: 'test'
+  ...
+# Subtest: encryption uses snapshot and actual identity domains without replacing current knowledge
+ok 13 - encryption uses snapshot and actual identity domains without replacing current knowledge
+  ---
+  duration_ms: 1.372794
+  type: 'test'
+  ...
+# Subtest: snapshots replace current knowledge but preserve open reasoning and immutable reopen history
+ok 14 - snapshots replace current knowledge but preserve open reasoning and immutable reopen history
+  ---
+  duration_ms: 2.213648
+  type: 'test'
+  ...
+# Subtest: historical reasoning reopen preserves newer actual-tool assistant parent constraints
+ok 15 - historical reasoning reopen preserves newer actual-tool assistant parent constraints
+  ---
+  duration_ms: 0.542388
+  type: 'test'
+  ...
+# Subtest: same-reference spans and messages charge separate domains while reopen and known encryption are free
+ok 16 - same-reference spans and messages charge separate domains while reopen and known encryption are free
+  ---
+  duration_ms: 0.825958
+  type: 'test'
+  ...
+# Subtest: scope and source encoding is exact and actors retain independent lifecycles
+ok 17 - scope and source encoding is exact and actors retain independent lifecycles
+  ---
+  duration_ms: 2.7237
+  type: 'test'
+  ...
+# Subtest: strict roles, references, fields, prototypes and accessors reject without reading getters
+ok 18 - strict roles, references, fields, prototypes and accessors reject without reading getters
+  ---
+  duration_ms: 1.524267
+  type: 'test'
+  ...
+# Subtest: mutation isolation, expanded triad budgets and JSON work limits apply atomically
+ok 19 - mutation isolation, expanded triad budgets and JSON work limits apply atomically
+  ---
+  duration_ms: 0.627765
+  type: 'test'
+  ...
+1..19
+# tests 19
+# suites 0
+# pass 19
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 30.315195
+TAP version 13
+# Subtest: subagent metadata keeps native availability separate and gaps emit nothing
+ok 1 - subagent metadata keeps native availability separate and gaps emit nothing
+  ---
+  duration_ms: 1.812685
+  type: 'test'
+  ...
+# Subtest: all lifecycle spellings preserve selected values and safe errors allow root work
+ok 2 - all lifecycle spellings preserve selected values and safe errors allow root work
+  ---
+  duration_ms: 3.62081
+  type: 'test'
+  ...
+# Subtest: announcement precedes every attribution route and IDs never restart or terminate twice
+ok 3 - announcement precedes every attribution route and IDs never restart or terminate twice
+  ---
+  duration_ms: 6.450239
+  type: 'test'
+  ...
+# Subtest: siblings and active or closed announced parents stay independent without correlation foreign keys
+ok 4 - siblings and active or closed announced parents stay independent without correlation foreign keys
+  ---
+  duration_ms: 1.132056
+  type: 'test'
+  ...
+# Subtest: child terminals leave owned streams open and accept later attribution with immutable owners
+ok 5 - child terminals leave owned streams open and accept later attribution with immutable owners
+  ---
+  duration_ms: 16.867081
+  type: 'test'
+  ...
+# Subtest: every root finish independently requires all actual streams and announced invocations closed
+ok 6 - every root finish independently requires all actual streams and announced invocations closed
+  ---
+  duration_ms: 2.709827
+  type: 'test'
+  ...
+# Subtest: suspension references match exact terminal IDs and owners while preserving duplicates and empty forms
+ok 7 - suspension references match exact terminal IDs and owners while preserving duplicates and empty forms
+  ---
+  duration_ms: 1.686812
+  type: 'test'
+  ...
+# Subtest: the existing entity budget charges observations, correlations, invocation tombstones and interrupt IDs once
+ok 8 - the existing entity budget charges observations, correlations, invocation tombstones and interrupt IDs once
+  ---
+  duration_ms: 0.920999
+  type: 'test'
+  ...
+# Subtest: captured results and references are detached, frozen and scoped across independent actors
+ok 9 - captured results and references are detached, frozen and scoped across independent actors
+  ---
+  duration_ms: 1.340506
+  type: 'test'
+  ...
+# Subtest: closed shapes, hostile inputs and bounded capture reject atomically with fixed local errors
+ok 10 - closed shapes, hostile inputs and bounded capture reject atomically with fixed local errors
+  ---
+  duration_ms: 2.006974
+  type: 'test'
+  ...
+# Subtest: simultaneous sibling streams and suspension reference mutation preserve independent captured owners
+ok 11 - simultaneous sibling streams and suspension reference mutation preserve independent captured owners
+  ---
+  duration_ms: 0.794981
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 11
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 49.294452
+TAP version 13
+# Subtest: terminal capability descriptions retain undeclared native evidence
+ok 1 - terminal capability descriptions retain undeclared native evidence
+  ---
+  duration_ms: 0.790885
+  type: 'test'
+  ...
+# Subtest: every terminal preserves usage and fixed safe failure messages, including idle and late errors
+ok 2 - every terminal preserves usage and fixed safe failure messages, including idle and late errors
+  ---
+  duration_ms: 2.087679
+  type: 'test'
+  ...
+# Subtest: interrupts transform only explicit references and detach opaque nested JSON
+ok 3 - interrupts transform only explicit references and detach opaque nested JSON
+  ---
+  duration_ms: 0.654293
+  type: 'test'
+  ...
+# Subtest: scoped terminal identities are stable across actors and separate domains and sources
+ok 4 - scoped terminal identities are stable across actors and separate domains and sources
+  ---
+  duration_ms: 1.549035
+  type: 'test'
+  ...
+# Subtest: duplicate interrupts and actual tool owner disagreement reject atomically
+ok 5 - duplicate interrupts and actual tool owner disagreement reject atomically
+  ---
+  duration_ms: 1.350426
+  type: 'test'
+  ...
+# Subtest: snapshot tool descriptors do not replace actual tool ownership evidence
+ok 6 - snapshot tool descriptors do not replace actual tool ownership evidence
+  ---
+  duration_ms: 1.05772
+  type: 'test'
+  ...
+# Subtest: all finish outcomes require actual streams closed and pending calls remain compatible
+ok 7 - all finish outcomes require actual streams closed and pending calls remain compatible
+  ---
+  duration_ms: 2.313009
+  type: 'test'
+  ...
+# Subtest: usage preserves omission, empty rows, incomplete labels, zeros and partial accounting
+ok 8 - usage preserves omission, empty rows, incomplete labels, zeros and partial accounting
+  ---
+  duration_ms: 2.692531
+  type: 'test'
+  ...
+# Subtest: usage rejects invalid counts, labels, unknown fields, duplicate known pairs and impossible sums
+ok 9 - usage rejects invalid counts, labels, unknown fields, duplicate known pairs and impossible sums
+  ---
+  duration_ms: 3.002565
+  type: 'test'
+  ...
+# Subtest: terminal boundaries reject unknown fields, accessors, prototypes and nonobject payloads
+ok 10 - terminal boundaries reject unknown fields, accessors, prototypes and nonobject payloads
+  ---
+  duration_ms: 1.539948
+  type: 'test'
+  ...
+# Subtest: unique terminal references and expanded output obey entity, byte, depth and node limits
+ok 11 - unique terminal references and expanded output obey entity, byte, depth and node limits
+  ---
+  duration_ms: 1.360874
+  type: 'test'
+  ...
+# Subtest: provisional custom usage observations declare delta or cumulative meaning without accumulation
+ok 12 - provisional custom usage observations declare delta or cumulative meaning without accumulation
+  ---
+  duration_ms: 0.384227
+  type: 'test'
+  ...
+1..12
+# tests 12
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 26.88837
+Collected 1104 actual installed subagent-test events.
+Collected 420 actual installed reasoning-test events.
+Collected 273 actual installed terminal-test events.
+
+added 1 package in 834ms
+✔ multiplexed orchestration and native sources validate independently with authoritative heard revision (7.732248ms)
+✔ streaming resampler preserves input mapping across frame splits (1.10324ms)
+✔ worklet consumes actual samples, emits final ACK and rejects audio after fence (1.350634ms)
+✔ browser port enforces half duplex, local stop and two-second aggregate queue (0.619029ms)
+✔ real Pi-host injected iterable publishes public and normalized text before completion (8.234604ms)
+✔ late duplicate tools fail after provisional text with zero tool starts and one boundary (1.752013ms)
+✔ real Pi-host through Aura and worklet persists rendered ACK before completion (8.913584ms)
+✔ Pi-host late iterator failure closes SDK text and records exactly one model boundary (1.377818ms)
+✔ Pi-host empty delta before a tool cannot open an empty SDK text stream (1.145816ms)
+✔ malformed tool before text closes the actual streamed text once without tool entry (0.993895ms)
+✔ cumulative streamed text stops at the published export bound (2.024127ms)
+✔ cascade synthetic audio and ACK occur before agent gate release (2.339633ms)
+✔ Aura enforces rolling quotas, reserves completion Flush and retires Clear socket (0.462675ms)
+✔ Flux eager/interim causes no dispatch; duplicate confirmed boundary converges (0.339442ms)
+✔ Realtime committed audio admits without ASR; WS truncation maps 48000 Hz renderer to 1500 ms (2.15304ms)
+✔ Realtime does not execute cancelled or eligibility-unknown calls (1.068456ms)
+✔ grant consumption is durable: duplicate new call IDs inspect, changed payload and no-grant reject (1.025784ms)
+✔ WebRTC brokerage and sideband use owned call IDs and weaker evidence (0.273682ms)
+✔ cancel before response creation settles its original lane and promotes the waiting input (3.408248ms)
+✔ waiting inputs and early ASR survive reconstruction; overflow waits on durable deletion (1.635963ms)
+✔ expired tool arguments never execute even if response.done beats tick (2.074287ms)
+✔ a provider-assigned response ID binds the prior grant, and tool continuation grants no fresh input (1.98243ms)
+✔ completion narration leaves accepted input and grant preparation unchanged (0.469604ms)
+✔ lost settlement notification preserves the committed complete effect and outbox (0.421251ms)
+✔ public interruption truncates from committed ACK and supports successive issued ranges (1.774157ms)
+✔ stale attachment rejection does not disable a valid owner and late loss cannot reopen Finish (0.762694ms)
+✔ failed factory cannot extend the persisted reconnect grace (0.625781ms)
+✔ capture backlog has immediate pressure and cannot block independent ACK merge (2.28576ms)
+✔ compacted public replay never includes private operation or grant payloads (0.415923ms)
+✔ browser generations share a media epoch, reject old audio and retain final retired ACKs (1.589147ms)
+✔ the last rendered output quantum is still mic-gated (0.694213ms)
+✔ WebRTC Interrupt preserves explicit microphone mute (0.208545ms)
+✔ uncertain STT write cannot resend its capture range on the next frame (0.30957ms)
+✔ Nova final evidence arriving before Finalize write resolution still settles once (0.272753ms)
+✔ safe prose and fenced code in a single chunk cannot synthesize code (0.281842ms)
+✔ Aura coalesces clauses and old bound sinks cannot write into a replacement (0.790885ms)
+✔ Aura in-flight replacement preserves the pending byte cap (0.185233ms)
+✔ explicit STT confirmation permits capture after an uncertain utterance cap (0.191697ms)
+✔ observed effects make a replaceable agent unsafe to interrupt until settlement (0.246338ms)
+✔ idle resume is manual activity and repeated closed ticks do not append state (0.658421ms)
+✔ failed speech admission spends no synthesis writes and preserves completed native work (0.441571ms)
+✔ source revision requires a fresh authorized output rather than auto-restarting old speech (1.825774ms)
+✔ clock rollback does not extend idle time, and restart refuses a backwards durable clock (0.460899ms)
+✔ a late transcript from an old provider epoch cannot admit a new task (0.57026ms)
+✔ a command-store failure blocks new admission until reconciliation without affecting ACK monotonicity (0.738421ms)
+✔ automatic attempts survive reconstruction and manual Resume can reopen after exhaustion (1.513803ms)
+✔ control versions ignore playback churn and operation IDs cannot impersonate bridge namespaces (2.875013ms)
+✔ ACK duplicates emit no journal rows and a late complete drain resolves missing-tail uncertainty (2.178416ms)
+✔ unknown interrupt intent keeps scheduled audio fenced until reconciliation (0.868006ms)
+✔ lease handover fences actual effect entry without holding ACKs behind a pending write (0.232625ms)
+✔ capture rejects zero, old attachments, echo queued during playback and excess 16k duration (0.6645ms)
+✔ provider close failures preserve durable reconnect state and stale provider events stay fenced (0.748421ms)
+✔ voice text overflow preserves native observations and completion with an explicit speech gap (0.569924ms)
+✔ speech parser omits tilde code and multiline JSON interiors (0.313362ms)
+✔ failed Aura replacement preserves native task execution (0.461539ms)
+✔ Nova cap sends the partial cadence tail before Finalize and confirms an uncertain candidate (4.961491ms)
+✔ unacknowledged response creation expires into reconcilable unknown without replaying its write (1.882174ms)
+✔ admission faults reject provider input behind deletion barrier; rejected ASR never becomes public (0.500291ms)
+✔ ASR arriving before commit is retained only when its input is accepted (0.337714ms)
+✔ explicit Realtime epoch replacement preserves pending tasks and waiting input, revokes unused grants (0.677125ms)
+✔ renderer acknowledges short open bursts and rejects old capture across reattachment (1.687964ms)
+✔ retired client PCM reservations persist while the worklet port is stalled (0.175617ms)
+✔ voice source emits one terminal and full conversation envelopes retain the snapshot budget (37.220461ms)
+✔ native pending task stays pending without completion outbox until explicit settlement (1.276873ms)
+✔ ambiguous function-output send never produces a second no-execution result (1.088568ms)
+✔ response promotion waits for interruption truncation evidence (0.957303ms)
+✔ stalled provider write cannot retain unbounded incoming events (1.745885ms)
+✔ Aura final Flush write deadline fences transport without waiting for a held Clear (3.127319ms)
+✔ a held speech submit cannot publish a clause after interruption (0.250338ms)
+✔ browser rejects measured renderer-rate mismatch and old worklet capture blocks (0.173313ms)
+✔ a lease acquired after intent commit prevents the former owner entering provider effect (0.385074ms)
+✔ interrupt cutoff includes an ACK committed while clear is pending (0.668933ms)
+✔ Nova finalize timeout surfaces one uncertain confirmed prefix without late duplication (0.338563ms)
+✔ Flux overlaps are rejected by capture windows within and across provider epochs (0.456707ms)
+✔ lost response-create notification reconciles from the observed matching response and restores audio (0.540788ms)
+✔ tool eligibility survives restart as unknown without dispatch or lost provider call (0.807398ms)
+✔ ACKs survive unrelated revisions, interruption and terminal races (3.272888ms)
+✔ lost commit notification and reconstruction never resend an unknown effect (0.622613ms)
+✔ fenced host cannot commit, ACK faults preserve prior evidence, compaction replays committed snapshot (0.821254ms)
+✔ silent microphone expires idle; finish preserves accepted work; lane overflows visibly (1.272809ms)
+✔ half duplex blocks provider capture during output and stale frames reject (0.873606ms)
+✔ 30 second host pacing remains separate from 2 second client ceiling (11.410435ms)
+✔ recovery has finite attempts and intentional closure cancels it (0.202577ms)
+✔ unsafe hearing and over-issued implementations are caught by the oracle (0.114592ms)
+✔ claude driver normalizes snapshots once and keeps opaque work running (1.265577ms)
+✔ codex driver normalizes snapshots once and keeps opaque work running (0.173345ms)
+✔ cursor driver normalizes snapshots once and keeps opaque work running (0.096545ms)
+✔ pi driver normalizes snapshots once and keeps opaque work running (0.088385ms)
+✔ opencode driver normalizes snapshots once and keeps opaque work running (0.407475ms)
+✔ parser withholds code, JSON, links and unterminated fragments with source ranges (0.424531ms)
+✔ speech reaches fake sink while agent completion remains gated (0.275122ms)
+✔ 45 minute ACK workload stays under journal cap with atomic mid-stream compaction (2252.984689ms)
+✔ synthetic signal hashes are stable and carry no recorded speech (1.690189ms)
+✔ telemetry rejects content and latency preserves clock uncertainty (0.281186ms)
+ℹ tests 94
+ℹ suites 0
+ℹ pass 94
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2568.571047
+Installed output verified: 2648 Switchboard events; 1 SDK sentinels (not mapping evidence).
+Disposition audit: 98 exact declarations; all implemented events and child terminal variants verified.
+AG-UI 1.0: 31 events, 98 definitions, 219 pinned fixtures verified against canonical schema and both published SDKs.
+Verified @operatorworks/switchboard@0.0.0 with v24.22.3 on linux.

@@ -1,0 +1,7 @@
+
+> @operatorworks/switchboard@0.0.0 verify:agui
+> node scripts/verify-agui-matrix.mjs
+
+Installed output verified: 0 Switchboard events; 0 SDK sentinels (not mapping evidence).
+Disposition audit: 98 exact declarations; inventory only; installed output coverage requires --emitted-events.
+AG-UI 1.0: 31 events, 98 definitions, 219 pinned fixtures verified against canonical schema and both published SDKs.

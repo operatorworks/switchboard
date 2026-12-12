@@ -1,0 +1,45 @@
+{
+  "request_id": "319d21f86555221306b97e149f38b3e11d5ae88278fc72f2961da526defeda02",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/stt.ts",
+      "line": 70,
+      "problem": "Nova-3 manual finalize drops confirmed is_final text when the deadline fires. After Results with is_final true, speech_final false, and from_finalize false, segments holds the transcript and finalize() sets finalizeAt. tick() at now >= finalizeAt clears finalizeAt and only calls onGap('finalization-uncertain'). confirm() is not called. A later Finalize result (from_finalize true, speech_final false) is ignored because line 56 requires finalizeAt !== null, so onTurn never runs. V4 requires that timeout to surface the confirmed text as uncertain for an explicit host confirmation.",
+      "evidence": "tick() at lines 69-70 only emits finalization-uncertain. Line 53 appends is_final text into segments. Line 56 confirms only when speech_final is true or (from_finalize is true and finalizeAt !== null), then passes uncertain false. The in-deadline race in tests/voice/regression.test.mjs never advances time before the from_finalize event.",
+      "proposed_check": "Feed one Nova Results event {is_final:true, speech_final:false, from_finalize:false, transcript:'hello', start:0, duration:0.5}, call finalize(2000), advance now past the deadline, call tick(), then feed {is_final:true, from_finalize:true, speech_final:false} with the same text. Assert one onTurn with text hello and uncertain true.",
+      "remedy": "On finalize timeout, if segments is non-empty, confirm one nova turn with uncertain true and clear segments, and still emit the gap. Accept one later from_finalize result as that same uncertain turn after finalizeAt has been cleared."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 165,
+      "problem": "A lost response.create acknowledgement cancels the live response and then drops its audio. promote() sets phase to unknown when send throws, leaving current.ref in place. A later response.created whose metadata.input_ref matches that ref returns reject because phase unknown is outside ['creating','cancelling'], and the handler sends response.cancel. fenced starts true and is set false only when that handler's disposition is active. reconcileResponse({outcome:'active'}) writes phase active and responseId but never clears fenced, so response.output_audio.delta returns before onAudio. A new connection restored onto an already-active journal lane has the same silent drop, and a duplicate response.created does not unfence.",
+      "evidence": "Lines 91-93 set phase unknown after any create failure. Lines 164-171: matching input_ref still returns reject unless phase is creating or cancelling, and reject/cancel both call response.cancel. Line 170 sets fenced false only for disposition active. Lines 241-246 reconcile active does not assign fenced. Lines 172-174 return immediately when fenced is true, with no onGap.",
+      "proposed_check": "Make transport.send throw on the first response.create after the server would have accepted it, then deliver response.created with the same metadata.input_ref. Assert the sent list has no response.cancel. Call reconcileResponse({ref, outcome:'active', responseId}) if the lane is still unknown, then deliver response.output_audio.delta for that id. Assert onAudio receives the PCM.",
+      "remedy": "When phase is unknown and metadata.input_ref matches l.current.ref, bind responseId, set phase active, and set fenced false. Do the same fenced=false assignment in reconcileResponse outcome active. Emit a gap if audio for a journal-active response is still dropped."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 188,
+      "problem": "Realtime function-call eligibility lives only in the process-local calls Map. output_item.done does not journal the call. After a new createRealtimeConnection on the same journal, response.done and tick see an empty map, so they neither invoke onTool nor send the no-execution function_call_output, and they write no ambiguous receipt. V5 requires the 2s eligibility deadline to record one unknown receipt, dispatch nothing, and complete the provider call when it is still addressable. Host restart between output_item.done and response.done loses that call.",
+      "evidence": "Line 28 allocates calls as a Map. Lines 187-191 only calls.set, with expiresAt = now+2000. The providerState lane has no pending-call field. response.done at lines 196-204 and tick at lines 252-253 iterate that Map and call noExecution only for entries found there.",
+      "proposed_check": "Deliver response.output_item.done for a completed run_agent on an active response, then construct a second createRealtimeConnection with the same journal and deliver response.done status completed for that response id. Assert onTool was not called, one durable unknown/not-executed operation exists, and one function_call_output was sent.",
+      "remedy": "Store each function call on the journal lane in the output_item.done transaction, including call id, arguments, response id, and deadline. Resolve response.done and tick from that record, and journal the unknown receipt before sending function_call_output."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/stt.ts",
+      "line": 42,
+      "problem": "Flux EndOfTurn admits overlapping audio as a new turn. confirm() keys only flux:${turn_index} and line 44 discards sequence_id. No confirmed sample-range ledger exists, and a replacement STT epoch starts with an empty seen set. A second EndOfTurn whose window overlaps an already confirmed window, including the same capture replayed after an epoch change, calls onTurn with a new id. acceptTurn admits that id. The recovery matrix requires overlap dedup by capture window, or an explicit gap, and forbids dedup by transcript text. That missing check re-dispatches preserved speech after an STT socket replacement.",
+      "evidence": "Lines 37-44 validate sequence_id and the sample window, then confirm(`flux:${index}`) and void sequence. Line 16 sets the turn id to `${epoch}:${key}`. session.ts acceptTurn (lines 172-178) rejects only a stale provider epoch or a changed payload for the same id. createDeepgramStt has no prior-window argument.",
+      "proposed_check": "Confirm Flux turn 0 for audio_window [0, 0.5] s, then turn 1 for [0.25, 0.8] s on that STT, then the same [0, 0.5] s window on a new createDeepgramStt with epoch 2. Assert a single certain onTurn or an overlap gap, and that epoch 2 does not emit a fresh certain turn for the overlapping range.",
+      "remedy": "Retain confirmed [startSample, endSample) ranges, including prior-epoch ranges supplied from the journal. Ignore stale sequence_id values. If a new EndOfTurn overlaps a retained range, skip onTurn and emit a gap. Do not compare transcript strings."
+    }
+  ],
+  "coverage_gaps": [
+    "Historical .agents/plans/live-voice/research/ bytes are omitted and only hash-inventoried. That does not block this review: canonical plans 00-08 and the provider, browser, AG-UI, session, playback, and tool-bridge sources are in the packet.",
+    "adapters/pi-host/src/runtime.ts, src/voice/index.ts, src/voice/media.ts, src/voice/speech.ts, src/voice/telemetry.ts, and src/testkit/voice.ts are in the changed-path inventory, but their diffs and complete sources are not in the packet. Pi-host streaming, PCM framing, the speech parser, telemetry, and the test journal were not reviewed from source; their scenario tests do not replace that source."
+  ]
+}
