@@ -19,7 +19,8 @@ export function createRealtimeConnection(options: {
 }) {
   integer(options.epoch, 1); integer(options.maxAudioBytes, 2, 1440000);
   let response: string | null = null; let pendingInput: string | null = null; let waitingInput: string | null = null;
-  let audioBytes = 0; let fenced = false; let closed = false;
+  let audioBytes = 0; let fenced = false; let closed = false; let responseAllowed = false;
+  const cancelledResponses = new Set<string>();
   let deletion: { item: string; expiresAt: number } | null = null;
   const calls = new Map<string, { event: Record<string, unknown>; expiresAt: number }>();
   let serial: Promise<unknown> = Promise.resolve();
@@ -50,7 +51,7 @@ export function createRealtimeConnection(options: {
   }
   async function createResponse(item: string): Promise<void> {
     if (response || pendingInput || deletion) throw new Error('Realtime response lane occupied.');
-    pendingInput = item;
+    pendingInput = item; responseAllowed = true;
     await intent(`response:${options.epoch}:${item}`, { item }, async () => {
       await options.prepareResponse?.(item);
       await send({ type: 'response.create', response: { metadata: { input_ref: item } } });
@@ -70,10 +71,10 @@ export function createRealtimeConnection(options: {
       if (pcm.length % 2 || pcm.length > 24000) throw new Error('Realtime capture exceeds bounds.');
       await send({ type: 'input_audio_buffer.append', audio: Buffer.from(pcm).toString('base64') }); },
     commitInput: () => send({ type: 'input_audio_buffer.commit' }),
-    cancel: () => ordered(async () => { if (response) { const id = response; response = null; await send({ type: 'response.cancel', response_id: id }); } }),
+    cancel: () => ordered(async () => { if (response) { const id = response; cancelledResponses.add(id); response = null; await send({ type: 'response.cancel', response_id: id }); } }),
     clear: () => ordered(async () => {
-      options.stopRenderer(); fenced = true;
-      if (response) { const id = response; response = null; await send({ type: 'response.cancel', response_id: id }); }
+      options.stopRenderer(); fenced = true; responseAllowed = false;
+      if (response) { const id = response; cancelledResponses.add(id); response = null; await send({ type: 'response.cancel', response_id: id }); }
       if (options.mode === 'sideband') await send({ type: 'output_audio_buffer.clear' });
       // Relay remains fenced until an explicitly admitted new generation; native tracks must retire on ambiguous clear.
     }),
@@ -114,9 +115,14 @@ export function createRealtimeConnection(options: {
       } else if (e.type === 'conversation.item.deleted') {
         if (e.item_id === deletion?.item) deletion = null;
       } else if (e.type === 'response.created') {
-        const value = e.response as { id?: string };
-        if (!pendingInput) throw new Error('Unadmitted provider response.');
-        response = identifier(value.id!); pendingInput = null; fenced = false; audioBytes = 0;
+        const value = e.response as { id?: string; metadata?: { input_ref?: string } };
+        const id = identifier(value.id!);
+        if (response === id) return;
+        if (!pendingInput || !responseAllowed || value.metadata?.input_ref !== pendingInput) {
+          cancelledResponses.add(id); if (cancelledResponses.size > 4096) throw new Error('Cancelled response ledger full.');
+          await send({ type: 'response.cancel', response_id: id }); options.onGap('unadmitted-response-cancelled'); return;
+        }
+        response = id; pendingInput = null; responseAllowed = false; fenced = false; audioBytes = 0;
       } else if (e.type === 'response.output_audio.delta') {
         if (fenced || !response || e.response_id !== response) return;
         if (typeof e.delta !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(e.delta)) throw new TypeError('Invalid audio base64.');
@@ -143,7 +149,7 @@ export function createRealtimeConnection(options: {
         for (const [id, call] of calls) if (call.event.response_id === value.id) {
           calls.delete(id);
           const eligible = value.output?.some(item => item.type === 'function_call' && item.call_id === id && item.status === 'completed');
-          if (value.status === 'completed' && eligible && call.event.name === 'run_agent' && typeof call.event.arguments === 'string') {
+          if (!cancelledResponses.has(value.id) && value.status === 'completed' && eligible && call.event.name === 'run_agent' && typeof call.event.arguments === 'string') {
             try { await options.onTool({ epoch, responseId: value.id, callId: id, name: 'run_agent', status: 'completed', arguments: call.event.arguments }); }
             catch { options.onGap('tool-rejected'); await noExecution(id, 'host-rejected'); }
           } else { options.onGap('tool-not-executed'); await noExecution(id, 'ineligible-response'); }

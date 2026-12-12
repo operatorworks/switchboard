@@ -13,7 +13,7 @@ export function deepgramUrls(options: { mode: 'flux' | 'nova-3'; voice: string }
     tts: `wss://api.deepgram.com/v1/speak?model=${options.voice}&encoding=linear16&sample_rate=24000&container=none` };
 }
 export function createDeepgramCascade(options: {
-  stt: VoiceTransport; tts: VoiceTransport; mode: 'flux' | 'nova-3'; epoch: number; now(): number;
+  stt: VoiceTransport; tts: VoiceTransport; replaceTts(epoch: number): Promise<VoiceTransport>; mode: 'flux' | 'nova-3'; epoch: number; now(): number;
   limits?: AuraLimits; onAudio(pcm: Uint8Array): void; onPartial(text: string): void;
   onTurn(turn: ConfirmedVoiceTurn): void; onSpeechStart(): void; onGap(reason: string): void;
 }) {
@@ -27,16 +27,17 @@ export function createDeepgramCascade(options: {
     attach: async () => {}, capture: pcm => stt.capture(pcm), commitInput: () => stt.finalize(),
     cancel: async () => { throw new Error('Cascade task cancellation is a separate host control.'); },
     clear: () => aura.sink.clear(), truncate: async () => { throw new Error('Aura context truncation unsupported.'); },
-    close: async () => { await Promise.all([options.stt.close(), options.tts.close()]); },
+    close: async () => { await Promise.all([options.stt.close(), aura.sink.clear()]); },
   };
   return { connection, stt, aura,
     /** Host must durably admit input/intent first; this method never admits or retries work. */
     async speakAgent<Result>(driver: AgentDriver<Result>, input: AgentDriverInput, select: (messageId: string) => boolean): Promise<Result> {
+      if (!aura.active) aura.replace(await options.replaceTts(aura.epoch + 1));
       const speech = createSpokenOutput({ sink: aura.sink, select, onOmission: options.onGap });
       try {
         const result = await driver.run({ ...input, onText: e => { input.onText(e); speech.text(e); } });
         if (result && typeof result === 'object' && 'kind' in result && result.kind === 'failed') await speech.interrupt();
-        else await speech.finish();
+        else { try { await speech.finish(); } catch { options.onGap('speech-failed-task-preserved'); } }
         return result;
       } catch (error) { await speech.interrupt(); throw error; }
     },

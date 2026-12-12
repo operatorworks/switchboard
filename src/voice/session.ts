@@ -8,13 +8,15 @@ export function initialVoiceState(descriptor: VoiceDescriptor, fence: number, no
   integer(fence, 1); integer(now);
   return { schema: 1, descriptor: boundedJson(descriptor), fence, version: 0, sequence: 0,
     connection: 'opening', listening: false, speaking: false, backendWorking: false, muted: false,
-    startedAt: now, lastActivityAt: now, reconnectExpiresAt: null, media: null, providerEpoch: 1,
+    startedAt: now, lastActivityAt: now, reconnectExpiresAt: null, media: null, providerEpoch: 1, mediaEpochHighWater: 0, rendererLeaseHighWater: 0,
+    settings: null, generationIds: [], retiredEvidence: {},
     operations: {}, generations: {}, acceptedTurns: {}, pending: [], materialized: null };
 }
 /** One local writer; cross-process ordering and durability are supplied by the qualified host journal. */
 export function createVoiceSession(options: VoiceSessionOptions) {
   const { journal, clock, fence } = options;
   const descriptor = boundedJson(options.descriptor);
+  const settings = boundedJson({ strategy: options.strategy.kind, model: options.strategy.model, voice: options.strategy.voice, budgets: { ...options.budgets }, aecQualified: options.aecQualified });
   for (const value of Object.values(descriptor)) identifier(value);
   integer(fence, 1);
   for (const value of Object.values(options.budgets)) if (!Number.isFinite(value) || value <= 0) throw new TypeError('Finite positive voice budgets and retention are required.');
@@ -36,12 +38,17 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     } catch (error) { blocked = true; options.stopRenderer(); throw error; }
   }
   async function connect(): Promise<void> {
+    if (provider) throw new Error('Voice provider is already attached.');
     if (blocked) throw new Error('Journal reconciliation required.');
     const state = await journal.read();
     if (state.fence !== fence || clock.utc() >= state.startedAt + 2700000) throw new Error('Voice ownership or deadline expired.');
     if (!await options.reconcile(state)) throw new Error('Voice reconciliation pending.');
+    await change('voice.session', s => {
+      if (s.settings !== null && canonical(s.settings) !== canonical(settings)) throw new Error('Stored voice settings mismatch; open a new logical session.');
+      s.settings = settings; s.connection = 'opening';
+    });
     const next = await options.strategy.connect();
-    try { await next.attach(); await change('voice.session', s => { s.connection = 'ready'; s.listening = !s.muted; }); }
+    try { await next.attach(); await change('voice.session', s => { s.connection = 'ready'; s.reconnectExpiresAt = null; s.listening = !s.muted; }); }
     catch (error) { await next.close(); throw error; }
     provider = next;
   }
@@ -80,7 +87,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     let result: import('./contracts.js').VoiceJson = null;
     let status: VoiceOperation['status'] = 'accepted';
     try {
-      if (command.kind === 'mute') await change('voice.media', s => { s.muted = command.muted; s.listening = !command.muted; });
+      if (command.kind === 'mute') await change('voice.media', s => { s.muted = command.muted; s.listening = !command.muted && (options.aecQualified || !s.speaking); });
       else if (command.kind === 'commit-input') await provider!.commitInput();
       else if (command.kind === 'interrupt-speech') {
         options.stopRenderer(); await provider!.clear();
@@ -101,8 +108,8 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     attachMedia: (raw: MediaAttachment) => serialize(async () => {
       const media = boundedJson(raw); identifier(media.rendererId); integer(media.rendererLease, 1); integer(media.mediaEpoch, 1); integer(media.renderRate, 8000, 192000);
       await change('voice.media', s => {
-        if (s.connection !== 'ready' || (s.media && (media.mediaEpoch <= s.media.mediaEpoch || media.rendererLease <= s.media.rendererLease))) throw new Error('Stale media attachment.');
-        retirePlayback(s, clock.utc()); s.media = media;
+        if (s.connection !== 'ready' || (media.mediaEpoch <= s.mediaEpochHighWater || media.rendererLease <= s.rendererLeaseHighWater)) throw new Error('Stale media attachment.');
+        retirePlayback(s, clock.utc()); s.media = media; s.mediaEpochHighWater = media.mediaEpoch; s.rendererLeaseHighWater = media.rendererLease;
       });
     }),
     capture: (pcm: Uint8Array) => serialize(async () => {
@@ -118,8 +125,8 @@ export function createVoiceSession(options: VoiceSessionOptions) {
         const media = s.media;
         if (blocked || !media || s.connection !== 'ready' || g.offset !== 0 || g.retiredAt !== null || g.status !== 'playing'
           || g.rendererId !== media.rendererId || g.rendererLease !== media.rendererLease || g.mediaEpoch !== media.mediaEpoch || g.renderRate !== media.renderRate
-          || s.generations[g.id] || g.issued / g.renderRate * 1000 > options.budgets.hostAudioMs) throw new Error('Playback admission rejected.');
-        s.generations[g.id] = g; s.speaking = true;
+          || s.generationIds.includes(g.id) || s.generationIds.length >= 4096 || g.issued / g.renderRate * 1000 > options.budgets.hostAudioMs) throw new Error('Playback admission rejected.');
+        s.generations[g.id] = g; s.generationIds.push(g.id); s.speaking = true; s.listening = options.aecQualified && !s.muted;
       });
     }),
     played: (raw: PlayedAck) => serialize(async () => {
@@ -134,7 +141,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
           return { state: s, events: [], value: 'duplicate' as const };
         }
         if (blocked || s.connection !== 'ready' || s.pending.length >= 2) return { state: s, events: [{ kind: 'voice.gap', data: { turn: id, reason: 'overflow' } }], value: 'overflow' as const };
-        s.acceptedTurns[id] = text; s.pending.push(id); s.lastActivityAt = clock.utc(); s.version++;
+        s.acceptedTurns[id] = text; s.pending.push(id); s.backendWorking = true; s.lastActivityAt = clock.utc(); s.version++;
         return { state: s, events: [{ kind: 'voice.input', data: { turn: id, text } }], value: 'accepted' as const };
       });
     }),

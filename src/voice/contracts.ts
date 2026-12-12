@@ -62,7 +62,9 @@ export interface VoiceState {
   connection: 'opening' | 'ready' | 'reconnecting' | 'closing' | 'closed' | 'failed';
   listening: boolean; speaking: boolean; backendWorking: boolean; muted: boolean;
   startedAt: number; lastActivityAt: number; reconnectExpiresAt: number | null;
-  media: MediaAttachment | null; providerEpoch: number;
+  media: MediaAttachment | null; providerEpoch: number; mediaEpochHighWater: number; rendererLeaseHighWater: number;
+  settings: VoiceJson; generationIds: string[];
+  retiredEvidence: Record<string, { offset: number; renderRate: number; uncertain: boolean }>;
   operations: Record<string, VoiceOperation>; generations: Record<string, PlaybackGeneration>;
   acceptedTurns: Record<string, string>; pending: string[];
   /** Host materializer stores full conversation and open projector state, including unrelated sources. */

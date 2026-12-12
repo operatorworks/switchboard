@@ -71,7 +71,7 @@ export function createSpokenOutput(options: {
   onClause?(clause: SpeechClause): void; onOmission(reason: string): void;
 }) {
   const parsers = new Map<string, ReturnType<typeof createSpeechParser>>();
-  let chain: Promise<unknown> = Promise.resolve(); let pendingBytes = 0; let fenced = false;
+  let chain: Promise<unknown> = Promise.resolve(); let pendingBytes = 0; let fenced = false; let failure: unknown;
   function submit(clause: SpeechClause): void {
     const bytes = new TextEncoder().encode(clause.text).length;
     if (fenced || pendingBytes + bytes > (options.maxBytes ?? 100000)) { options.onOmission('speech-backpressure'); return; }
@@ -79,12 +79,14 @@ export function createSpokenOutput(options: {
     chain = chain.then(async () => { if (!fenced) {
       const pressure = await options.sink.submitClause(clause);
       if (pressure !== 'accepted') options.onOmission(pressure); else options.onClause?.(clause);
-    } }).finally(() => { pendingBytes -= bytes; });
+    } }).catch(async error => { failure = error; fenced = true; options.onOmission('synthesis-failed'); await options.sink.clear(); }).finally(() => { pendingBytes -= bytes; });
+    void chain.catch(() => {});
   }
   return {
     text(event: { messageId: string; delta: string; revision: number; revised: boolean }) {
       if (!options.select(event.messageId) || fenced) return;
-      if (event.revised) { fenced = true; chain = chain.then(() => options.sink.clear()); options.onOmission('source-revision'); return; }
+      if (event.revised) { fenced = true; const cleared = options.sink.clear();
+        chain = Promise.all([chain, cleared]); void chain.catch(() => {}); options.onOmission('source-revision'); return; }
       let parser = parsers.get(event.messageId);
       if (!parser) { if (parsers.size >= 128) { options.onOmission('message-limit'); return; }
         parser = createSpeechParser(event.messageId, event.revision, options.onOmission); parsers.set(event.messageId, parser); }
@@ -92,7 +94,7 @@ export function createSpokenOutput(options: {
     },
     async finish() {
       for (const parser of parsers.values()) for (const clause of parser.finish()) submit(clause);
-      await chain; if (!fenced) await options.sink.finish();
+      await chain; if (failure) throw failure; if (!fenced) await options.sink.finish();
     },
     async interrupt() { fenced = true; await options.sink.clear(); },
   };

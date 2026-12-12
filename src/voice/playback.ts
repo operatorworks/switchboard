@@ -11,7 +11,7 @@ export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): 
     || g.renderRate !== ack.renderRate || ack.offset > g.issued || (ack.status === 'drained' && ack.offset !== g.issued)) {
     throw new Error('Played ACK identity or range rejected.');
   }
-  const uncertain = g.uncertain || (g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset);
+  const uncertain = g.uncertain || (ack.status !== 'playing' && ack.offset < g.offset) || (g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset);
   return { ...g, offset: Math.max(g.offset, ack.offset), uncertain,
     status: g.status === 'playing' ? ack.status : g.status };
 }
@@ -20,6 +20,7 @@ export function retirePlayback(state: VoiceState, now: number): void {
     g.retiredAt = now; g.uncertain = g.offset < g.issued || g.uncertain;
   }
   const retired = Object.values(state.generations).filter(g => g.retiredAt !== null).sort((a, b) => a.retiredAt! - b.retiredAt!);
+  for (const g of retired) state.retiredEvidence[g.id] = { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain || g.offset < g.issued };
   for (const g of retired.slice(0, Math.max(0, retired.length - 64))) delete state.generations[g.id];
   state.speaking = false;
 }

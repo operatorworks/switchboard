@@ -1,6 +1,5 @@
-import type { PlayedAck, VoiceCommit, VoiceEnvelope, VoiceEvent, VoiceJournal, VoiceState } from '../voice/contracts.js';
-import { mergePlayedAck } from '../voice/playback.js';
-import { boundedJson, integer } from '../voice/validation.js';
+import type { PlayedAck, VoiceCommit, VoiceEnvelope, VoiceEvent, VoiceJournal, VoiceState } from '../voice/index.js';
+import { mergePlayedAck, copyVoiceJson as boundedJson, voiceInteger as integer } from '../voice/index.js';
 /** Serializable fake atomic store. Not a durable database or lease service. */
 export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) {
   let state = boundedJson(initial, maxBytes);
@@ -35,8 +34,11 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
     },
     mergePlayedAck: (fence, ack: PlayedAck, now) => atomic(fence, s => {
       const g = mergePlayedAck(s, ack, now); s.generations[g.id] = g;
+      if (g.retiredAt !== null) s.retiredEvidence[g.id] = { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain };
+      const settings = s.settings as { aecQualified?: boolean } | null;
+      s.listening = !s.muted && s.connection === 'ready' && (settings?.aecQualified === true || g.status !== 'playing');
       s.speaking = Object.values(s.generations).some(v => v.retiredAt === null && v.status === 'playing');
-      if (g.offset > (state.generations[g.id]?.offset ?? 0)) s.lastActivityAt = now;
+      if (g.retiredAt === null && g.offset > (state.generations[g.id]?.offset ?? 0)) s.lastActivityAt = now;
       return { state: s, events: [{ kind: 'voice.playback', data: { generation: g.id, offset: g.offset, status: g.status, uncertain: g.uncertain } }], value: g };
     }, true),
   };
