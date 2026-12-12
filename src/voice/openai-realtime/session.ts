@@ -269,7 +269,7 @@ export function createRealtimeConnection(options: {
           return { value: null };
         });
         await promote();
-      } else if (e.type === 'conversation.item.created') {
+      } else if (e.type === 'conversation.item.added' || e.type === 'conversation.item.created') {
         const item = e.item as { type?: string; call_id?: string };
         if (item?.type === 'function_call_output' && item.call_id) { await acknowledge(deliveryKey(epoch, item.call_id), { callId: item.call_id }); await promote(); }
       } else if (e.type === 'conversation.item.truncated') {

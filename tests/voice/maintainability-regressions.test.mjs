@@ -101,3 +101,18 @@ test('Aura early Flush reports omission if Clear wins while its write is pending
   const aura = createAuraSink({ transport: { bufferedAmount: 0, send: async raw => { if (JSON.parse(raw).type === 'Flush') { entered.release(); await hold.promise; } }, close: async () => {} }, now: () => 0, limits: auraDocumentedLimits, onAudio() {}, onPressure() {}, onProcessing() {} });
   const sink = aura.beginGroup('g'); const submit = sink.submitClause({ messageId: 'm', revision: 0, start: 0, end: 1, text: 'Hello!' }); await entered.promise; await aura.clear(); hold.release(); assert.equal(await submit, 'omitted');
 });
+
+test('Realtime item.added acknowledges function output and duplicate ACKs start one continuation', async () => {
+  const f = makeRealtimeFixture();
+  await f.commit('input'); await f.created('input'); await f.done();
+  await f.r.deliverFunctionOutput('call', 'task', { answer: 'ready' });
+  assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1);
+  const item = { id: 'output', type: 'function_call_output', call_id: 'call', output: '{"answer":"ready"}' };
+  await f.r.receive({ type: 'conversation.item.added', item });
+  assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
+  assert.equal(f.sent.at(-1).response.metadata.origin, 'tool-result');
+  await f.r.receive({ type: 'conversation.item.added', item });
+  await f.r.receive({ type: 'conversation.item.created', item });
+  assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
+  assert.equal((await f.store.journal.read()).operations['delivery:1:call'].delivery, 'delivered');
+});
