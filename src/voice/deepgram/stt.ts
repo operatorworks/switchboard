@@ -1,0 +1,67 @@
+import type { VoiceTransport } from '../contracts.js';
+import { boundedJson, integer } from '../validation.js';
+export interface ConfirmedVoiceTurn { id: string; text: string; epoch: number; startSample: number; endSample: number; uncertain: boolean; }
+export function createDeepgramStt(options: {
+  mode: 'flux' | 'nova-3'; epoch: number; transport: VoiceTransport; now(): number;
+  onPartial(text: string): void; onTurn(turn: ConfirmedVoiceTurn): void; onSpeechStart(): void; onGap(reason: string): void;
+}) {
+  integer(options.epoch, 1);
+  const seen = new Set<string>(); let segments = ''; let start = 0; let captured = 0; let aggregate = new Uint8Array(0);
+  let finalizeAt: number | null = null; let utteranceAt: number | null = null; let captureStopped = false; let capUncertain = false;
+  function confirm(key: string, text: string, from: number, to: number, uncertain: boolean) {
+    if (seen.has(key)) return;
+    if (seen.size >= 4096) throw new Error('STT boundary ledger full; rotate at a quiet boundary.');
+    seen.add(key); finalizeAt = null; utteranceAt = null;
+    options.onTurn({ id: `${options.epoch}:${key}`, text, epoch: options.epoch, startSample: from, endSample: to, uncertain: uncertain || capUncertain });
+  }
+  return {
+    async capture(pcm: Uint8Array): Promise<void> {
+      if (captureStopped) throw new Error('Utterance cap requires confirmation and a new capture turn.');
+      if (pcm.length % 2 || pcm.length > 16000 || options.transport.bufferedAmount > 16000) throw new Error('STT capture pressure.');
+      captured += pcm.length / 2;
+      const combined = new Uint8Array(aggregate.length + pcm.length); combined.set(aggregate); combined.set(pcm, aggregate.length); aggregate = combined;
+      const cadence = options.mode === 'flux' ? 2560 : 640;
+      while (aggregate.length >= cadence) { await options.transport.send(aggregate.slice(0, cadence)); aggregate = aggregate.slice(cadence); }
+    },
+    receive(raw: unknown): void {
+      const event = boundedJson(raw, 100000) as Record<string, unknown>;
+      if (!event || typeof event !== 'object') throw new TypeError('Invalid STT event.');
+      if (options.mode === 'nova-3' && event.type === 'SpeechStarted') { utteranceAt ??= options.now(); options.onSpeechStart(); return; }
+      if (options.mode === 'flux' && event.type === 'TurnInfo') {
+        const index = integer(event.turn_index as number); const sequence = integer(event.sequence_id as number);
+        const from = Math.floor((event.audio_window_start as number) * 16000); const to = Math.floor((event.audio_window_end as number) * 16000);
+        integer(from); integer(to, from, captured);
+        const text = event.transcript; if (typeof text !== 'string' || text.length > 100000) throw new TypeError('Invalid Flux transcript.');
+        if (event.event === 'StartOfTurn') { utteranceAt ??= options.now(); options.onSpeechStart(); }
+        else if (event.event === 'EndOfTurn') confirm(`flux:${index}`, text, from, to, false);
+        else if (event.event === 'Update' || event.event === 'EagerEndOfTurn') options.onPartial(text);
+        void sequence;
+      } else if (options.mode === 'nova-3' && event.type === 'Results') {
+        const channel = event.channel as { alternatives?: { transcript?: unknown }[] } | undefined;
+        const text = channel?.alternatives?.[0]?.transcript;
+        if (typeof text !== 'string') throw new TypeError('Invalid Nova transcript.');
+        const from = Math.floor(Number(event.start) * 16000); const end = Math.floor((Number(event.start) + Number(event.duration)) * 16000);
+        integer(from); integer(end, from, captured);
+        if (event.is_final === true) {
+          const key = `segment:${from}:${end}`;
+          if (!seen.has(key)) { if (seen.size >= 4096) throw new Error('STT segment ledger full.'); seen.add(key); segments = `${segments} ${text}`.trim(); }
+        } else options.onPartial(text);
+        if (segments.length > 100000) throw new Error('STT transcript limit.');
+        if ((event.speech_final === true || (event.from_finalize === true && finalizeAt !== null)) && segments) { confirm(`nova:${start}:${end}`, segments, start, end, false); segments = ''; start = end; }
+      }
+    },
+    async finalize(timeoutMs = 2000): Promise<void> {
+      integer(timeoutMs, 1, 10000);
+      if (aggregate.length) { await options.transport.send(aggregate); aggregate = new Uint8Array(0); }
+      if (options.mode === 'flux') {
+        await options.transport.send(JSON.stringify({ type: 'ForceEndTurn' }));
+        finalizeAt = options.now() + timeoutMs;
+      } else { await options.transport.send(JSON.stringify({ type: 'Finalize' })); finalizeAt = options.now() + timeoutMs; }
+    },
+    tick(): void {
+      if (finalizeAt !== null && options.now() >= finalizeAt) { finalizeAt = null; options.onGap('finalization-uncertain'); }
+      if (utteranceAt !== null && options.now() >= utteranceAt + 180000) { utteranceAt = null; captureStopped = true; capUncertain = true; options.onGap('utterance-cap-confirmation-required');
+        void options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' })).catch(() => options.onGap('finalization-uncertain')); }
+    },
+  };
+}
