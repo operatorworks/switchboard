@@ -1,0 +1,31 @@
+{
+  "status": "passed",
+  "source_head": "55e04a1d255ce4d5acf6302a900f57e0bb718b70",
+  "branch": "feat/live-voice",
+  "application_context_digest_valid": true,
+  "reference_hashes_unchanged": {
+    ".agents/research/live-voice.md": "f60fc48bea6162adc163518eaab8256b60c0d41c9462de7eaa1ca56a1236926a",
+    ".agents/research/landr-live-voice-notes.md": "5131549c3e2c696c1119464c058635a849938aaaada23a5a32bd3f81d7ea6a2e"
+  },
+  "tracked_source_changes": false,
+  "credential_pattern_hits": 0,
+  "plan_containment_valid": true,
+  "implementation_tests_run": [],
+  "planning_panel": "Three subscription CLI seats completed proposals, refinement and one bounded focused follow-up; one Opus divergence pass. Sol returned no primary identity; explicit requested gpt-6.1-sol. No fallback agents.",
+  "reviewed_packet_sha256": "3488a7393738c60986541eae8838b5b76832686688575f5125af7781e7bb727e",
+  "post_review_local_corrections": "See refinement/dispositions.md; final edited bytes were not independently re-reviewed.",
+  "whitespace": "Numbered documents checked normally; exact evidence packets/responses preserve quoted blank-line spacing and Markdown hard breaks, so raw default diff whitespace warnings are intentional.",
+  "final_numbered_file_sha256": {
+    "00-overview.md": "b9ddcf14734cde73bb8bbba85de31db319c7a70a5d60752b186381fa66612b8a",
+    "01-readiness-and-decisions.md": "00a4ff3d9f6a434b2ad44ee016e017d9d75ce4efcbc266a11cda3d4bfc1a928c",
+    "02-session-media-and-recovery.md": "e461d97b055f9e3a96aa7e3d15e253babfabca7e7d7b0c5d96a2023171487bcf",
+    "03-agent-streaming-and-spoken-text.md": "8e5dfe3a7305b2ed30f73fdce7356fda8506b0b12097df5e155a563849fa84dd",
+    "04-deepgram-cascade.md": "c5939912049efa0c00ee437d02dd92e2ed63c93bd1cc0842766533cd6728981f",
+    "05-realtime-tools-and-agui.md": "3d98a2b92d8ed91292eb88b2f4f78e5a73b9471dc7af0f197267bae8b7158b09",
+    "06-qualification-and-packaging.md": "e2abd6cbc2021377859ad71b6e2810c431baf7464212bb523a88807ce1a0e15a",
+    "07-consumer-stacks.md": "f29924e17117d0092f7f8dfa907ad82e12de8fbf373f83cfec064800fce250c4",
+    "08-execution-handoff.md": "005fdc36b3eda3f1fd4ecf288582e378b805d23c30fba10840e792f79fc19d57"
+  },
+  "numbered_local_links_resolved": 23,
+  "live_voice_provider_or_local_model_inference_run": false
+}
