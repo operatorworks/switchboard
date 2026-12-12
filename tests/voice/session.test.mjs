@@ -1,7 +1,9 @@
+import './fixtures/source-loader.mjs';
+import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createVoiceSession, initialVoiceState, mergePlayedAck, providerCutoff, encodeVoiceFrame, decodeVoiceFrame, AudioQueue, VoiceRecovery } from '../../dist/voice/index.js';
-import { createVoiceTestJournal, syntheticPcm } from '../../dist/testkit/index.js';
+const { createVoiceSession, initialVoiceState, mergePlayedAck, providerCutoff, encodeVoiceFrame, decodeVoiceFrame, AudioQueue, VoiceRecovery } = await import('../../dist/voice/index.js');
+const { createVoiceTestJournal, syntheticPcm } = await import('../../dist/testkit/index.js');
 const descriptor = { sessionId: 'synthetic-session', conversationId: 'conversation', principal: 'principal', scope: 'scope', authorityRepo: 'host', ownerInstance: 'owner' };
 export function fixture() {
   let time = 1000; let writes = 0; let stopped = 0;

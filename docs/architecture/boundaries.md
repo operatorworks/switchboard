@@ -497,3 +497,9 @@ subagent metadata despite an empty map, so support does not include cross-policy
 conversion. Model context, host SDK accesses and provider transport require
 separate consumer qualification. See the
 [control audit](../qualification/cursor-text-runtime.md).
+
+## Live voice ownership
+
+The isolated `/voice` entry owns reusable lifecycle/media/evidence reducers; `/voice/deepgram` and `/voice/openai-realtime` translate injected provider protocols. Neither creates server routes or reads credentials. `/voice/browser` is compiled separately with DOM libraries and no Node/native/provider imports; root and neutral barrels never import browser runtime files. The browser owns its local sink clock and immediate stop. Provider processing/drain events cannot produce sample-rendered ACKs.
+
+The host owns authority, leases, finite budgets, durable atomic journal transactions, complete materialized conversation snapshots and encoded multiplexed replay. Reducer callbacks are pure and may be retried; provider/native effects run only after intent commits. Unknown intents are inspected, never blindly resent. ACKs have a separate monotonic register and current owner-fence check, permitting authenticated late retired-generation receipts without reopening playback. Native task effects/delivery survive voice Finish and idle closure. The controlled test journal demonstrates this contract without claiming database crash durability.

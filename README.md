@@ -159,3 +159,15 @@ A few things worth knowing:
 ## License
 
 [MIT](LICENSE). Bundled third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Live voice
+
+`@operatorworks/switchboard/voice` provides host-owned session controls, bounded PCM framing, played-sample evidence, recovery and agent speech selection. Inject a durable `VoiceJournal`, current owner fence, finite budgets and a provider connection factory. The host authenticates every attachment/control/ACK, atomically stores state with canonical public envelopes, and reconciles unknown operations before opening media. `createVoiceTestJournal` in `/testkit` is a serializable fault-injection fixture, not production storage.
+
+Use `/voice/deepgram` for Flux or Nova-3 → a selected progressive agent driver → Aura, or `/voice/openai-realtime` for GA Realtime 2.1 with a server-owned delegation bridge. Provider transports are injected; no provider SDK or credential is required to import either entry. Keep keys in server transport factories. Ordinary speech interruption clears/fences audio while opaque native work continues to its receipt. Generated captions and native task output remain distinct from the conservative heard view. A missing ACK never authorizes replay or an estimated word prefix.
+
+`/voice/browser` supplies capture resampling, half-duplex gating, a renderer client and WebRTC media setup. Load `voiceWorkletUrl` with `audioWorklet.addModule`, create an AudioWorkletNode named `switchboard-voice`, and connect capture/render graphs in the consumer. Output PCM passed to `enqueue` is in the actual renderer sample domain; preserve the provider-to-renderer rate map in the host generation ledger. The standalone asset is also exported as `/voice/browser/worklet`. Local Interrupt stops the sink before any host round trip. WebRTC controls and tools stay on the host sideband, and interrupted native output requires a fresh peer/track epoch.
+
+`createVoiceProjection` in `/agui` uses `operatorworks.voice@1` on a separate orchestration source. Journal multiplexed `{sequence, sourceKey, runId, event}` envelopes and demultiplex lifecycle validation per source. Only the selected text owner projects assistant TEXT. Supply the **complete** canonical conversation to `voiceConversationSnapshot`; it preserves public IDs and generated content while heard evidence lives in metadata. This snapshot validator uses the optional `zod` peer together with `@ag-ui/core`.
+
+Host loops call session/provider `tick` with injected time, schedule `nextRetry` inside the persisted reconnect deadline, and replay committed journal envelopes after observer disconnects. Configure idle/logical deadlines, retention/compaction and budget enforcement in the host. [Qualification and pending live checks](docs/qualification/live-voice.md) distinguish synthetic software evidence from provider/device measurements. OP-VOICE and CREW-VOICE adoption remain separate follow-ups; no live provider or acoustic performance claim is made.

@@ -1,0 +1,10 @@
+import type { VoiceCommand, VoiceSessionOptions, AgentVoiceCapabilities } from '@operatorworks/switchboard/voice';
+import { VoiceResampler, voiceWorkletUrl } from '@operatorworks/switchboard/voice/browser';
+import type { RealtimeSettings } from '@operatorworks/switchboard/voice/openai-realtime';
+const command: VoiceCommand = { kind: 'interrupt-speech', operationId: 'op', fence: 1, version: 0 };
+const capabilities: AgentVoiceCapabilities = { incrementalText: 'message', evidence: 'fixture-qualified', effectVisibility: 'opaque', speechInterruptSafety: 'unsafe', restore: false, hostInteractions: false };
+const settings: RealtimeSettings = { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 512 };
+const worklet: URL = voiceWorkletUrl;
+const resampler = new VoiceResampler(48000, 16000);
+declare const options: VoiceSessionOptions;
+void [command, capabilities, settings, worklet, resampler, options];

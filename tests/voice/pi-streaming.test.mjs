@@ -1,3 +1,5 @@
+import './fixtures/source-loader.mjs';
+import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';

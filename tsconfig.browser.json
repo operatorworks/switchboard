@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "rootDir": "src/voice/browser", "outDir": "dist/voice/browser", "lib": ["ES2022", "DOM"], "types": [] },
+  "include": ["src/voice/browser/**/*.ts"],
+  "exclude": []
+}

@@ -1,6 +1,8 @@
+import './fixtures/source-loader.mjs';
+import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createAgentDriver, createSpokenOutput, createSpeechParser } from '../../dist/voice/index.js';
+const { createAgentDriver, createSpokenOutput, createSpeechParser } = await import('../../dist/voice/index.js');
 for (const engine of ['claude', 'codex', 'cursor', 'pi', 'opencode']) test(`${engine} driver normalizes snapshots once and keeps opaque work running`, async () => {
   let interrupted = 0; const text = [];
   const driver = createAgentDriver({ capabilities: { incrementalText: engine === 'cursor' ? 'message' : 'token', evidence: 'fixture-qualified', effectVisibility: 'opaque', speechInterruptSafety: 'unsafe', restore: false, hostInteractions: false },
