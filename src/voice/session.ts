@@ -1,7 +1,8 @@
 import type { MediaAttachment, PlayedAck, PlaybackGeneration, VoiceCommand, VoiceDescriptor, VoiceOperation, VoiceProviderConnection, VoiceSessionOptions, VoiceState, VoiceCommit } from './contracts.js';
 import { boundedJson, canonical, identifier, integer, VoiceAdmissionError, VoiceLeaseLostError } from './validation.js';
-import { retirePlayback, providerCutoff } from './playback.js';
-import { withVoiceDeadline } from './recovery.js';
+import { voiceDefaults } from './contracts.js';
+import { retirePlayback, providerCutoff, deriveListening, refreshVoicePlayback } from './playback.js';
+import { withVoiceDeadline, voiceRecoveryDelay } from './recovery.js';
 
 export function initialVoiceState(descriptor: VoiceDescriptor, fence: number, now: number): VoiceState {
   for (const key of ['sessionId', 'conversationId', 'principal', 'scope', 'authorityRepo', 'ownerInstance'] as const) identifier(descriptor[key]);
@@ -44,20 +45,18 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     const next = chain.then(work); chain = next.catch(() => {}); return next;
   };
   async function change(kind: string, mutate: (s: VoiceState) => void): Promise<void> {
-    try {
-      await transact(s => {
+    await transact(s => {
         if (s.schema !== 1 || canonical(s.descriptor as unknown as import('./contracts.js').VoiceJson) !== canonical(descriptor as unknown as import('./contracts.js').VoiceJson)) throw new Error('Voice descriptor mismatch.');
-        mutate(s); s.lastHostTime = Math.max(s.lastHostTime, utcNow()); s.version++;
+        mutate(s); refreshVoicePlayback(s); s.lastHostTime = Math.max(s.lastHostTime, utcNow()); s.version++;
         return { state: s, events: [{ kind, data: { connection: s.connection, listening: s.listening, speaking: s.speaking, backendWorking: s.backendWorking, controlVersion: s.controlVersion, fence: s.fence } }], value: undefined };
       });
-    } catch (error) { if (!(error instanceof VoiceAdmissionError)) { blocked = true; options.stopRenderer(); } throw error; }
   }
   async function connect(): Promise<void> {
     if (provider) throw new Error('Voice provider is already attached.');
     if (blocked) throw new Error('Journal reconciliation required.');
     const state = await journal.read();
-    if (!Number.isFinite(state.lastHostTime) || utcNow() < state.lastHostTime || state.fence !== fence || (utcNow() >= state.startedAt + 2700000 || (state.reconnectExpiresAt !== null && utcNow() >= state.reconnectExpiresAt))) throw new Error('Voice ownership or deadline expired.');
-    if (state.reconnectExpiresAt !== null && state.reconnectAttempts >= 8) throw new VoiceAdmissionError('Automatic recovery exhausted.');
+    if (!Number.isFinite(state.lastHostTime) || utcNow() < state.lastHostTime || state.fence !== fence || (utcNow() >= state.startedAt + voiceDefaults.logicalMs || (state.reconnectExpiresAt !== null && utcNow() >= state.reconnectExpiresAt))) throw new Error('Voice ownership or deadline expired.');
+    if (state.reconnectExpiresAt !== null && state.reconnectAttempts >= voiceDefaults.attempts) throw new VoiceAdmissionError('Automatic recovery exhausted.');
     if (!await options.reconcile(state)) throw new Error('Voice reconciliation pending.');
     await change('voice.session', s => {
       if (s.settings !== null && canonical(s.settings) !== canonical(settings)) throw new Error('Stored voice settings mismatch; open a new logical session.');
@@ -69,14 +68,14 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     let next: VoiceProviderConnection;
     try { next = await withVoiceDeadline(creating, 2000, clock.schedule); }
     catch (error) { expired = true; throw error; }
-    try { await withVoiceDeadline(journal.withFence(fence, () => next.attach()), 2000, clock.schedule); await change('voice.session', s => { if (utcNow() >= s.startedAt + 2700000 || (s.reconnectExpiresAt !== null && utcNow() >= s.reconnectExpiresAt)) throw new Error('Attach deadline expired.'); s.connection = 'ready'; s.controlVersion++; s.reconnectExpiresAt = null; s.listening = !s.muted && (aecQualified || !Object.values(s.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued)); }); }
+    try { await withVoiceDeadline(journal.withFence(fence, () => next.attach()), 2000, clock.schedule); await change('voice.session', s => { if (utcNow() >= s.startedAt + voiceDefaults.logicalMs || (s.reconnectExpiresAt !== null && utcNow() >= s.reconnectExpiresAt)) throw new Error('Attach deadline expired.'); s.connection = 'ready'; s.controlVersion++; s.reconnectExpiresAt = null;  }); }
     catch (error) { void next.close().catch(() => {}); throw error; }
     provider = next;
   }
   async function shutdown(reason: string): Promise<void> {
     if ((await journal.read()).connection === 'closed') return;
     captureStamp++; options.stopRenderer();
-    try { await change('voice.session', s => { retirePlayback(s, utcNow()); s.connection = 'closed'; s.listening = false; s.media = null; s.providerEpoch++; }); }
+    try { await change('voice.session', s => { retirePlayback(s, utcNow()); s.connection = 'closed'; s.media = null; s.providerEpoch++; }); }
     finally { const prior = provider; provider = undefined; if (prior) await withVoiceDeadline(prior.close(), 2000, clock.schedule); }
     void reason;
   }
@@ -92,7 +91,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
         if (existing.payload !== payload) throw new VoiceAdmissionError('Voice operation payload changed.');
         return { state: s, events: [], value: { fresh: false, operation: existing, playback: [] as PlaybackGeneration[] } };
       }
-      if (blocked || s.controlVersion !== command.version || s.connection !== 'ready') throw new VoiceAdmissionError('Voice control precondition rejected.');
+      if (blocked || !provider || s.controlVersion !== command.version || s.connection !== 'ready') throw new VoiceAdmissionError('Voice control precondition rejected.');
       const capability = command.kind === 'commit-input' ? provider?.capabilities.commitInput
         : command.kind === 'interrupt-speech' ? provider?.capabilities.clear : undefined;
       if (capability && !capability.available) throw new VoiceAdmissionError('Unsupported voice control.');
@@ -102,7 +101,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       if (command.kind === 'request-task-cancel') identifier(command.taskRef);
       const op: VoiceOperation = { id: command.operationId, payload, status: 'intent', effect: 'unknown', delivery: 'unknown', result: null };
       s.operations[`control:${op.id}`] = op; s.version++; s.controlVersion++;
-      const playback = Object.values(s.generations).filter(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued && g.providerItem !== null);
+      const playback = Object.values(s.generations).filter(g => g.retiredAt === null && g.status !== 'drained' && g.offset < g.issued && g.providerItem !== null);
       return { state: s, events: [{ kind: 'voice.operation', data: { id: op.id, status: 'intent', controlVersion: s.controlVersion } }], value: { fresh: true, operation: op, playback } };
     });
     // Intent-only/unknown replay never crosses an effect boundary again.
@@ -110,7 +109,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     let result: import('./contracts.js').VoiceJson = null;
     let status: VoiceOperation['status'] = 'accepted';
     try {
-      if (command.kind === 'mute') { captureStamp++; await change('voice.media', s => { s.muted = command.muted; s.listening = !command.muted && (aecQualified || !Object.values(s.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued)); }); }
+      if (command.kind === 'mute') { captureStamp++; await change('voice.media', s => { s.muted = command.muted;  }); }
       else if (command.kind === 'commit-input') await effect(() => provider!.commitInput());
       else if (command.kind === 'interrupt-speech') {
         captureStamp++; options.stopRenderer(); await effect(() => provider!.clear());
@@ -122,14 +121,12 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       } else if (command.kind === 'request-task-cancel') result = boundedJson(await effect(() => options.requestTaskCancel!(command.taskRef)));
       else await shutdown('finish');
     } catch { status = 'outcome-unknown'; }
-    try {
-      return await transact(s => {
+    return transact(s => {
         const op = s.operations[`control:${command.operationId}`]!;
-        if (status === 'accepted' && command.kind === 'interrupt-speech') { retirePlayback(s, utcNow()); s.listening = !s.muted; }
+        if (status === 'accepted' && command.kind === 'interrupt-speech') { retirePlayback(s, utcNow()); refreshVoicePlayback(s); }
         op.status = status; op.effect = status === 'accepted' ? 'complete' : 'unknown'; op.result = result; s.version++;
         return { state: s, events: [{ kind: 'voice.operation', data: { id: op.id, status: op.status, controlVersion: s.controlVersion } }], value: op };
       });
-    } catch (error) { if (!(error instanceof VoiceAdmissionError)) { blocked = true; options.stopRenderer(); } throw error; }
   }
   return {
     open: () => serialize(connect),
@@ -145,8 +142,8 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       if (captureCount >= 256 || !source || source.fence !== fence || !raw.length || raw.length % 2 || raw.length > budgets.captureMs * captureBytesPerMs || captureBytes + raw.length > budgets.captureMs * captureBytesPerMs) return Promise.resolve(false);
       const identity = boundedJson(source); const stamp = captureStamp; const capturedAt = clock.now(); const pcm = raw.slice(); captureBytes += pcm.length; captureCount++;
       const eligible = (s: VoiceState) => stamp === captureStamp && !blocked && s.fence === fence && s.connection === 'ready' && s.media
-        && identity.rendererId === s.media.rendererId && identity.rendererLease === s.media.rendererLease && identity.mediaEpoch === s.media.mediaEpoch && !s.muted
-        && (aecQualified || !Object.values(s.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued));
+        && deriveListening(s)
+        && identity.rendererId === s.media.rendererId && identity.rendererLease === s.media.rendererLease && identity.mediaEpoch === s.media.mediaEpoch;
       // Receipt-time gating is independent of a held capture write. Never replay echo after drain.
       const admission = journal.read().then(eligible).catch(() => { blocked = true; options.stopRenderer(); return false; });
       const work = captureTail.then(async () => {
@@ -164,7 +161,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
         if (blocked || !media || s.connection !== 'ready' || g.offset !== 0 || g.retiredAt !== null || g.status !== 'playing'
           || g.rendererId !== media.rendererId || g.rendererLease !== media.rendererLease || g.mediaEpoch !== media.mediaEpoch || g.renderRate !== media.renderRate
           || s.generationIds.includes(g.id) || s.generationIds.length >= 4096 || g.issued / g.renderRate * 1000 > budgets.hostAudioMs) throw new VoiceAdmissionError('Playback admission rejected.');
-        s.generations[g.id] = g; s.generationIds.push(g.id); s.speaking = true; s.listening = aecQualified && !s.muted;
+        s.generations[g.id] = g; s.generationIds.push(g.id);
       });
     }),
     advancePlayback: (id: string, samples: number, sourceSamples: number) => serialize(() => change('voice.playback', s => {
@@ -187,7 +184,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
           if (s.acceptedTurns[id] !== text) throw new VoiceAdmissionError('Changed accepted turn.');
           return { state: s, events: [], value: 'duplicate' as const };
         }
-        if (blocked || s.connection !== 'ready' || s.pending.length >= 2) return { state: s, events: [{ kind: 'voice.gap', data: { turn: id, reason: 'overflow' } }], value: 'overflow' as const };
+        if (blocked || s.connection !== 'ready' || s.pending.length >= voiceDefaults.laneDepth) return { state: s, events: [{ kind: 'voice.gap', data: { turn: id, reason: 'overflow' } }], value: 'overflow' as const };
         s.acceptedTurns[id] = text; s.pending.push(id); s.backendWorking = true; s.lastActivityAt = utcNow(); s.version++;
         return { state: s, events: [{ kind: 'voice.input', data: { turn: id, text, source } }], value: 'accepted' as const };
       });
@@ -203,33 +200,32 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       if (current.connection !== 'ready' || sourceEpoch !== current.providerEpoch) return;
       captureStamp++;
       options.stopRenderer(); const prior = provider; provider = undefined;
-      await change('voice.gap', s => { retirePlayback(s, utcNow()); s.connection = 'reconnecting'; s.listening = false;
-        s.reconnectExpiresAt = utcNow() + 30000; s.reconnectAttempts = 0; s.media = null; s.providerEpoch++; s.controlVersion++; });
-      void prior?.close().catch(() => {});
+      try { await change('voice.gap', s => { retirePlayback(s, utcNow()); s.connection = 'reconnecting'; s.listening = false;
+        s.reconnectExpiresAt = utcNow() + voiceDefaults.reconnectMs; s.reconnectAttempts = 0; s.media = null; s.providerEpoch++; s.controlVersion++; }); } finally { void prior?.close().catch(() => {}); }
     }),
     nextRetry: async () => {
       const state = await journal.read();
-      if (!['reconnecting', 'opening'].includes(state.connection) || state.reconnectExpiresAt === null || state.reconnectAttempts >= 8) return null;
-      const delay = Math.min(5000, 250 * 2 ** state.reconnectAttempts);
+      if (!['reconnecting', 'opening'].includes(state.connection) || state.reconnectExpiresAt === null || state.reconnectAttempts >= voiceDefaults.attempts) return null;
+      const delay = voiceRecoveryDelay(state.reconnectAttempts, (options.recoveryJitter ?? Math.random)());
+      if (delay === null) return null;
       return utcNow() + delay < state.reconnectExpiresAt ? delay : null;
     },
     resume: (trigger: 'manual' | 'automatic') => serialize(async () => { const s = await journal.read();
       if (trigger !== 'manual' && trigger !== 'automatic') throw new VoiceAdmissionError('Explicit resume trigger required.');
       if (trigger === 'automatic' && s.connection === 'closed') throw new VoiceAdmissionError('Intentional close requires manual Resume.');
       if (s.connection === 'ready' && provider && !blocked) return;
-      if (s.connection === 'failed' || utcNow() >= s.startedAt + 2700000) throw new Error('Logical voice session expired.');
+      if (s.connection === 'failed' || utcNow() >= s.startedAt + voiceDefaults.logicalMs) throw new Error('Logical voice session expired.');
       if (trigger === 'automatic' && s.reconnectExpiresAt !== null && utcNow() >= s.reconnectExpiresAt) throw new Error('Automatic reconnect grace expired.');
       if (blocked) { captureStamp++; const prior = provider; provider = undefined;
-        await change('voice.gap', state => { retirePlayback(state, utcNow()); state.media = null; state.listening = false; state.providerEpoch++; state.controlVersion++; state.connection = 'reconnecting'; state.reconnectExpiresAt = utcNow() + 30000; });
-        void prior?.close().catch(() => {});
+        try { await change('voice.gap', state => { retirePlayback(state, utcNow()); state.media = null; state.providerEpoch++; state.controlVersion++; state.connection = 'reconnecting'; state.reconnectExpiresAt ??= utcNow() + voiceDefaults.reconnectMs; }); } finally { void prior?.close().catch(() => {}); }
       }
       blocked = false;
-      if (trigger === 'manual') await change('voice.resumed', state => { state.lastActivityAt = utcNow(); state.reconnectExpiresAt = utcNow() + 30000; state.reconnectAttempts = 0; });
-      try { await connect(); } catch (error) { blocked = true; throw error; }
+      if (trigger === 'manual') await change('voice.resumed', state => { state.lastActivityAt = utcNow(); state.reconnectExpiresAt = utcNow() + voiceDefaults.reconnectMs; state.reconnectAttempts = 0; });
+      await connect();
       if (s.connection === 'closed') await change('voice.resumed', state => { state.lastActivityAt = utcNow(); });
     }),
     tick: () => serialize(async () => { const s = await journal.read();
-      if (utcNow() >= s.startedAt + 2700000 || utcNow() >= s.lastActivityAt + 300000) await shutdown('deadline');
+      if (utcNow() >= s.startedAt + voiceDefaults.logicalMs || utcNow() >= s.lastActivityAt + voiceDefaults.idleMs) await shutdown('deadline');
     }),
     close: () => serialize(() => shutdown('close')),
   };

@@ -1,3 +1,4 @@
+import { voiceDefaults } from '../contracts.js';
 import type { VoiceTransport } from '../contracts.js';
 import { withVoiceDeadline } from '../recovery.js';
 import type { VoiceScheduler } from '../recovery.js';
@@ -11,8 +12,8 @@ export function createDeepgramStt(options: {
   integer(options.epoch, 1); integer(options.captureStartSample);
   if (!Array.isArray(options.confirmedRanges) || options.confirmedRanges.length > 4096) throw new Error('Bounded prior capture ranges required.');
   const ranges = options.confirmedRanges.map(range => ({ startSample: integer(range.startSample), endSample: integer(range.endSample, range.startSample) }));
-  let lastSequence = -1; let segmentEnd = 0;
-  const seen = new Set<string>(); let segments = ''; let start = 0; let captured = 0; let aggregate = new Uint8Array(0);
+  let lastSequence = -1;
+  const seen = new Set<string>(); let nova: { text: string; start: number; end: number } | null = null; let captured = 0; let aggregate = new Uint8Array(0);
   let failed = false; let pendingBytes = 0;
   let finalizeAt: number | null = null; let utteranceAt: number | null = null; let captureStopped = false; let capUncertain = false;
   function confirm(key: string, text: string, from: number, to: number, uncertain: boolean) {
@@ -25,19 +26,28 @@ export function createDeepgramStt(options: {
     ranges.push({ startSample: first, endSample: last });
     options.onTurn({ id: `${options.epoch}:${key}`, text, epoch: options.epoch, startSample: first, endSample: last, uncertain: uncertain || capUncertain || failed });
   }
+  function confirmNova(uncertain: boolean): void {
+    const candidate = nova; nova = null;
+    if (candidate?.text) confirm(`nova:${candidate.start}:${candidate.end}`, candidate.text, candidate.start, candidate.end, uncertain);
+  }
+  let serial: Promise<unknown> = Promise.resolve();
+  function ordered<T>(write: () => Promise<T>): Promise<T> {
+    const work = serial.then(() => { if (failed) throw new Error('Replace the failed STT epoch.'); return write(); });
+    serial = work.catch(() => {}); return work;
+  }
   const actor = {
     async capture(pcm: Uint8Array): Promise<void> {
       if (failed) throw new Error('STT write outcome unknown; replace the epoch.');
       if (captureStopped) throw new Error('Utterance cap requires confirmation and a new capture turn.');
       if (!pcm.length || pcm.length % 2 || pendingBytes + aggregate.length + pcm.length > 16000 || options.transport.bufferedAmount > 16000) throw new Error('STT capture pressure.');
       pendingBytes += pcm.length;
-      try {
+      return ordered(async () => {
       captured += pcm.length / 2;
       const combined = new Uint8Array(aggregate.length + pcm.length); combined.set(aggregate); combined.set(pcm, aggregate.length); aggregate = combined;
       const cadence = options.mode === 'flux' ? 2560 : 640;
       while (aggregate.length >= cadence) { const block = aggregate.slice(0, cadence); aggregate = aggregate.slice(cadence);
         try { await withVoiceDeadline(Promise.resolve(options.transport.send(block)), 2000, options.schedule); } catch { failed = true; aggregate = new Uint8Array(0); options.onGap('capture-write-unknown'); throw new Error('STT write outcome unknown.'); } }
-      } finally { pendingBytes -= pcm.length; }
+      }).finally(() => { pendingBytes -= pcm.length; });
     },
     receive(raw: unknown): void {
       const event = boundedJson(raw, 100000) as Record<string, unknown>;
@@ -45,10 +55,11 @@ export function createDeepgramStt(options: {
       if (options.mode === 'nova-3' && event.type === 'SpeechStarted') { utteranceAt ??= options.now(); options.onSpeechStart(); return; }
       if (options.mode === 'flux' && event.type === 'TurnInfo') {
         const index = integer(event.turn_index as number); const sequence = integer(event.sequence_id as number);
-        if (sequence <= lastSequence) return; lastSequence = sequence;
+        if (sequence <= lastSequence) return;
         const from = Math.floor((event.audio_window_start as number) * 16000); const to = Math.floor((event.audio_window_end as number) * 16000);
         integer(from); integer(to, from, captured);
         const text = event.transcript; if (typeof text !== 'string' || text.length > 100000) throw new TypeError('Invalid Flux transcript.');
+        lastSequence = sequence;
         if (event.event === 'StartOfTurn') { utteranceAt ??= options.now(); options.onSpeechStart(); }
         else if (event.event === 'EndOfTurn') confirm(`flux:${index}`, text, from, to, false);
         else if (event.event === 'Update' || event.event === 'EagerEndOfTurn') options.onPartial(text);
@@ -61,28 +72,29 @@ export function createDeepgramStt(options: {
         integer(from); integer(end, from, captured);
         if (event.is_final === true) {
           const key = `segment:${from}:${end}`;
-          if (!seen.has(key)) { if (seen.size >= 4096) throw new Error('STT segment ledger full.'); seen.add(key); segments = `${segments} ${text}`.trim(); segmentEnd = Math.max(segmentEnd, end); }
+          if (!seen.has(key)) { if (seen.size >= 4096) throw new Error('STT segment ledger full.'); seen.add(key); nova = nova ? { text: `${nova.text} ${text}`.trim(), start: Math.min(nova.start, from), end: Math.max(nova.end, end) } : { text, start: from, end }; }
         } else options.onPartial(text);
-        if (segments.length > 100000) throw new Error('STT transcript limit.');
-        if ((event.speech_final === true || (event.from_finalize === true && finalizeAt !== null)) && segments) { confirm(`nova:${start}:${end}`, segments, start, end, false); segments = ''; start = end; }
+        if (nova && nova.text.length > 100000) throw new Error('STT transcript limit.');
+        if (event.speech_final === true || (event.from_finalize === true && finalizeAt !== null)) confirmNova(false);
       }
     },
     async finalize(timeoutMs = 2000): Promise<void> {
       integer(timeoutMs, 1, 10000);
+      return ordered(async () => {
       const tail = aggregate; aggregate = new Uint8Array(0); finalizeAt = options.now() + timeoutMs;
       try {
         if (tail.length) await withVoiceDeadline(Promise.resolve(options.transport.send(tail)), timeoutMs, options.schedule);
         await withVoiceDeadline(Promise.resolve(options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' }))), timeoutMs, options.schedule);
       } catch { failed = true; finalizeAt = null; options.onGap('finalization-uncertain'); throw new Error('STT finalization outcome unknown.'); }
-
+      });
     },
     confirmedRanges: () => ranges.map(range => ({ ...range })),
-    resumeCapture(): void { if (failed) throw new Error('Replace the failed STT epoch.'); captureStopped = false; capUncertain = false; utteranceAt = null; segments = ''; start = captured; },
+    resumeCapture(): void { if (failed) throw new Error('Replace the failed STT epoch.'); captureStopped = false; capUncertain = false; utteranceAt = null; nova = null; },
     tick(): void {
       if (finalizeAt !== null && options.now() >= finalizeAt) { finalizeAt = null; options.onGap('finalization-uncertain');
-        if (segments) { confirm(`nova:${start}:${segmentEnd}`, segments, start, segmentEnd, true); segments = ''; start = segmentEnd; }
+        confirmNova(true);
       }
-      if (utteranceAt !== null && options.now() >= utteranceAt + 180000) { utteranceAt = null; captureStopped = true; capUncertain = true; options.onGap('utterance-cap-confirmation-required');
+      if (utteranceAt !== null && options.now() >= utteranceAt + voiceDefaults.utteranceMs) { utteranceAt = null; captureStopped = true; capUncertain = true; options.onGap('utterance-cap-confirmation-required');
         void actor.finalize().catch(() => options.onGap('finalization-uncertain')); }
     },
   };

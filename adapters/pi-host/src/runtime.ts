@@ -188,16 +188,9 @@ function emitAssistant(stream: AssistantMessageEventStream, collected: Collected
   };
   if (!progressive) stream.push({ type: 'start', partial: message });
   message.usage = usageCounters(collected.usage?.input ?? 0, collected.usage?.output ?? 0);
-  sink.boundary(collected.usage);
   let index = 0;
   if (collected.text.length > 0) {
-    if (!progressive) {
-    message.content = [{ type: 'text', text: '' }];
-    stream.push({ type: 'text_start', contentIndex: 0, partial: message });
-    message.content = [{ type: 'text', text: collected.text }];
-    stream.push({ type: 'text_delta', contentIndex: 0, delta: collected.text, partial: message });
-    sink.text(collected.text);
-    }
+    if (!progressive) throw new Error('Missing progressive assistant text.');
     stream.push({ type: 'text_end', contentIndex: 0, content: collected.text, partial: message });
     index = 1;
   }
@@ -231,7 +224,8 @@ function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal, text: (
     const sink = makeSink();
     void (async () => {
       const requestSignal = signal ?? new AbortController().signal;
-      let progressive: AssistantMessage | undefined; let finalized = false;
+      let progressive: AssistantMessage | undefined; let finalized = false; let boundaryDone = false;
+      const boundary = (usage: Collected['usage']) => { if (!boundaryDone) { boundaryDone = true; sink.boundary(usage); } };
       try {
         const body: PiHostRouteBody = { model: modelId, protocol: 'switchboard-host', instructions,
           turns: turnsFrom(messages, segment()), tools: structuredClone(tools) };
@@ -249,11 +243,7 @@ function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal, text: (
           stream.push({ type: 'text_delta', contentIndex: 0, delta, partial: progressive });
           sink.text(delta);
         });
-        if (requestSignal.aborted) {
-          const aborted: AssistantMessage = { ...modelMessage(), stopReason: 'aborted', errorMessage: 'aborted' };
-          stream.push({ type: 'error', reason: 'aborted', error: aborted });
-          return;
-        }
+        if (requestSignal.aborted) throw new Error('aborted');
         let collected = collectEvents(loaded, names, answered);
         if (collected.failure === undefined) {
           try {
@@ -265,10 +255,10 @@ function hostProvider(load: (body: PiHostRouteBody, signal: AbortSignal, text: (
           } catch { collected = { ...collected, calls: [], failure: 'arguments' }; }
         }
         note.failure = collected.failure;
-        finalized = true; emitAssistant(stream, collected, sink, progressive);
+        boundary(collected.usage); finalized = true; emitAssistant(stream, collected, sink, progressive);
       } catch (error) {
         if (error instanceof OpenRefusal && !requestSignal.aborted) note.refusal = error.failure;
-        if (!finalized && !(error instanceof OpenRefusal)) sink.boundary(undefined);
+        if (!(error instanceof OpenRefusal)) boundary(undefined);
         if (!finalized && progressive) {
           const part = progressive.content[0];
           if (part?.type === 'text') stream.push({ type: 'text_end', contentIndex: 0, content: part.text, partial: progressive });
@@ -341,9 +331,10 @@ function identifier(value: string, limit: number): boolean {
   return true;
 }
 
-async function eventsFromRoute(transport: Extract<PiHostTransport, { kind: 'route' }>, body: PiHostRouteBody, signal: AbortSignal): Promise<readonly PiHostModelEvent[]> {
+async function eventsFromRoute(transport: Extract<PiHostTransport, { kind: 'route' }>, body: PiHostRouteBody, signal: AbortSignal, text: (delta: string) => void): Promise<readonly PiHostModelEvent[]> {
   const result = await transport.request(body, signal);
   if (result.kind === 'error') throw new OpenRefusal(result.error);
+  for (const event of result.events) if (event.kind === 'text') text(event.text);
   return result.events;
 }
 
@@ -377,7 +368,7 @@ export async function openPiHostSession(admitted: PiHostAdmission, signal: Abort
       : admitted.state.turns.reduce((max, turn) => Math.max(max, turn.segment), 0) + 1;
     const load = (body: PiHostRouteBody, requestSignal: AbortSignal, text: (delta: string) => void) => active.kind === 'stream'
       ? eventsFromStream(active.stream, body, requestSignal, text)
-      : eventsFromRoute(active, body, requestSignal);
+      : eventsFromRoute(active, body, requestSignal, text);
     // The current segment's listener. One segment is one baseline, so `dispatch` sets and clears it.
     let observer: RunObservationListener | undefined;
     const observe = (observation: RunObservation) => { emitObservation(observer, observation); };

@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSessionFixture } from './fixtures/session.mjs';
 import { voiceRenderer } from './fixtures/renderer.mjs';
-const api = await import('../../dist/voice/index.js');
-const kit = await import('../../dist/testkit/index.js');
-const { createRealtimeConnection } = await import('../../dist/voice/openai-realtime/index.js');
-const { createAuraSink, auraDocumentedLimits, createDeepgramStt, createDeepgramCascade } = await import('../../dist/voice/deepgram/index.js');
-const { createBrowserVoiceClient, connectRealtimeWebRtc } = await import('../../dist/voice/browser/index.js');
+const api = await import('@operatorworks/switchboard/voice');
+const kit = await import('@operatorworks/switchboard/testkit');
+const { createRealtimeConnection } = await import('@operatorworks/switchboard/voice/openai-realtime');
+const { createAuraSink, auraDocumentedLimits, createDeepgramStt, createDeepgramCascade } = await import('@operatorworks/switchboard/voice/deepgram');
+const { createBrowserVoiceClient, connectRealtimeWebRtc } = await import('@operatorworks/switchboard/voice/browser');
 const descriptor = { sessionId: 'session', conversationId: 'conversation', principal: 'principal', scope: 'scope', authorityRepo: 'host', ownerInstance: 'owner' };
 const settings = { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 512 };
 const media = { rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, renderRate: 24000 };
@@ -61,6 +61,8 @@ test('a provider-assigned response ID binds the prior grant, and tool continuati
   const item = { type: 'function_call', call_id: 'call', name: 'run_agent', status: 'completed', arguments: JSON.stringify({ requestRef: 'grant', agentId: 'agent', request: 'work' }) };
   await f.r.receive({ type: 'response.output_item.done', response_id: 'provider-assigned', item }); await f.done('provider-assigned', 'completed', [item]);
   assert.equal(executions, 1); assert.equal(preparations, 1); assert.deepEqual(Object.keys((await f.store.journal.read()).acceptedTurns), ['a']);
+  assert.equal(f.t.sent.filter(e => e.type === 'response.create').length, 1);
+  await f.r.receive({ type: 'conversation.item.created', item: { type: 'function_call_output', call_id: 'call' } });
   assert.equal(f.t.sent.filter(e => e.type === 'response.create').length, 2); assert.equal(f.t.sent.at(-1).response.metadata.origin, 'tool-result');
 });
 test('completion narration leaves accepted input and grant preparation unchanged', async () => {
@@ -141,7 +143,7 @@ test('safe prose and fenced code in a single chunk cannot synthesize code', () =
   assert(spans.length); assert(spans.every(s => !s.text.includes('privateCall') && !s.text.includes('```')));
 });
 test('Aura coalesces clauses and old bound sinks cannot write into a replacement', async () => {
-  let aura; let sequence = 0; const t = transport(async e => { if (e.type === 'Flush') aura.receive({ type: 'Flushed', sequence_id: sequence++ }); });
+  let aura; let sequence = 0; const t = transport(async e => { if (e.type === 'Flush') aura.receive({ type: 'Flushed', sequence_id: sequence++ }, 1); });
   aura = createAuraSink({ transport: t, now: () => 0, limits: auraDocumentedLimits, onAudio() {}, onPressure() {}, onProcessing() {} });
   const sink = aura.beginGroup('first'); const clause = { messageId: 'm', revision: 0, start: 0, end: 3, text: 'Hi!' };
   for (let i = 0; i < 25; i++) assert.equal(await sink.submitClause(clause), 'accepted'); assert.equal(await sink.finish(), 'accepted'); assert.equal(t.sent.filter(e => e.type === 'Flush').length, 2);

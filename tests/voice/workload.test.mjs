@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-const { initialVoiceState, voiceTelemetry, voiceStageLatency } = await import('../../dist/voice/index.js');
-const { createVoiceTestJournal, syntheticPcm } = await import('../../dist/testkit/index.js');
+const { initialVoiceState, voiceTelemetry, voiceStageLatency } = await import('@operatorworks/switchboard/voice');
+const { createVoiceTestJournal, syntheticPcm } = await import('@operatorworks/switchboard/testkit');
 const descriptor = { sessionId: 'synthetic', conversationId: 'conversation', principal: 'principal', scope: 'scope', authorityRepo: 'host', ownerInstance: 'owner' };
 test('45 minute ACK workload stays under journal cap with atomic mid-stream compaction', async () => {
   const initial = initialVoiceState(descriptor, 1, 0);

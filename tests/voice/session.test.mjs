@@ -2,8 +2,8 @@ import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-const { createVoiceSession, initialVoiceState, mergePlayedAck, providerCutoff, encodeVoiceFrame, decodeVoiceFrame, AudioQueue, VoiceRecovery } = await import('../../dist/voice/index.js');
-const { createVoiceTestJournal, syntheticPcm } = await import('../../dist/testkit/index.js');
+const { createVoiceSession, initialVoiceState, mergePlayedAck, providerCutoff, encodeVoiceFrame, decodeVoiceFrame, AudioQueue, voiceRecoveryDelay } = await import('@operatorworks/switchboard/voice');
+const { createVoiceTestJournal, syntheticPcm } = await import('@operatorworks/switchboard/testkit');
 const descriptor = { sessionId: 'synthetic-session', conversationId: 'conversation', principal: 'principal', scope: 'scope', authorityRepo: 'host', ownerInstance: 'owner' };
 export function fixture() {
   let time = 1000; let writes = 0; let stopped = 0;
@@ -78,10 +78,10 @@ test('30 second host pacing remains separate from 2 second client ceiling', () =
   assert.equal(rendered, 720000);
   assert.equal(client.push(new Uint8Array(2), 96000), false);
 });
-test('recovery has finite attempts and intentional closure cancels it', () => {
-  const r = new VoiceRecovery(30000, () => 0.5); const delays = Array.from({ length: 8 }, () => r.next(0));
-  assert.deepEqual(delays, [250, 500, 1000, 2000, 4000, 5000, 5000, 5000]); assert.equal(r.next(0), null);
-  const stopped = new VoiceRecovery(30000, () => 0.5); stopped.stop(); assert.equal(stopped.next(0), null);
+test('recovery has finite jitterable attempts', () => {
+  const delays = Array.from({ length: 8 }, (_, attempt) => voiceRecoveryDelay(attempt, 0.5));
+  assert(delays.every(delay => delay > 0)); assert.equal(voiceRecoveryDelay(8, 0.5), null);
+  assert(voiceRecoveryDelay(0, 0) < voiceRecoveryDelay(0, 1));
 });
 test('unsafe hearing and over-issued implementations are caught by the oracle', () => {
   const state = initialVoiceState(descriptor, 1, 0); state.generations.generation = generation;

@@ -1,4 +1,5 @@
 import type { PlaybackGeneration, PlayedAck, VoiceState, VoiceCommit } from './contracts.js';
+import { voiceDefaults } from './contracts.js';
 import { integer, identifier } from './validation.js';
 export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): PlaybackGeneration {
   identifier(ack.generation); identifier(ack.rendererId); identifier(ack.clockDomain);
@@ -6,14 +7,19 @@ export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): 
   if (!Number.isFinite(ack.timestamp) || ack.timestamp < 0 || ack.evidence !== 'sample-rendered'
     || !['playing', 'stopped', 'drained'].includes(ack.status)) throw new TypeError('Invalid played ACK.');
   const g = state.generations[ack.generation];
-  if (!g || (g.retiredAt !== null && now - g.retiredAt > 30000)
+  if (!g || (g.retiredAt !== null && now - g.retiredAt > voiceDefaults.retiredMs)
     || g.rendererId !== ack.rendererId || g.rendererLease !== ack.rendererLease || g.mediaEpoch !== ack.mediaEpoch
     || g.renderRate !== ack.renderRate || ack.offset > g.issued || (ack.status === 'drained' && ack.offset !== g.issued)) {
     throw new Error('Played ACK identity or range rejected.');
   }
-  const uncertain = (g.uncertain && !(g.missingTail === true && g.retiredAt !== null && ack.status === 'drained' && ack.offset === g.issued && g.status === 'playing')) || (ack.status !== 'playing' && ack.offset < g.offset) || (g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset);
-  return { ...g, offset: Math.max(g.offset, ack.offset), uncertain, ...(g.missingTail !== undefined ? { missingTail: g.missingTail && !(ack.status !== 'playing' && ack.offset < g.offset) && !(g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset) } : {}),
+  const lowerTerminal = ack.status !== 'playing' && ack.offset < g.offset;
+  const conflictingTerminal = g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset;
+  const resolvesTail = g.missingTail === true && g.retiredAt !== null && ack.status === 'drained' && ack.offset === g.issued && g.status === 'playing';
+  const uncertain = (g.uncertain && !resolvesTail) || lowerTerminal || conflictingTerminal;
+  return { ...g, offset: Math.max(g.offset, ack.offset), uncertain,
+    ...(g.missingTail !== undefined ? { missingTail: g.missingTail && !lowerTerminal && !conflictingTerminal } : {}),
     status: g.status === 'playing' ? ack.status : g.status };
+
 }
 export function retirePlayback(state: VoiceState, now: number): void {
   for (const g of Object.values(state.generations)) if (g.retiredAt === null) {
@@ -21,8 +27,8 @@ export function retirePlayback(state: VoiceState, now: number): void {
   }
   const retired = Object.values(state.generations).filter(g => g.retiredAt !== null).sort((a, b) => a.retiredAt! - b.retiredAt!);
   for (const g of retired) state.retiredEvidence[g.id] = { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain || g.offset < g.issued };
-  for (const g of retired.slice(0, Math.max(0, retired.length - 64))) delete state.generations[g.id];
-  state.speaking = false;
+  for (const g of retired.slice(0, Math.max(0, retired.length - voiceDefaults.retiredGenerations))) delete state.generations[g.id];
+  refreshVoicePlayback(state);
 }
 /** Only fully aligned spans can become words in the heard view. */
 export function heardSpan(generation: PlaybackGeneration, endSample: number, alignmentQualified: boolean): 'heard' | 'unknown' {
@@ -43,10 +49,18 @@ export function applyVoicePlayedAck(state: VoiceState, ack: PlayedAck, now: numb
   if (prior && JSON.stringify(prior) === JSON.stringify(generation)) return { state, events: [], value: generation };
   state.generations[generation.id] = generation;
   if (generation.retiredAt !== null) state.retiredEvidence[generation.id] = { offset: generation.offset, renderRate: generation.renderRate, uncertain: generation.uncertain };
-  state.speaking = Object.values(state.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset > 0 && g.offset < g.issued);
-  const settings = state.settings as { aecQualified?: boolean } | null;
-  const scheduled = Object.values(state.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued);
-  state.listening = !state.muted && state.connection === 'ready' && (settings?.aecQualified === true || !scheduled);
+  refreshVoicePlayback(state);
   if (generation.retiredAt === null && generation.offset > previous) state.lastActivityAt = now;
   return { state, events: [{ kind: 'voice.playback', data: { generation: generation.id, offset: generation.offset, status: generation.status, uncertain: generation.uncertain } }], value: generation };
+}
+
+export function scheduledOutput(state: VoiceState): boolean {
+  return Object.values(state.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued);
+}
+export function deriveListening(state: VoiceState): boolean {
+  return state.connection === 'ready' && !state.muted && (state.settings?.aecQualified === true || !scheduledOutput(state));
+}
+export function refreshVoicePlayback(state: VoiceState): void {
+  state.speaking = scheduledOutput(state);
+  state.listening = deriveListening(state);
 }

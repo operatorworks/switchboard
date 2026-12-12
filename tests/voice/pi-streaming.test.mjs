@@ -9,12 +9,12 @@ const hook = registerHooks({ resolve(specifier, context, next) {
   if (specifier.startsWith('@earendil-works/')) return { url: stub, shortCircuit: true };
   return next(specifier, context);
 } });
-const { openPiHostSession } = await import('../../dist/host/pi/runtime.js');
-const voice = await import('../../dist/voice/index.js');
+const { openPiHostSession } = await import('#voice-pi-runtime');
+const voice = await import('@operatorworks/switchboard/voice');
 const { createHostAgentDriver } = voice;
-const kit = await import('../../dist/testkit/index.js');
-const { createDeepgramCascade } = await import('../../dist/voice/deepgram/index.js');
-const { createBrowserVoiceClient } = await import('../../dist/voice/browser/index.js');
+const kit = await import('@operatorworks/switchboard/testkit');
+const { createDeepgramCascade } = await import('@operatorworks/switchboard/voice/deepgram');
+const { createBrowserVoiceClient } = await import('@operatorworks/switchboard/voice/browser');
 const { sdkEvents } = await import('./fixtures/pi-sdk.mjs');
 const { voiceRenderer } = await import('./fixtures/renderer.mjs');
 const caps = { incrementalText: 'token', evidence: 'fixture-qualified', effectVisibility: 'opaque', speechInterruptSafety: 'unsafe', restore: true, hostInteractions: true };
@@ -55,7 +55,7 @@ test('real Pi-host through Aura and worklet persists rendered ACK before complet
   const descriptor = { sessionId: 'partial', conversationId: 'conversation', principal: 'principal', scope: 'scope', authorityRepo: 'host', ownerInstance: 'owner' };
   const store = kit.createVoiceTestJournal(voice.initialVoiceState(descriptor, 1, 0));
   const transport = { bufferedAmount: 0, send: async () => {}, close: async () => {} }; let cascade; let sequence = 0;
-  const tts = { ...transport, send: async raw => { if (JSON.parse(raw).type === 'Flush') { cascade.aura.receive(kit.syntheticPcm('two-tone', 24000, 2400)); cascade.aura.receive({ type: 'Flushed', sequence_id: sequence++ }); } } };
+  const tts = { ...transport, send: async raw => { if (JSON.parse(raw).type === 'Flush') { cascade.aura.receive(kit.syntheticPcm('two-tone', 24000, 2400), 1); cascade.aura.receive({ type: 'Flushed', sequence_id: sequence++ }, 1); } } };
   cascade = createDeepgramCascade({ captureStartSample: 0, confirmedRanges: [], stt: transport, tts, replaceTts: async () => transport, mode: 'flux', epoch: 1, now: () => 0,
     onAudio: pcm => { audio.push(pcm); firstAudio.release(); }, onPartial() {}, onTurn() {}, onSpeechStart() {}, onGap() {} });
   const session = voice.createVoiceSession({ descriptor, fence: 1, journal: store.journal, strategy: { kind: 'cascade', model: 'synthetic', voice: 'synthetic', connect: async () => cascade.connection },
@@ -97,4 +97,10 @@ test('cumulative streamed text stops at the published export bound', async () =>
   const adapter = await open(async function* () { for (let i = 0; i < 12; i++) yield { kind: 'text', text: 'x'.repeat(10000) }; });
   const result = await adapter.run({ hostOperationId: 'text-limit', prompt: 'hello', recordIntent: async () => {}, signal: new AbortController().signal });
   assert.equal(result.kind, 'failed'); const events = sdkEvents.slice(before); assert(events.filter(e => e.type === 'text_delta').reduce((n, e) => n + e.delta.length, 0) <= 100000); assert.equal(events.filter(e => e.type === 'text_end').length, 1); await adapter.close();
+});
+test('abort following the last progressive text closes partial content and one model boundary', async () => {
+  const controller = new AbortController(); const before = sdkEvents.length; const observations = [];
+  const adapter = await open(async function* () { yield { kind: 'text', text: 'Partial before abort.' }; controller.abort(); });
+  const result = await adapter.run({ hostOperationId: 'last-abort', prompt: 'hello', recordIntent: async () => {}, signal: controller.signal, onObservation: e => observations.push(e) });
+  assert.notEqual(result.kind, 'complete'); const events = sdkEvents.slice(before); assert.equal(events.filter(e => e.type === 'text_end').length, 1); assert.equal(events.find(e => e.type === 'text_end').content, 'Partial before abort.'); assert.equal(observations.filter(e => e.kind === 'model-boundary').length, 1); await adapter.close();
 });

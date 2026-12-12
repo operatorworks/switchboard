@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSessionFixture } from './fixtures/session.mjs';
 import { voiceRenderer } from './fixtures/renderer.mjs';
-const api = await import('../../dist/voice/index.js');
-const kit = await import('../../dist/testkit/index.js');
-const rt = await import('../../dist/voice/openai-realtime/index.js');
-const dg = await import('../../dist/voice/deepgram/index.js');
-const browser = await import('../../dist/voice/browser/index.js');
-const agui = await import('../../dist/agui/index.js');
+const api = await import('@operatorworks/switchboard/voice');
+const kit = await import('@operatorworks/switchboard/testkit');
+const rt = await import('@operatorworks/switchboard/voice/openai-realtime');
+const dg = await import('@operatorworks/switchboard/voice/deepgram');
+const browser = await import('@operatorworks/switchboard/voice/browser');
+const agui = await import('@operatorworks/switchboard/agui');
 const media = { rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, renderRate: 24000 };
 const source = { fence: 1, ...media };
 const generation = { ...media, id: 'g', issued: 24000, sourceSamples: 24000, providerRate: 24000, offset: 0, status: 'playing', retiredAt: null, uncertain: false, providerItem: 'item', contentIndex: 0 };
@@ -115,7 +115,7 @@ test('retired client PCM reservations persist while the worklet port is stalled'
 });
 test('voice source emits one terminal and full conversation envelopes retain the snapshot budget', async () => {
   const p = agui.createVoiceProjection({ threadId: 't', runId: 'r', sourceKey: 'voice', bounds: { maxEntities: 10, maxPayloadBytes: 100000, maxJsonDepth: 32, maxJsonNodes: 1000 } }).value;
-  p.accept({ kind: 'run-started' }); p.accept({ kind: 'run-finished', outcome: 'success' }); assert.equal(p.accept({ kind: 'run-failed', error: { message: 'late' } }).kind, 'error');
+  p.accept({ kind: 'run-started' }); p.accept({ kind: 'run-finished', outcome: 'success' }); assert.equal(p.accept({ kind: 'run-failed', failure: 'transport-failure' }).kind, 'error');
   const snapshot = await agui.voiceConversationSnapshot([{ id: 'm', role: 'user', content: 'x'.repeat(150000) }]); assert(agui.voiceEnvelope(1, 'voice', 'r', snapshot));
 });
 test('native pending task stays pending without completion outbox until explicit settlement', async () => {

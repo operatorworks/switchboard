@@ -19,13 +19,12 @@ export function createVoiceProjection(options: ProjectionOptions) {
     return encodeBasic(fact, scope);
   });
   if (result.kind !== 'ok') return result;
-  const projection = result.value; let terminal = false;
-  return { ...result, value: { ...projection, accept(fact: VoiceFact) {
-    if (terminal) { projection.close(); return projection.accept(fact); }
+  const projection = result.value;
+  return Object.freeze({ ...result, value: Object.freeze({ ...projection, accept(fact: VoiceFact) {
     const mapped = projection.accept(fact);
-    if (mapped.kind === 'mapped' && (fact.kind === 'run-finished' || fact.kind === 'run-failed')) terminal = true;
+    if (mapped.kind === 'mapped' && mapped.events.some(event => event.type === EventType.RUN_FINISHED || event.type === EventType.RUN_ERROR)) projection.close();
     return mapped;
-  } } };
+  } }) });
 }
 /** Host supplies the complete canonical message set and stored public IDs; never re-key another source. */
 export async function voiceConversationSnapshot(messages: MessagesSnapshotEvent['messages']): Promise<MessagesSnapshotEvent> {

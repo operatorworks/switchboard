@@ -26,8 +26,8 @@ export function boundedJson<T>(value: T, maxBytes = 100000, maxNodes = 20000): T
   if (new TextEncoder().encode(encoded).length > maxBytes) throw new TypeError('Voice JSON exceeds byte limit.');
   return JSON.parse(encoded) as T;
 }
-export function canonical(value: VoiceJson): string {
-  const copy = boundedJson(value);
+export function canonical(value: unknown): string {
+  const copy = boundedJson(value) as VoiceJson;
   function sort(node: VoiceJson): VoiceJson {
     if (Array.isArray(node)) return node.map(sort);
     if (node !== null && typeof node === 'object') return Object.fromEntries(Object.keys(node).sort().map(k => [k, sort(node[k]!)]));

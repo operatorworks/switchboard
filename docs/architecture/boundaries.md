@@ -87,7 +87,7 @@ Relative public-barrel imports keep this identity within the aliased artifact.
 Adapters may import any value or type export of `src/core/run-observation.ts` (such as `emitRunStarted`, `jsonString`, `segmentTerminal`, and `RunObservationListener`) from `#switchboard` (separate adapter projects) or from a relative `src/core/run-observation.js` path (`src/adapters/`). They never import `src/agui`, `src/observability`, `src/baseline`, `@ag-ui/core`, or `@opentelemetry/api`.
 
 Native adapters need their own explicit entry points when implemented.
-AG-UI imports only the SDK main entry. Optional Zod and SDK schemas are not integration runtime dependencies.
+Ordinary AG-UI projections import only the SDK main entry and load without Zod. `voiceConversationSnapshot` dynamically imports `@ag-ui/core/schemas` and requires the optional exact Zod peer for authoritative snapshot validation.
 Third-party adapters must use public contracts without importing internal source files.
 Native dependency and package-splitting decisions belong to the adapter tasks.
 

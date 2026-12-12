@@ -5,10 +5,16 @@ const src = new URL('src/', root);
 const sourceCheckout = existsSync(new URL('voice/index.ts', src));
 // npm test also runs a package verifier that cleans dist. Source scenarios use real TS;
 // the copied installed scenarios have no src tree and use the packed JS unchanged.
-if (sourceCheckout) registerHooks({
+const entries = new Map(['voice', 'voice/deepgram', 'voice/openai-realtime', 'voice/browser', 'agui', 'testkit'].map(path => ['@operatorworks/switchboard/' + path, path + '/index.ts']));
+registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '#switchboard') return { url: new URL('index.ts', src).href, shortCircuit: true };
-    if (specifier.startsWith('.')) {
+    if (specifier === '#voice-pi-runtime') {
+      const url = sourceCheckout ? new URL('adapters/pi-host/src/runtime.ts', root).href : new URL('./runtime.js', next('@operatorworks/switchboard/host/pi', context).url).href;
+      return { url, shortCircuit: true };
+    }
+    if (sourceCheckout && entries.has(specifier)) return { url: new URL(entries.get(specifier), src).href, shortCircuit: true };
+    if (sourceCheckout && specifier === '#switchboard') return { url: new URL('index.ts', src).href, shortCircuit: true };
+    if (sourceCheckout && specifier.startsWith('.')) {
       let url = new URL(specifier, context.parentURL);
       const dist = new URL('dist/', root).href;
       if (url.href.startsWith(dist)) {
@@ -26,6 +32,6 @@ if (sourceCheckout) registerHooks({
     return next(url, context);
   },
 });
-export function readControlledWorklet(fallback) {
-  return sourceCheckout ? stripTypeScriptTypes(readFileSync(new URL('voice/browser/worklet.ts', src), 'utf8'), { mode: 'transform' }) : readFileSync(fallback, 'utf8');
+export function readControlledWorklet() {
+  return sourceCheckout ? stripTypeScriptTypes(readFileSync(new URL('voice/browser/worklet.ts', src), 'utf8'), { mode: 'transform' }) : readFileSync(new URL(import.meta.resolve('@operatorworks/switchboard/voice/browser/worklet')), 'utf8');
 }

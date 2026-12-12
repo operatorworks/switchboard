@@ -3,7 +3,7 @@ import { readControlledWorklet } from './source-loader.mjs';
 export function voiceRenderer(createClient, { rate = 24000, onAck = () => {}, onCapture = () => {} } = {}) {
   let Processor; let receive; const sent = []; const acks = [];
   const workletPort = { onmessage: null, postMessage: data => receive?.({ data }) };
-  vm.runInNewContext(readControlledWorklet(new URL('../../../node_modules/@operatorworks/switchboard/dist/voice/browser/worklet.js', import.meta.url)).replace('export {};', ''), {
+  vm.runInNewContext(readControlledWorklet().replace('export {};', ''), {
     AudioWorkletProcessor: class { port = workletPort; }, registerProcessor: (_name, value) => { Processor = value; },
     sampleRate: rate, currentTime: 0, Int16Array, Float32Array,
   });

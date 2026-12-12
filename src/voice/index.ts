@@ -5,7 +5,7 @@ export type { VoiceSession } from './session.js';
 export { AudioQueue, encodeVoiceFrame, decodeVoiceFrame, clockOffset } from './media.js';
 export type { VoiceFrameHeader } from './media.js';
 export { mergePlayedAck, retirePlayback, heardSpan, providerCutoff } from './playback.js';
-export { VoiceRecovery, VoiceLane } from './recovery.js';
+export { voiceRecoveryDelay } from './recovery.js';
 export { createAgentDriver, createHostAgentDriver, createSpokenOutput } from './agent-driver.js';
 export type { AgentDriver, AgentDriverInput, AgentVoiceCapabilities } from './agent-driver.js';
 export { createSpeechParser } from './speech.js';

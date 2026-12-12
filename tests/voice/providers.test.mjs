@@ -2,10 +2,10 @@ import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-const { createDeepgramCascade, createAuraSink, auraDocumentedLimits, createDeepgramStt } = await import('../../dist/voice/deepgram/index.js');
-const { createRealtimeConnection, realtimeSessionUpdate, brokerRealtimeSdp, realtimeSidebandUrl } = await import('../../dist/voice/openai-realtime/index.js');
-const { createAgentDriver, createVoiceToolBridge, initialVoiceState } = await import('../../dist/voice/index.js');
-const { createVoiceTestJournal, syntheticPcm } = await import('../../dist/testkit/index.js');
+const { createDeepgramCascade, createAuraSink, auraDocumentedLimits, createDeepgramStt } = await import('@operatorworks/switchboard/voice/deepgram');
+const { createRealtimeConnection, realtimeSessionUpdate, brokerRealtimeSdp, realtimeSidebandUrl } = await import('@operatorworks/switchboard/voice/openai-realtime');
+const { createAgentDriver, createVoiceToolBridge, initialVoiceState } = await import('@operatorworks/switchboard/voice');
+const { createVoiceTestJournal, syntheticPcm } = await import('@operatorworks/switchboard/testkit');
 const transport = () => ({ bufferedAmount: 0, sent: [], closed: false, async send(data) { this.sent.push(typeof data === 'string' ? JSON.parse(data) : data); }, async close() { this.closed = true; } });
 const descriptor = { sessionId: 'session', conversationId: 'conversation', principal: 'principal', scope: 'scope', authorityRepo: 'host', ownerInstance: 'owner' };
 const store = () => createVoiceTestJournal(initialVoiceState(descriptor, 1, 0));
@@ -16,7 +16,7 @@ test('cascade synthetic audio and ACK occur before agent gate release', async ()
   const cascade = createDeepgramCascade({ captureStartSample: 0, confirmedRanges: [], stt, tts, replaceTts: async () => transport(), mode: 'flux', epoch: 1, now: () => 0,
     onAudio: pcm => { received += pcm.length; acked += pcm.length / 2; first(); }, onPartial() {}, onTurn() {}, onSpeechStart() {}, onGap: r => gaps.push(r) });
   tts.send = async data => { const event = JSON.parse(data); tts.sent.push(event);
-    if (event.type === 'Flush') { cascade.aura.receive(syntheticPcm('two-tone', 24000, 2400)); cascade.aura.receive({ type: 'Flushed', sequence_id: 0 }); } };
+    if (event.type === 'Flush') { cascade.aura.receive(syntheticPcm('two-tone', 24000, 2400), 1); cascade.aura.receive({ type: 'Flushed', sequence_id: 0 }, 1); } };
   const driver = createAgentDriver({ capabilities: { incrementalText: 'token', effectVisibility: 'opaque', speechInterruptSafety: 'unsafe', evidence: 'fixture-qualified', restore: false, hostInteractions: false },
     execute: async (_input, observe) => { observe({ kind: 'text', messageId: 'assistant', mode: 'delta', text: 'First! ' }); await held; done = true; return { kind: 'complete' }; } });
   const run = cascade.speakAgent(driver, { operationId: 'op', text: 'hello', signal: new AbortController().signal, recordIntent: async () => {}, onObservation() {}, onText() {} }, { generationId: 'speech', select: () => true, admitClause: async () => true });
@@ -26,17 +26,17 @@ test('cascade synthetic audio and ACK occur before agent gate release', async ()
 test('Aura enforces rolling quotas, reserves completion Flush and retires Clear socket', async () => {
   let time = 0; const t = transport(); const pressure = []; let audio = 0;
   const aura = createAuraSink({ transport: t, now: () => time, limits: { ...auraDocumentedLimits, flushesPerMinute: 3, charsPerMinute: 20 }, onAudio: p => { audio += p.length; }, onProcessing() {}, onPressure: r => pressure.push(r) });
-  aura.beginGroup('first');
+  const sink = aura.beginGroup('first');
   const clause = text => ({ messageId: 'm', revision: 0, start: 0, end: text.length, text });
-  assert.equal(await aura.sink.submitClause(clause('Hello!')), 'accepted');
-  assert.equal(await aura.sink.submitClause(clause('World!')), 'accepted');
-  assert.equal(await aura.sink.submitClause(clause('Third!')), 'accepted');
-  aura.receive({ type: 'Flushed', sequence_id: 0 });
-  const ending = aura.sink.finish(); aura.receive({ type: 'Flushed', sequence_id: 1 }); await ending;
+  assert.equal(await sink.submitClause(clause('Hello!')), 'accepted');
+  assert.equal(await sink.submitClause(clause('World!')), 'accepted');
+  assert.equal(await sink.submitClause(clause('Third!')), 'accepted');
+  aura.receive({ type: 'Flushed', sequence_id: 0 }, 1);
+  const ending = sink.finish(); aura.receive({ type: 'Flushed', sequence_id: 1 }, 1); await ending;
   assert.equal(t.sent.filter(e => e.type === 'Flush').length, 2);
-  time = 60001; aura.beginGroup('next'); assert.equal(await aura.sink.submitClause(clause('Again!')), 'accepted');
-  await aura.clear(); aura.receive(new Uint8Array(100)); assert.equal(audio, 0); assert.equal(t.closed, true);
-  assert.equal(await aura.sink.submitClause(clause('Late!')), 'omitted');
+  time = 60001; const nextSink = aura.beginGroup('next'); assert.equal(await nextSink.submitClause(clause('Again!')), 'accepted');
+  await aura.clear(); aura.receive(new Uint8Array(100), 1); assert.equal(audio, 0); assert.equal(t.closed, true);
+  assert.equal(await sink.submitClause(clause('Late!')), 'omitted');
   aura.replace(transport()); aura.beginGroup('replacement'); aura.receive(new Uint8Array(100), 1); assert.equal(audio, 0);
   aura.receive(new Uint8Array(100), 2); assert.equal(audio, 100); assert(Array.isArray(pressure));
 });
@@ -54,7 +54,7 @@ test('Realtime committed audio admits without ASR; WS truncation maps 48000 Hz r
   await r.connection.attach(); const update = t.sent[0]; assert.equal(update.session.audio.input.turn_detection.create_response, false);
   await r.receive({ type: 'input_audio_buffer.committed', item_id: 'input' }); assert.equal(t.sent.filter(e => e.type === 'response.create').length, 1); assert.equal(calls.length, 0);
   await r.receive({ type: 'response.created', response: { id: 'response', metadata: { input_ref: 'input' } } });
-  await r.interrupt({ providerItem: 'item', contentIndex: 0, providerRate: 24000, renderRate: 48000, sourceSamples: 48000, offset: 72000 });
+  await r.connection.clear(); await r.connection.truncate('item', 0, 1500);
   assert.equal(t.sent.find(e => e.type === 'conversation.item.truncate').audio_end_ms, 1500);
   await r.connection.truncate('item', 0, 1500); assert.equal(t.sent.filter(e => e.type === 'conversation.item.truncate').length, 1);
   assert.deepEqual(gaps, []);

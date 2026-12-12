@@ -39,7 +39,7 @@ export interface VoiceBudgets {
 }
 export const voiceDefaults = Object.freeze({ captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000,
   textBytes: 100000, idleMs: 300000, logicalMs: 2700000, utteranceMs: 180000,
-  reconnectMs: 30000, attempts: 8, retiredGenerations: 64, retiredMs: 30000 });
+  reconnectMs: 30000, attempts: 8, laneDepth: 2, retiredGenerations: 64, retiredMs: 30000 });
 export interface VoiceDescriptor {
   sessionId: string; conversationId: string; principal: string; scope: string;
   authorityRepo: string; ownerInstance: string;
@@ -60,13 +60,17 @@ export interface VoiceOperation {
 }
 export interface VoiceEvent { kind: string; data: VoiceJson; }
 export interface VoiceEnvelope { sequence: number; sourceKey: string; runId: string; event: VoiceJson; }
+export interface VoiceSettings { strategy: 'cascade' | 'speech-to-speech'; model: string; voice: string; captureRate: 16000 | 24000; budgets: VoiceBudgets; aecQualified: boolean; }
 export interface VoiceState {
   schema: 1; descriptor: VoiceDescriptor; fence: number; version: number; controlVersion: number; sequence: number;
   connection: 'opening' | 'ready' | 'reconnecting' | 'closing' | 'closed' | 'failed';
   listening: boolean; speaking: boolean; backendWorking: boolean; muted: boolean;
   startedAt: number; lastActivityAt: number; lastHostTime: number; reconnectExpiresAt: number | null; reconnectAttempts: number;
   media: MediaAttachment | null; providerEpoch: number; mediaEpochHighWater: number; rendererLeaseHighWater: number;
-  settings: VoiceJson; providerState: VoiceJson; generationIds: string[];
+  settings: VoiceSettings | null; providerState: VoiceJson;
+  /** Session-wide uniqueness tombstones; reaching the bounded cap requires a new logical session. */
+  generationIds: string[];
+  /** Compact heard evidence outlives the short late-ACK detail window. */
   retiredEvidence: Record<string, { offset: number; renderRate: number; uncertain: boolean }>;
   operations: Record<string, VoiceOperation>; generations: Record<string, PlaybackGeneration>;
   acceptedTurns: Record<string, string>; pending: string[]; pendingTasks: string[];
@@ -110,6 +114,7 @@ export interface VoiceSessionOptions {
   captureRate: 16000 | 24000;
   budgets: VoiceBudgets; clock: VoiceClock; aecQualified: boolean;
   stopRenderer(): void;
+  recoveryJitter?(): number;
   requestTaskCancel?(taskRef: string): Promise<VoiceJson>;
   reconcile(state: VoiceState): Promise<boolean>;
 }

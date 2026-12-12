@@ -106,12 +106,17 @@ export function createBrowserVoiceClient(options: {
 export async function captureVoiceMicrophone(devices: Pick<MediaDevices, 'getUserMedia'>): Promise<MediaStream> {
   return devices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
 }
+const remoteOwners = new WeakMap<HTMLMediaElement, object>();
 /** WebRTC remote output stays detached after interrupt until a new owned peer is installed. */
 export function createRealtimeRemoteSink(element: HTMLMediaElement) {
-  let retired = false;
+  let retired = false; const owner = {};
   return {
-    attach(stream: MediaStream) { if (retired) throw new Error('Retired WebRTC sink requires a new peer/track epoch.'); element.srcObject = stream; element.muted = false; },
-    stop() { element.muted = true; element.pause(); element.srcObject = null; retired = true; },
+    attach(stream: MediaStream) { if (retired) throw new Error('Retired WebRTC sink requires a new peer/track epoch.'); remoteOwners.set(element, owner); element.srcObject = stream; element.muted = false; },
+    stop() {
+      if (retired) return; retired = true;
+      if (remoteOwners.get(element) !== owner) return;
+      remoteOwners.delete(element); element.muted = true; element.pause(); element.srcObject = null;
+    },
   };
 }
 /** Client performs media/SDP only. Host exchange owns keys, call identity, response admission and tools. */

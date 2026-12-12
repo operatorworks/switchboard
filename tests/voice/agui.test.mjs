@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendFileSync } from 'node:fs';
 import { EventSchema } from '@ag-ui/core/schemas';
-const { createVoiceProjection, voiceConversationSnapshot, voiceEnvelope, createAguiProjection } = await import('../../dist/agui/index.js');
+const { createVoiceProjection, voiceConversationSnapshot, voiceEnvelope, createAguiProjection } = await import('@operatorworks/switchboard/agui');
 const bounds = { maxEntities: 256, maxPayloadBytes: 100000, maxJsonDepth: 32, maxJsonNodes: 10000 };
 test('multiplexed orchestration and native sources validate independently with authoritative heard revision', async () => {
   const voice = createVoiceProjection({ threadId: 'thread', runId: 'voice-run', sourceKey: 'voice', bounds }).value;

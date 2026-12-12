@@ -1,6 +1,7 @@
 import type { RunObservation, RunObservationListener } from '../core/run-observation.js';
 import type { HostAdapter, HostSegmentRequest, HostSegmentResult } from '../core/host-adapter.js';
 import type { SpeechClause, SpeechSink } from './contracts.js';
+import { voiceDefaults } from './contracts.js';
 import { identifier, integer } from './validation.js';
 import { createSpeechParser } from './speech.js';
 export interface AgentVoiceCapabilities {
@@ -33,13 +34,12 @@ export function createAgentDriver<Result>(options: {
     capabilities: Object.freeze({ ...options.capabilities }),
     async run(input) {
       identifier(input.operationId);
-      if (busy) throw new Error('Agent execution lane occupied.');
       busy = true; effectObserved = false;
       const texts = new Map<string, { text: string; revision: number }>(); let bytes = 0; let speechFailed = false;
       try {
         return await options.execute(input, (event: RunObservation) => {
-          input.onObservation(event);
           if (event.kind === 'tool') effectObserved = true;
+          input.onObservation(event);
           if (event.kind === 'text' && !speechFailed) {
             identifier(event.messageId);
             const prior = texts.get(event.messageId) ?? { text: '', revision: 0 };
@@ -61,7 +61,7 @@ export function createAgentDriver<Result>(options: {
   let pending = 0; let tail: Promise<unknown> = Promise.resolve();
   return { ...driver, run(input) {
     identifier(input.operationId);
-    if (typeof input.text !== 'string' || new TextEncoder().encode(input.text).length > max || pending >= 2) return Promise.reject(new Error('Agent lane overflow.'));
+    if (typeof input.text !== 'string' || new TextEncoder().encode(input.text).length > max || pending >= voiceDefaults.laneDepth) return Promise.reject(new Error('Agent lane overflow.'));
     const captured = { ...input }; pending++;
     const work = tail.then(() => driver.run(captured)).finally(() => { pending--; });
     tail = work.catch(() => {}); return work;

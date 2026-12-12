@@ -6,7 +6,7 @@ export interface AuraLimits { payloadChars: number; charsPerMinute: number; flus
 export const auraDocumentedLimits: AuraLimits = Object.freeze({ payloadChars: 2000, charsPerMinute: 2400, flushesPerMinute: 20, pendingBytes: 100000, audioBytes: 1440000 });
 interface Group {
   id: string; epoch: number; written: boolean; earlyFlushed: boolean; finishing: boolean;
-  done: Promise<SpeechPressure>; resolve(value: SpeechPressure): void; settled: boolean;
+  done: Promise<SpeechPressure>; resolve(value: SpeechPressure): void; settled: SpeechPressure | null;
 }
 /** Flush processing boundaries identify coarse groups, never exact text/audio alignment. */
 export function createAuraSink(options: { transport: VoiceTransport; now(): number; limits: AuraLimits;
@@ -23,7 +23,7 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
     while (chars[0] && chars[0].at <= cutoff) chars.shift();
     while (flushes[0] !== undefined && flushes[0] <= cutoff) flushes.shift();
   }
-  function settle(g: Group, value: SpeechPressure) { if (!g.settled) { g.settled = true; g.resolve(value); } }
+  function settle(g: Group, value: SpeechPressure) { if (!g.settled) { g.settled = value; g.resolve(value); } }
   function current(g: Group) { return active && g === group && g.epoch === epoch && !g.settled; }
   async function clear(): Promise<void> {
     const prior = transport; const wasActive = active; active = false;
@@ -36,7 +36,7 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
     const target = transport; g.written = false; flushes.push(options.now()); processing.push(g);
     try { await withVoiceDeadline(Promise.resolve(target.send(JSON.stringify({ type: 'Flush' }))), 2000, options.schedule); }
     catch { if (current(g)) { active = false; settle(g, 'omitted'); } void Promise.resolve(target.close()).catch(() => {}); throw new Error('Aura flush outcome unknown.'); }
-    return current(g) || g.settled ? 'accepted' : 'omitted';
+    return g.settled ?? (current(g) ? 'accepted' : 'omitted');
   }
   function sinkFor(g: Group): SpeechSink {
     return {
@@ -76,14 +76,13 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
     beginGroup(id: string): SpeechSink {
       identifier(id); if (!active || (group && !group.settled)) throw new Error('Aura processing group is unsettled.');
       let resolve!: (value: SpeechPressure) => void; const done = new Promise<SpeechPressure>(r => { resolve = r; });
-      group = { id, epoch, written: false, earlyFlushed: false, finishing: false, done, resolve, settled: false };
+      group = { id, epoch, written: false, earlyFlushed: false, finishing: false, done, resolve, settled: null };
       return sinkFor(group);
     },
-    get sink(): SpeechSink { if (!group) throw new Error('Admit an Aura group first.'); return sinkFor(group); },
     replace(next: VoiceTransport): void {
       if (active) throw new Error('Retire Aura before replacement.'); transport = next; epoch++; active = true; audioBytes = 0; pending = 0; processing = []; group = null; lastSequence = -1;
     },
-    receive(frame: Uint8Array | { type: string; sequence_id?: number }, sourceEpoch = 1): void {
+    receive(frame: Uint8Array | { type: string; sequence_id?: number }, sourceEpoch: number): void {
       if (!active || sourceEpoch !== epoch || !group || group.settled) return;
       if (frame instanceof Uint8Array) {
         if (frame.length % 2 || audioBytes + frame.length > options.limits.audioBytes) { options.onPressure('audio-overflow'); void clear().catch(() => {}); return; }
@@ -95,6 +94,6 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
         if (completed.finishing && !completed.written && !processing.includes(completed)) settle(completed, 'accepted');
       } else if (frame.type === 'Error') { options.onPressure('provider-error'); void clear().catch(() => {}); }
     },
-    drained(bytes: number, sourceEpoch = 1): void { if (sourceEpoch !== epoch) return; integer(bytes, 0, audioBytes); audioBytes -= bytes; },
+    drained(bytes: number, sourceEpoch: number): void { if (sourceEpoch !== epoch) return; integer(bytes, 0, audioBytes); audioBytes -= bytes; },
   };
 }

@@ -1,8 +1,10 @@
 import type { VoiceJournal, VoiceJson, VoiceOperation } from './contracts.js';
+import { grantOf, activeResponseId, responseKey, callKey, callWasClosed, revokeUnusedGrants } from './records.js';
+import type { VoiceGrant } from './records.js';
 import { boundedJson, canonical, identifier, integer } from './validation.js';
 export interface AgentDelegation { requestRef: string; agentId: string; request: string; operationRef?: string; }
 export interface EligibleVoiceCall { epoch: number; responseId: string; callId: string; name: 'run_agent'; status: 'completed'; arguments: string; }
-interface Grant { turn: string; responseRef: string; epoch: number; targets: string[]; operation: string | null; payload: string | null; revoked: boolean; }
+
 export type VoiceTaskOutcome = { status: 'completed'; effect: 'complete'; result: VoiceJson } | { status: 'pending' | 'failed'; effect: 'unknown' | 'none'; result: VoiceJson };
 /** Durable grants and operations live in the same host transaction domain as turn admission. */
 export function createVoiceToolBridge(options: {
@@ -21,7 +23,7 @@ export function createVoiceToolBridge(options: {
         const copy = boundedJson(outcome.result, 16000);
         await journal.transact(fence, s => {
           const operation = s.operations[id]; if (!operation || !id.startsWith('task:')) throw new Error('Unknown task.');
-          if (operation.effect === 'complete') { if (canonical(operation.result) !== canonical({ status: outcome.status, result: copy, taskRef: id })) throw new Error('Terminal task changed.'); return { state: s, events: [], value: null }; } operation.status = outcome.status === 'completed' || outcome.status === 'pending' ? 'accepted' : outcome.effect === 'none' ? 'rejected' : 'outcome-unknown'; operation.effect = outcome.effect; operation.result = { status: outcome.status, result: copy, taskRef: id };
+          if (operation.effect === 'complete' || operation.status === 'rejected') { if (canonical(operation.result) !== canonical({ status: outcome.status, result: copy, taskRef: id })) throw new Error('Terminal task changed.'); return { state: s, events: [], value: null }; } operation.status = outcome.status === 'completed' || outcome.status === 'pending' ? 'accepted' : outcome.effect === 'none' ? 'rejected' : 'outcome-unknown'; operation.effect = outcome.effect; operation.result = { status: outcome.status, result: copy, taskRef: id };
           if (outcome.status !== 'pending' && outcome.effect !== 'unknown') s.pendingTasks = s.pendingTasks.filter(task => task !== id);
           s.backendWorking = s.pending.length > 0 || s.pendingTasks.length > 0;
           const outboxId = `completion:${id}:1`;
@@ -36,12 +38,12 @@ export function createVoiceToolBridge(options: {
       const g = boundedJson(input); identifier(g.requestRef); identifier(g.turn); identifier(g.responseRef); integer(g.epoch, 1);
       if (!g.targets.length || g.targets.length > 16 || g.targets.some(t => !options.authorize(identifier(t)))) throw new Error('Delegation target rejected.');
       await journal.transact(fence, s => {
-        if (!Object.hasOwn(s.acceptedTurns, g.turn) || !s.operations[g.responseRef] || s.providerEpoch !== g.epoch) throw new Error('Delegation lacks accepted input.');
+        if (!Object.hasOwn(s.acceptedTurns, g.turn) || g.responseRef !== responseKey(g.epoch, g.turn) || !s.operations[g.responseRef] || s.providerEpoch !== g.epoch) throw new Error('Delegation lacks accepted input.');
         const id = `grant:${g.requestRef}`; const payload = canonical(g);
         if (s.operations[id]) { if (s.operations[id]!.payload !== payload) throw new Error('Grant changed.'); return { state: s, events: [], value: null }; }
-        if (Object.values(s.operations).some(o => o.id.startsWith('grant:') && (o.result as unknown as Grant)?.turn === g.turn)) throw new Error('Delegation limit for input.');
-        const value: Grant = { turn: g.turn, responseRef: g.responseRef, epoch: g.epoch, targets: g.targets, operation: null, payload: null, revoked: false };
-        s.operations[id] = { ...op(id, payload, value as unknown as VoiceJson), status: 'accepted', effect: 'none' }; s.version++;
+        if (Object.values(s.operations).some(o => o.id.startsWith('grant:') && grantOf(o)?.turn === g.turn)) throw new Error('Delegation limit for input.');
+        const value: VoiceGrant = { turn: g.turn, responseRef: g.responseRef, epoch: g.epoch, targets: g.targets, operation: null, payload: null, revoked: false };
+        s.operations[id] = { ...op(id, payload, value), status: 'accepted', effect: 'none' }; s.version++;
         return { state: s, events: [{ kind: 'voice.delegation', data: { requestRef: g.requestRef, turn: g.turn } }], value: null };
       });
     },
@@ -55,27 +57,28 @@ export function createVoiceToolBridge(options: {
       const payload = canonical(args as unknown as VoiceJson);
       const admission = await journal.transact(fence, s => {
         if (s.providerEpoch !== call.epoch) throw new Error('Stale provider call.');
-        if (!Object.values(s.operations).some(op => op.id.startsWith(`response:${call.epoch}:`) && (op.result as { responseId?: string; status?: string } | null)?.responseId === call.responseId && (op.result as { status?: string }).status === 'active')) throw new Error('No eligible current response.');
-        const callKey = `call:${call.epoch}:${call.callId}`;
-        const prior = s.operations[callKey];
+        if (!Object.values(s.operations).some(op => op.id.startsWith(`response:${call.epoch}:`) && activeResponseId(op) === call.responseId)) throw new Error('No eligible current response.');
+        const key = callKey(call.epoch, call.callId);
+        const prior = s.operations[key];
+        if (callWasClosed(prior)) throw new Error('Provider call was closed before dispatch.');
         if (prior && prior.payload !== payload) throw new Error('Provider call arguments changed.');
-        s.operations[callKey] ??= { ...op(callKey, payload, null), effect: 'none' };
+        s.operations[key] ??= { ...op(key, payload, null), effect: 'none' };
         if (args.operationRef) {
           const existing = s.operations[identifier(args.operationRef)];
-          const grant = s.operations[`grant:${args.requestRef}`]?.result as unknown as Grant | undefined;
+          const grant = grantOf(s.operations[`grant:${args.requestRef}`]);
           const { operationRef: _reference, ...original } = args;
           if (!existing || grant?.operation !== args.operationRef || !grant.targets.includes(args.agentId)
             || existing.payload !== canonical(original)) throw new Error('Unknown or changed operation reference.');
           return { state: s, events: [], value: { fresh: false, operation: existing } };
         }
-        const grantOp = s.operations[`grant:${args.requestRef}`]; const grant = grantOp?.result as unknown as Grant | undefined;
-        if (!grant || grant.revoked || grant.epoch !== call.epoch || (s.operations[grant.responseRef]?.result as { responseId?: string } | null)?.responseId !== call.responseId || !grant.targets.includes(args.agentId)) throw new Error('No eligible delegation grant.');
+        const grantOp = s.operations[`grant:${args.requestRef}`]; const grant = grantOf(grantOp);
+        if (!grant || grant.revoked || grant.epoch !== call.epoch || activeResponseId(s.operations[grant.responseRef]!) !== call.responseId || !grant.targets.includes(args.agentId)) throw new Error('No eligible delegation grant.');
         if (grant.payload !== null && grant.payload !== payload) throw new Error('Delegation payload changed.');
         const id = grant.operation ?? `task:${args.requestRef}`;
         if (grant.operation) return { state: s, events: [], value: { fresh: false, operation: s.operations[id]! } };
         grant.operation = id; grant.payload = payload; s.pendingTasks.push(id); s.backendWorking = true;
         const operation = op(id, payload, { taskRef: id, status: 'unknown' });
-        s.operations[id] = operation; s.operations[callKey] = { ...op(callKey, payload, { taskRef: id }), effect: 'none' }; s.version++;
+        s.operations[id] = operation; s.operations[key] = { ...op(key, payload, { taskRef: id }), effect: 'none' }; s.version++;
         return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: 'intent' } }], value: { fresh: true, operation } };
       });
       if (!admission.fresh) return admission.operation;
@@ -84,7 +87,7 @@ export function createVoiceToolBridge(options: {
         return settle(id, outcome);
       }).catch(async () => {
         const committed = (await journal.read()).operations[id];
-        if (committed?.effect === 'complete' && committed.status === 'accepted') return committed.result;
+        if (committed && committed.status !== 'intent') return committed.result;
         await journal.transact(fence, s => { const operation = s.operations[id]!; if (operation.effect !== 'complete') operation.status = 'outcome-unknown'; s.version++;
           return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: 'outcome-unknown' } }], value: null }; });
         return { taskRef: id, status: 'unknown' };
@@ -99,9 +102,7 @@ export function createVoiceToolBridge(options: {
         operation.delivery = 'delivered'; s.version++; return { state: s, events: [{ kind: 'voice.operation', data: { id: operationId, delivery: 'delivered' } }], value: null }; });
     },
     async revokeUnused(epoch: number): Promise<void> {
-      await journal.transact(fence, s => { for (const operation of Object.values(s.operations)) if (operation.id.startsWith('grant:')) {
-        const grant = operation.result as unknown as Grant; if (grant.epoch === epoch && !grant.operation) grant.revoked = true;
-      } s.version++; return { state: s, events: [{ kind: 'voice.delegation', data: { epoch, revoked: true } }], value: null }; });
+      await journal.transact(fence, s => { revokeUnusedGrants(s, epoch); s.version++; return { state: s, events: [{ kind: 'voice.delegation', data: { epoch, revoked: true } }], value: null }; });
     },
   };
 }
