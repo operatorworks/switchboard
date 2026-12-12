@@ -42,8 +42,11 @@ claiming its acknowledgement. This is a local barge-in control check; physical
 interrupt-to-silence and provider late-byte attribution remain unqualified.
 
 Realtime exercises `createRealtimeConnection` in relay mode. A fixed text item
-requests the trivial tool; 200 ms of PCM silence is committed to exercise the
-real input acknowledgement and response lane independently of Deepgram. This
+requests the trivial tool. Because the adapter enables server VAD, which does not
+retain silence and rejects a manual commit of an empty buffer, the probe
+synthesizes the request with Deepgram Aura in memory, streams it plus trailing
+silence through the relay capture path, and lets VAD commit the input turn. The
+Realtime probe therefore also needs `DEEPGRAM_API_KEY`. This
 qualifies relay protocol handling, not speech recognition. A host-issued grant
 and `createVoiceToolBridge` admit exactly one deterministic tool execution. The
 harness forces that first function call, sends its result, awaits the actual

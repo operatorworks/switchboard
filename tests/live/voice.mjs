@@ -169,18 +169,30 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, 'OPENAI_API_K
   h.receive(ws, async frame => {
     await r.receive(frame);
     if (frame.type === 'session.updated') updated = true;
-    if ((frame.type === 'conversation.item.added' || frame.type === 'conversation.item.created') && frame.item?.type === 'function_call_output') resultAck ??= now();
+    if (frame.type === 'input_audio_buffer.committed') { h.metrics.inputCommittedByVad = true; }
+    if ((frame.type === 'conversation.item.added' || frame.type === 'conversation.item.created') && frame.item?.type === 'function_call_output') { resultAck ??= now(); h.metrics.functionOutputAckEvent ??= frame.type; }
     if (frame.type === 'response.done') { assert.equal(frame.response.status, 'completed'); responseDone++; }
   });
   h.stage('session-update'); await r.connection.attach(); await h.check(() => updated);
   h.stage('tool-and-audio');
-  // A text input keeps this paid relay probe independent of Deepgram availability.
+  // A fixed text item supplies the tool request; the audio turn below commits the input.
   await base.send(JSON.stringify({ type: 'conversation.item.create', item: { id: 'live-input', type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Please run the ready tool, then say ready.' }] } }));
+  // With server_vad enabled, the provider does not retain silence and rejects a
+  // manual commit of an empty buffer, so feed short synthesized speech (Deepgram
+  // Aura, in memory) plus trailing silence and let VAD commit the input turn.
+  if (!process.env.DEEPGRAM_API_KEY) { h.fail('deepgram-key-missing-for-realtime-input-speech'); throw new Error('live failure'); }
+  const tts = await fetch('https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=none', {
+    method: 'POST', headers: { Authorization: 'Token ' + process.env.DEEPGRAM_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Please run the ready tool, then say ready.' }) });
+  if (!tts.ok) { h.fail('input-speech-tts-http-' + tts.status); throw new Error('live failure'); }
+  const speech = Buffer.concat([Buffer.from(await tts.arrayBuffer()), Buffer.alloc(24000 * 2 * 1.5)]);
+  h.metrics.inputSpeechMs = ms(speech.length / 48);
   const start = now();
-  // Commit 200 ms of PCM silence to exercise the real relay input/ACK lane.
-  // The fixed text context above provides the tool request without another TTS call.
-  await r.connection.capture(new Uint8Array(9600));
-  await r.connection.commitInput();
+  const paced = now();
+  for (let offset = 0; offset < speech.length; offset += 4800) {
+    await r.connection.capture(new Uint8Array(speech.subarray(offset, Math.min(offset + 4800, speech.length))));
+    await delay(Math.max(0, paced + Math.min(offset + 4800, speech.length) / 48 - now()));
+  }
   await h.check(() => responseDone === 2 && chunks > 0 && captions > 0 && !!resultAck);
   assert.equal(executions, 1);
   h.metrics.firstAudioMs = ms(firstAudio - start); h.metrics.firstTranscriptMs = ms(firstCaption - start);

@@ -99,14 +99,67 @@ An initial overlapping check/test/package run failed a package type probe while
 passed unchanged. Run these gates sequentially to avoid build-output races.
 The acknowledgement fix is covered in both source and installed-package voice tests.
 
+## Realtime rerun with a replacement OpenAI key (2026-12-11, Eastern time)
+
+Rerun on the DGX Spark on Friday 2026-12-11 between 10:48 PM and 10:53 PM ET
+(03:48-03:53 UTC on 2026-12-12), after the owner supplied a replacement OpenAI
+key in the Spark login environment under the name `SWITCHBOARD_OPENAI_API_KEY`.
+The harness reads `OPENAI_API_KEY`, so a local wrapper outside the repository
+mapped that value into `OPENAI_API_KEY` and loaded `DEEPGRAM_API_KEY` from the
+previously approved env file. No key value was printed, logged or committed.
+A non-inference `GET /v1/models` check with the replacement key returned
+**HTTP 200**, as did `GET /v1/models/gpt-realtime-2.1`.
+
+| Strategy / models | Result | Measured client latency | Audio / control evidence |
+| --- | --- | --- | --- |
+| Realtime WS relay: `gpt-realtime-2.1`, `marin`, 256 output-token cap, one forced `run_agent` call | **PASS** (second and third attempts; first attempt failed on a harness input defect, below) | Tool round trip, eligible call receipt to provider function-output acknowledgement: **79 ms** (78 ms on the prior pass); tool execution plus output send **2 ms**; first audio **4,683 ms** and first transcript **4,526 ms** after paced input streaming began | Input committed by server VAD; exactly **1** tool execution; function-output acknowledgement arrived as **`conversation.item.added`**; two completed responses; **2** reply audio chunks plus transcript deltas; no further tools |
+| Cascade: `aura-2-thalia-en` -> `nova-3` -> deterministic streaming Switchboard agent -> `aura-2-thalia-en` | **PASS** | 2,960 ms input speech; STT confirmed final **54 ms** after capture ended; first Aura reply byte **69 ms** after first agent text delta | **17** reply chunks / **32,640** PCM bytes; Clear sent; local socket retired; late audio fenced; Cleared not observed |
+
+**Harness defect found and fixed.** The first Realtime attempt with the valid key
+failed at `tool-and-audio` with provider error `input_audio_buffer_commit_empty`
+("buffer too small ... buffer only has 0.00ms of audio"). Small raw-protocol
+diagnostics (four short connections, no responses requested) showed the cause:
+the adapter configures `server_vad`, and with VAD enabled the provider does not
+retain silence and rejects a manual `input_audio_buffer.commit` once the buffer
+is empty. Manual commit does succeed mid-utterance while speech is buffered, and
+with `turn_detection: null` a silence commit succeeds. Speech streamed under
+server VAD is committed automatically after `speech_stopped`. The probe
+previously appended 200 ms of PCM silence and committed manually, which can
+never succeed under the adapter's VAD configuration. This is a probe defect, not
+an adapter defect; library code is unchanged. The probe now synthesizes the
+fixed request with Deepgram Aura in memory (one short TTS request), streams it
+plus 1.5 s trailing silence through `capture` in 100 ms blocks, and lets server
+VAD commit the turn. The Realtime probe therefore now also needs
+`DEEPGRAM_API_KEY` for input speech.
+
+**bbf0584 confirmed live.** The provider acknowledged the function-call output
+with `conversation.item.added` in both passing runs, and the adapter continued
+to the second response with audio and transcript. Before bbf0584 the adapter
+ignored that event, so the continuation would not have started.
+
+Timing note: Realtime first audio/transcript are measured from the start of
+paced input streaming, so they include about 4.3 s of streamed input audio
+(speech plus trailing silence) and the VAD silence window; they are not
+end-of-speech latency. All values are single observations, not p50/p95.
+
+Live call count for this rerun: three Realtime harness attempts (one fail, two
+pass), four diagnostic Realtime connections, three Deepgram Aura TTS requests
+for diagnostics plus one per passing Realtime run, one cascade turn, and two
+model-list checks. No retries looped automatically and no model fallback was used.
+
+Offline gates after the probe change, run sequentially on the Spark (Node
+24.22.3 / npm 11.19.1): `check`, `build`, `lint`, `test` (**949/949**),
+`verify:package` (**113/113** installed voice scenarios), `verify:agui` and
+`git diff --check` passed. Without opt-in, both live tests still skip.
+
 ## Pending live qualification — Matt
 
 Remaining items need applicable explicit provider/model/workload authorization. The bounded owner-approved Spark check above completes only the listed protocol observations:
 
-- OpenAI credential replacement in process environment, then target-account model availability and the blocked Realtime tool/audio/transcript run. Deepgram Nova-3/Aura voice availability and basic schemas ran above; broader quotas/source limits remain pending.
+- ~~OpenAI credential replacement~~ Done 2026-12-11 ET: the replacement key was accepted, `gpt-realtime-2.1` is available to the account, and the Realtime tool/audio/transcript run passed (see rerun above). Deepgram Nova-3/Aura voice availability and basic schemas ran above; broader quotas/source limits remain pending.
 - Aura useful first audio while agent remains active **ran/passed above**. Sustainable multi-turn Speak/Flush pacing, Clear/Cleared late-byte isolation and text/audio attribution remain pending. A failed gate blocks a live-qualified cascade claim.
 - Nova actual Finalize/confirmed final **ran/passed above**. Flux actual finalization/end-of-turn, first syllable preservation, reconnect overlap and socket rotation remain pending.
-- Realtime 2.1 WS relay: real nested settings/events, input rejection/deletion acknowledgement, cancellation/truncation, delegated-call eligibility, context grant delivery, result redelivery and primary recovery.
+- Realtime 2.1 WS relay: real nested settings/events and the tool round trip **ran/passed above**; input rejection/deletion acknowledgement, cancellation/truncation, delegated-call eligibility, context grant delivery, result redelivery and primary recovery remain pending.
 - Realtime WebRTC SDP brokerage, call-ID sideband attachment/reattachment, cancellation/clear, old track retirement, and honest provider-buffer evidence. Exact per-item sample mapping remains unqualified.
 - Real renderer/device/headset AEC, speakers/Bluetooth/device changes, output resampling, mute/track gating, microphone permissions, keyboard/text/screen-reader flows and interrupt-to-silence p95 target below 150 ms.
 - Physical-device startup/subsequent-turn p50/p95 by strategy/model/agent/network; aspirational fast-agent 1.5 s end-of-speech to first-render target, false interruptions, gaps, retries and stage costs.
