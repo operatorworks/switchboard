@@ -61,7 +61,7 @@ export function createDeepgramStt(options: {
     tick(): void {
       if (finalizeAt !== null && options.now() >= finalizeAt) { finalizeAt = null; options.onGap('finalization-uncertain'); }
       if (utteranceAt !== null && options.now() >= utteranceAt + 180000) { utteranceAt = null; captureStopped = true; capUncertain = true; options.onGap('utterance-cap-confirmation-required');
-        void options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' })).catch(() => options.onGap('finalization-uncertain')); }
+        void Promise.resolve().then(() => options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' }))).catch(() => options.onGap('finalization-uncertain')); }
     },
   };
 }

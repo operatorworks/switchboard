@@ -4,7 +4,7 @@ export function integer(value: number, min = 0, max = Number.MAX_SAFE_INTEGER): 
   return value;
 }
 export function identifier(value: string): string {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(value)) throw new TypeError('Invalid voice identifier.');
+  if (typeof value !== 'string' || ['__proto__', 'constructor', 'prototype'].includes(value) || !/^[A-Za-z0-9_.:/-]{1,256}$/.test(value)) throw new TypeError('Invalid voice identifier.');
   return value;
 }
 export function boundedJson<T>(value: T, maxBytes = 100000): T {

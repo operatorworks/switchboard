@@ -9,7 +9,7 @@ export function createSpeechParser(messageId: string, revision: number, omission
     while (pending) {
       const newline = pending.indexOf('\n');
       // Markdown blocks/links/JSON/reasoning are withheld through their line boundary.
-      const unsafe = /[`\[\]{}<>|#*]/u.test(pending.slice(0, newline < 0 ? undefined : newline));
+      const unsafe = /[`[\]{}<>|#*]/u.test(pending.slice(0, newline < 0 ? undefined : newline));
       if (inFence || unsafe) {
         if (newline < 0 && !final) break;
         const count = newline < 0 ? pending.length : newline + 1; const line = pending.slice(0, count);

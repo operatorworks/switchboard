@@ -6,3 +6,11 @@ export { AudioQueue, encodeVoiceFrame, decodeVoiceFrame, clockOffset } from './m
 export type { VoiceFrameHeader } from './media.js';
 export { mergePlayedAck, retirePlayback, heardSpan, providerCutoff } from './playback.js';
 export { VoiceRecovery, VoiceLane } from './recovery.js';
+export { createAgentDriver, createHostAgentDriver, createSpokenOutput } from './agent-driver.js';
+export type { AgentDriver, AgentDriverInput, AgentVoiceCapabilities } from './agent-driver.js';
+export { createSpeechParser } from './speech.js';
+export { createVoiceToolBridge } from './bridge.js';
+export type { AgentDelegation, EligibleVoiceCall } from './bridge.js';
+export { voiceStageLatency, voiceTelemetry } from './telemetry.js';
+export type { VoiceStageTime } from './telemetry.js';
+export { boundedJson as copyVoiceJson, integer as voiceInteger } from './validation.js';
