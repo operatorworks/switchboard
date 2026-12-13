@@ -75,7 +75,7 @@ test('speech parser omits tilde code and multiline JSON interiors', () => {
 test('failed Aura replacement preserves native task execution', async () => {
   const transport = { bufferedAmount: 0, send: async () => {}, close: async () => {} }; const gaps = []; let runs = 0;
   const cascade = dg.createDeepgramCascade({ captureStartSample: 0, confirmedRanges: [], stt: transport, tts: transport, replaceTts: async () => { throw new Error('offline'); }, mode: 'flux', epoch: 1, now: () => 0, onAudio() {}, onPartial() {}, onTurn() {}, onSpeechStart() {}, onGap: g => gaps.push(g) });
-  await cascade.connection.clear(); const driver = api.createAgentDriver({ capabilities, execute: async () => { runs++; return 'complete'; } });
+  await cascade.connection.clear('stop'); const driver = api.createAgentDriver({ capabilities, execute: async () => { runs++; return 'complete'; } });
   assert.equal(await cascade.speakAgent(driver, turn, { generationId: 'g', select: () => true, admitClause: async () => true }), 'complete'); assert.equal(runs, 1); assert(gaps.includes('speech-setup-failed-task-preserved'));
 });
 test('Nova cap sends the partial cadence tail before Finalize and confirms an uncertain candidate', async () => {
@@ -140,9 +140,9 @@ test('ambiguous function-output send never produces a second no-execution result
 });
 test('response promotion waits for interruption truncation evidence', async () => {
   const f = realtime(); await f.commit('a'); await f.r.receive({ type: 'response.created', response: { id: 'r', metadata: { input_ref: 'a' } } }); await f.commit('b');
-  await f.r.connection.clear(); await f.r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } });
+  await f.r.connection.clear('stop'); await f.r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } });
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1); await f.r.connection.truncate('item', 0, 100);
-  await assert.rejects(f.r.connection.finishInterrupt()); await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await f.r.connection.finishInterrupt();
+  await assert.rejects(f.r.connection.finishInterrupt('stop')); await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await f.r.connection.finishInterrupt('stop');
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
 });
 test('stalled provider write cannot retain unbounded incoming events', async () => {

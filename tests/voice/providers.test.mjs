@@ -54,7 +54,7 @@ test('Realtime committed audio admits without ASR; WS truncation maps 48000 Hz r
   await r.connection.attach(); const update = t.sent[0]; assert.equal(update.session.audio.input.turn_detection.create_response, false);
   await r.receive({ type: 'input_audio_buffer.committed', item_id: 'input' }); assert.equal(t.sent.filter(e => e.type === 'response.create').length, 1); assert.equal(calls.length, 0);
   await r.receive({ type: 'response.created', response: { id: 'response', metadata: { input_ref: 'input' } } });
-  await r.connection.clear(); await r.connection.truncate('item', 0, 1500);
+  await r.connection.clear('stop'); await r.connection.truncate('item', 0, 1500);
   assert.equal(t.sent.find(e => e.type === 'conversation.item.truncate').audio_end_ms, 1500);
   await r.connection.truncate('item', 0, 1500); assert.equal(t.sent.filter(e => e.type === 'conversation.item.truncate').length, 1);
   assert.deepEqual(gaps, []);

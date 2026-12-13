@@ -127,8 +127,8 @@ test('Aura output PCM remains owned when a transport reuses its Buffer', () => {
 });
 test('missing truncate acknowledgement times out with the interruption barrier retained', async () => {
   const timers = new Set(); const f = realtime({ clock: { now: () => 1000, utc: () => 1000, schedule: (_ms, cb) => { timers.add(cb); return () => timers.delete(cb); } } });
-  await f.r.connection.clear(); await f.r.connection.truncate('item', 0, 0);
-  const finish = f.r.connection.finishInterrupt(); await flush();
+  await f.r.connection.clear('stop'); await f.r.connection.truncate('item', 0, 0);
+  const finish = f.r.connection.finishInterrupt('stop'); await flush();
   const rejected = assert.rejects(finish); for (const cb of [...timers]) cb(); await rejected;
   assert.equal((await f.store.journal.read()).providerState.interrupting, true);
   assert.equal((await f.store.journal.read()).operations['truncate:1:item:0'].effect, 'unknown');

@@ -92,8 +92,8 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, ['OPENAI_API_
     evidence.sent(event); await base.send(JSON.stringify(event));
   } }, settings: { model, voice: 'marin', maxOutputTokens: 256 }, mode: 'relay', epoch: 1, journal: store.journal, fence: 1,
     clock: { now, utc: () => Date.now() }, maxAudioBytes: 1440000, admitInput: async () => 'accepted',
-    onAudio: (_item, _index, pcm, responseId) => { evidence.audio(responseId); firstAudio ??= now(); chunks++; r.drained(pcm.length); },
-    onCaption: (_id, text, responseId) => { evidence.caption(responseId); firstCaption ??= now(); captions += text.length; }, onGap: () => h.fail('realtime-gap'), stopRenderer() {},
+    onAudio: (_item, _index, pcm, responseId) => { evidence.audio(responseId, pcm.length); firstAudio ??= now(); chunks++; r.drained(pcm.length); },
+    onCaption: (_id, text, responseId) => { evidence.caption(responseId, text); firstCaption ??= now(); captions += text.length; }, onGap: () => h.fail('realtime-gap'), stopRenderer() {},
     prepareResponse: async (turn, responseRef, scope) => { await bridge.grant({ requestRef: 'live-grant', turn, responseRef, epoch: 1, targets: ['echo'] }, scope); },
     onTool: async call => { toolAt = now(); const op = await bridge.invoke(call); assert.equal(op.effect, 'complete'); await r.deliverFunctionOutput(call.callId, op.id, op.result); resultAt = now(); },
   });

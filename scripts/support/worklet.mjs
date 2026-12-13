@@ -1,23 +1,25 @@
 import assert from 'node:assert/strict';
-import { createScanner, SyntaxKind } from 'typescript/unstable/ast';
+import { API } from 'typescript/unstable/sync';
+import { createVirtualFileSystem } from 'typescript/unstable/fs';
+import { SyntaxKind } from 'typescript/unstable/ast';
 export function assertStandaloneWorklet(source) {
-  // Tokenize so comments and string literals cannot hide or invent dependencies.
-  const scanner = createScanner(true, undefined, source); const tokens = [];
-  for (let kind = scanner.scan(); kind !== SyntaxKind.EndOfFile; kind = scanner.scan()) tokens.push({ kind, text: scanner.getTokenValue() });
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]; const previous = tokens[i - 1]; const next = tokens[i + 1];
-    if (previous?.kind === SyntaxKind.DotToken || previous?.kind === SyntaxKind.QuestionDotToken) continue;
-    const importing = token.kind === SyntaxKind.ImportKeyword && next?.kind !== SyntaxKind.DotToken;
-    const requiring = (token.kind === SyntaxKind.RequireKeyword || (token.kind === SyntaxKind.Identifier && token.text === 'require')) && next?.kind === SyntaxKind.OpenParenToken;
-    let reexporting = false;
-    if (token.kind === SyntaxKind.ExportKeyword) {
-      if (next?.kind === SyntaxKind.AsteriskToken) reexporting = true;
-      else if (next?.kind === SyntaxKind.OpenBraceToken) {
-        let end = i + 2;
-        while (end < tokens.length && tokens[end].kind !== SyntaxKind.CloseBraceToken) end++;
-        reexporting = tokens[end + 1]?.kind === SyntaxKind.FromKeyword;
-      }
-    }
-    assert(!importing && !requiring && !reexporting, 'The AudioWorklet must load without module dependencies.');
-  }
+  const root = '/worklet'; const file = root + '/asset.js';
+  const api = new API({ cwd: root, fs: createVirtualFileSystem({
+    [root + '/tsconfig.json']: JSON.stringify({ compilerOptions: { allowJs: true, noLib: true, noResolve: true }, files: ['asset.js'] }),
+    [file]: source,
+  }) });
+  try {
+    using snapshot = api.updateSnapshot({ openProjects: [root + '/tsconfig.json'] });
+    const program = snapshot.getProjects()[0].program;
+    assert.equal(program.getSyntacticDiagnostics(file).length, 0, 'Invalid AudioWorklet JavaScript.');
+    const visit = node => {
+      const dependency = node.kind === SyntaxKind.ImportDeclaration ||
+        (node.kind === SyntaxKind.ExportDeclaration && node.moduleSpecifier) ||
+        (node.kind === SyntaxKind.CallExpression && (node.expression.kind === SyntaxKind.ImportKeyword ||
+          (node.expression.kind === SyntaxKind.Identifier && node.expression.text === 'require')));
+      assert(!dependency, 'The AudioWorklet must load without module dependencies.');
+      node.forEachChild(visit);
+    };
+    visit(program.getSourceFile(file));
+  } finally { api.close(); }
 }

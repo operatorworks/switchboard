@@ -12,6 +12,7 @@ export interface VoiceClock { now(): number; utc(): number; schedule?: import('.
 export interface VoicePreparationScope { readonly responseRef: string; assertActive(): void; }
 export interface VoiceTransport {
   readonly bufferedAmount: number;
+  /** Admit the write synchronously; a returned promise reports completion only. Never queue admission. */
   send(data: string | Uint8Array): void | Promise<void>;
   close(): void | Promise<void>;
 }
@@ -21,9 +22,9 @@ export interface VoiceProviderConnection {
   capture(pcm: Uint8Array): Promise<void>;
   commitInput(): Promise<void>;
   cancel(): Promise<void>;
-  clear(): Promise<void>;
+  clear(interruptionId: string): Promise<void>;
   /** Release response promotion only after clear/truncate evidence is reconciled. */
-  finishInterrupt?(): Promise<void>;
+  finishInterrupt?(interruptionId: string): Promise<void>;
   truncate(item: string, contentIndex: number, milliseconds: number): Promise<void>;
   close(): Promise<void>;
 }
@@ -92,7 +93,7 @@ export interface VoiceJournal {
   read(): Promise<VoiceState>;
   /** Invoke write once under the live lease check, serialized with ownership changes.
    * Never retry it. Release the journal lock after invocation, before awaiting its result.
-   * The host writer must itself fence any later asynchronous physical write entry. */
+   * The writer must admit transport writes synchronously under this fence. */
   withFence<T>(fence: number, write: () => T | Promise<T>): Promise<T>;
   transact<T>(fence: number, reduce: (current: VoiceState) => VoiceCommit<T>): Promise<T>;
   replay(after: number, limit: number): Promise<{ snapshot: VoiceReplaySnapshot | null; envelopes: VoiceEnvelope[] }>;

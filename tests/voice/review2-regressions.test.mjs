@@ -19,7 +19,7 @@ function realtime(extra = {}) {
 
 function scheduler() {
   const timers = new Set();
-  return { timers, schedule: (_ms, cb) => { timers.add(cb); return () => timers.delete(cb); }, fire: () => { for (const cb of [...timers]) cb(); } };
+  return { timers, schedule: (_ms, cb) => { timers.add(cb); return () => timers.delete(cb); }, first: () => [...timers][0](), fire: () => { for (const cb of [...timers]) cb(); } };
 }
 async function interruptFixture(extra = {}) {
   const timer = scheduler(); const f = realtime({ clock: { now: () => 1000, utc: () => 1000, schedule: timer.schedule }, ...extra });
@@ -32,12 +32,12 @@ async function interruptFixture(extra = {}) {
 }
 test('late truncation recovery retires interrupted playback and restores capture', async () => {
   const f = await interruptFixture(); f.timer.fire(); assert.equal((await f.command).status, 'outcome-unknown');
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await f.r.connection.finishInterrupt();
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await f.r.connection.finishInterrupt('stop');
   const s = await f.store.journal.read(); assert.notEqual(s.generations.g.retiredAt, null); assert.equal(s.speaking, false); assert.equal(s.listening, true);
   assert.equal(await f.session.capture(new Uint8Array(2), { fence: 1, ...media }), true);
   const events = (await f.store.journal.replay(0, 256)).envelopes;
   assert(events.some(e => e.event.name === 'voice.playback' && e.event.value.publicPayload.listening === true));
-  await f.session.issuePlayback({ ...generation, id: 'next' }); await f.r.connection.finishInterrupt();
+  await f.session.issuePlayback({ ...generation, id: 'next' }); await f.r.connection.finishInterrupt('stop');
   assert.equal((await f.store.journal.read()).generations.next.retiredAt, null);
 });
 for (const failure of ['prepare', 'send']) test(`interrupt settles independently of next response ${failure} failure`, async () => {
@@ -84,7 +84,7 @@ for (const kind of ['grant', 'context']) test(`expired preparation cannot write 
 test('qualification rejects unrelated tool-result media and requires adapter accepted continuation media', async () => {
   const { realtimeEvidence } = await import('./fixtures/realtime-evidence.mjs');
   const evidence = realtimeEvidence(); const audio = []; const captions = [];
-  const f = realtime({ onAudio: (_item, _index, _pcm, id) => { audio.push(id); evidence.audio(id); }, onCaption: (_item, _text, id) => { captions.push(id); evidence.caption(id); } });
+  const f = realtime({ onAudio: (_item, _index, pcm, id) => { audio.push(id); evidence.audio(id, pcm.length); }, onCaption: (_item, text, id) => { captions.push(id); evidence.caption(id, text); } });
   const send = f.transport.send;
   f.transport.send = async raw => { evidence.sent(JSON.parse(raw)); await send(raw); };
   const receive = async frame => { evidence.receive(frame, 1); await f.r.receive(frame); };
@@ -127,10 +127,11 @@ for (const boundary of ['journal', 'provider']) test(`preparation expiry fences 
   const journal = f.store.journal; const method = boundary === 'journal' ? 'transact' : 'withFence'; const original = journal[method];
   journal[method] = async (...args) => { if (delayed) { delayed = false; await held; } return original(...args); };
   bridge = api.createVoiceToolBridge({ journal, fence: 1, authorize: () => true, wait: p => p, execute: async () => ({ status: 'completed', effect: 'complete', result: null }) });
-  const work = f.commit('a'); await flush(); const rejected = assert.rejects(work); timer.fire(); await rejected;
+  const work = f.commit('a'); await flush(); const rejected = assert.rejects(work); timer.first(); await rejected;
   const rejectedAttempt = assert.rejects(attempted); release(); await rejectedAttempt; await flush();
   const s = await journal.read();
   if (boundary === 'journal') assert.equal(s.operations['grant:queued'], undefined);
   else { assert.equal(s.operations['grant:queued'].result.revoked, true); assert.equal(f.sent.some(e => e.item?.id === 'grant-queued'), false); }
-  assert.equal(timer.timers.size, 0);
+  assert.equal(timer.timers.size, 0); assert(!f.gaps.includes('provider-operation-unknown'));
+  if (boundary === 'provider') assert.equal(s.operations['context:1:queued'].effect, 'none');
 });

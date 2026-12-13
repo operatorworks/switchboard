@@ -52,7 +52,7 @@ test('Markdown fences require matching marker and opening run length', () => {
   const parser = api.createSpeechParser('m', 0, () => {}); const clauses = [...parser.push('````js\n```\nDo not speak this!\n~~~\n````\nSafe! '), ...parser.finish()]; assert.deepEqual(clauses.map(c => c.text), ['Safe!']);
 });
 test('late response ID and audio overflow share a bounded cancellation transition', async () => {
-  const f = makeRealtimeFixture(); await f.commit('a'); await f.r.connection.clear(); await f.created('a'); f.advance(2001); await f.r.tick(); assert.equal((await f.store.journal.read()).providerState.phase, 'unknown');
+  const f = makeRealtimeFixture(); await f.commit('a'); await f.r.connection.clear('stop'); await f.created('a'); f.advance(2001); await f.r.tick(); assert.equal((await f.store.journal.read()).providerState.phase, 'unknown');
   const other = makeRealtimeFixture({ maxAudioBytes: 2 }); await other.commit('a'); await other.created('a'); await other.r.receive({ type: 'response.output_audio.delta', response_id: 'r', item_id: 'item', content_index: 0, delta: 'AAAAAA==' }); other.advance(2001); await other.r.tick(); assert.equal((await other.store.journal.read()).providerState.phase, 'unknown');
 });
 test('function-output acknowledgement enables exactly one continuation after an ambiguous write', async () => {

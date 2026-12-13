@@ -8,3 +8,7 @@ test('standalone worklet gate rejects every module dependency form', () => {
   assertStandaloneWorklet('// import helpers here; require(x); export * from x\n/* import x from y */\nconst prose = "import x from y";');
   assertStandaloneWorklet('registerProcessor("voice", class Voice {}); export {};');
 });
+test('standalone gate parses templates, regular expressions and optional calls', () => {
+  for (const source of ['const s = `${1}`; import("pkg"); const t = `tail`;', 'const s = `voice-${1}`; export * from "pkg";', 'const r = /\\/*/;\nimport x from "pkg";', 'require?.("pkg");']) assert.throws(() => assertStandaloneWorklet(source));
+  for (const source of ['const r = /import/; r.test("x");', 'const s = `${1} import helpers`;', 'const s = `${`${1}`} require helpers`;']) assert.doesNotThrow(() => assertStandaloneWorklet(source));
+});

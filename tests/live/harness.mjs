@@ -81,7 +81,7 @@ export async function fetchInputSpeech(signal, apiKey, fail = () => {}) {
       method: 'POST', signal: boundedSignal,
       headers: { Authorization: 'Token ' + apiKey, 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: 'Please run the ready tool, then say ready.' }) });
-    if (!response.ok) { await response.body?.cancel(); throw invalid('input-speech-tts-http-' + response.status); }
+    if (!response.ok) { const error = invalid('input-speech-tts-http-' + response.status); try { await response.body?.cancel(); } catch { /* Cleanup cannot replace the known HTTP diagnostic. */ } throw error; }
     if (!response.body) throw invalid('input-speech-pcm-invalid');
     const reader = response.body.getReader(); const chunks = []; let bytes = 0;
     try {

@@ -112,12 +112,12 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       if (command.kind === 'mute') { captureStamp++; await change('voice.media', s => { s.muted = command.muted;  }); }
       else if (command.kind === 'commit-input') await effect(() => provider!.commitInput());
       else if (command.kind === 'interrupt-speech') {
-        captureStamp++; options.stopRenderer(); await effect(() => provider!.clear());
+        captureStamp++; options.stopRenderer(); await effect(() => provider!.clear(command.operationId));
         if (provider!.capabilities.truncate.available) for (const generation of admission.playback) {
           const latest = (await journal.read()).generations[generation.id] ?? generation;
           await effect(() => provider!.truncate(generation.providerItem!, generation.contentIndex, providerCutoff(latest)));
         }
-        await provider!.finishInterrupt?.();
+        await provider!.finishInterrupt?.(command.operationId);
       } else if (command.kind === 'request-task-cancel') result = boundedJson(await effect(() => options.requestTaskCancel!(command.taskRef)));
       else await shutdown('finish');
     } catch { status = 'outcome-unknown'; }

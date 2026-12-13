@@ -185,7 +185,7 @@ Realtime waiting input, response intent/acknowledgement, cancellation state and 
 
 The host journal additionally implements non-retrying `withFence`: check the live lease and invoke the writer atomically with ownership acquisition, releasing the journal lane before asynchronous completion. A host writer that delays its physical write must check that fence at actual entry. Fixture coverage proves entry fencing, not cancellation of already-entered external effects. Capture requires explicit 16/24 kHz negotiation and originating attachment identity. Controls use a separate `controlVersion`; operation keys are namespaced independently of delegated authority.
 
-Blocked recovery retires provider/media epochs before replacement, including when close fails. Attach and provider write waits are bounded. Realtime hosts explicitly call `replaceRealtimeEpoch` only after authoritative old-conversation retirement and restoration of waiting input context; unresolved old effects remain unknown. Interruption bars promotion until required truncation evidence is observed and `finishInterrupt()` succeeds. Missing acknowledgements require host reconciliation, never blind replay. Delegation requires explicit completed/pending/failed outcomes; only completed effects produce the completion outbox, and later native settlement uses `settleTask`.
+Blocked recovery retires provider/media epochs before replacement, including when close fails. Attach and provider write waits are bounded. Realtime hosts explicitly call `replaceRealtimeEpoch` only after authoritative old-conversation retirement and restoration of waiting input context; unresolved old effects remain unknown. Interruption bars promotion until required truncation evidence is observed and `finishInterrupt(interruptionId)` succeeds. Missing acknowledgements require host reconciliation, never blind replay. Delegation requires explicit completed/pending/failed outcomes; only completed effects produce the completion outbox, and later native settlement uses `settleTask`.
 
 STT constructors require an absolute `captureStartSample` and prior `confirmedRanges` from the host journal; retain `onTurn` ranges and restore them across socket replacement. Overlap yields an explicit gap rather than a fresh dispatch. Nova finalization timeout surfaces the confirmed prefix as uncertain for host confirmation. Realtime eligibility facts are durable; reconstruction without continuous eligibility observation completes an addressable call as unknown without dispatch.
 
@@ -200,12 +200,24 @@ context writes; provider creation gets its own acknowledgement window. UTC-domai
 deletion deadlines advance with monotonic elapsed time across wall-clock steps.
 Browser overflow ranges include muted and suppressed attached input quanta at the
 device rate; delivered capture offsets remain admitted PCM at the configured input
-rate. The standalone worklet gate tokenizes JavaScript to detect commented imports
-and re-exports without interpreting prose comments as dependencies.
+rate. The standalone worklet gate parses JavaScript module syntax and require calls,
+including optional calls, template substitutions and regex literals.
 
 The live harness now matches the outgoing continuation's `metadata.input_ref` to
-the acknowledged function call. Only media delivered by the adapter callbacks for
+the acknowledged function call. Only positive PCM byte and caption character counts delivered by the adapter callbacks for
 that provider response ID and its completed terminal satisfy qualification; raw
 frames from a rejected response cannot satisfy it. Input speech HTTP status,
 invalid PCM and timeout failures retain local redacted reason codes. These are
 offline regression results, not an additional paid provider qualification run.
+
+Round-three controlled regressions bound durable preparation recovery and start
+creation acknowledgement grace at fenced transport admission. Preparation uses
+monotonic elapsed time; provider deadline estimates do not advance shared host
+timestamps after wall-clock correction. Interruption clear and completion are
+ordered by the interrupt command operationId; completion requires every captured
+playback item’s truncate acknowledgement. A pending clear returns a preparing
+turn to the waiting lane. Transports admit writes synchronously, with promises
+reporting completion only; they cannot defer scope or lease admission. Expiry
+before transport admission records no provider effect and emits no ambiguous-write
+gap. Cleanup failure preserves an already observed TTS HTTP status. These results
+are controlled regressions, without another live provider qualification run.

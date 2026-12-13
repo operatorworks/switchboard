@@ -21,8 +21,8 @@ export function realtimeEvidence() {
       const continuation = continuations.get(response?.id);
       if (frame.type === 'response.done' && continuation) continuation.completed = response.status === 'completed';
     },
-    audio(responseId) { const response = continuations.get(responseId); if (response) response.audio++; },
-    caption(responseId) { const response = continuations.get(responseId); if (response) response.captions++; },
+    audio(responseId, bytes) { const response = continuations.get(responseId); if (response) response.audio += bytes; },
+    caption(responseId, text) { const response = continuations.get(responseId); if (response) response.captions += text.length; },
     get acknowledgedAt() { return acknowledgedAt; },
     get complete() { return [...continuations.values()].some(r => acknowledged.has(r.call) && r.audio > 0 && r.captions > 0 && r.completed); },
   };

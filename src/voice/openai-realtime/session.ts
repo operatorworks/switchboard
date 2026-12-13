@@ -8,16 +8,18 @@ import { withVoiceDeadline, scheduleVoiceTimer } from '../recovery.js';
 import { hostContextItem, realtimeEvent, realtimeSessionUpdate } from './protocol.js';
 import type { RealtimeSettings } from './protocol.js';
 class ReportedPromotionError extends Error {}
+class PreparationExpiredError extends Error {}
+class PromotionDeferredError extends Error {}
 type Origin = 'input' | 'tool-result' | 'completion';
-interface ResponseRef { ref: string; origin: Origin; }
+interface ResponseRef { ref: string; origin: Origin; prepared?: boolean; }
 interface Lane {
-  schema: 1; epoch: number; phase: 'idle' | 'creating' | 'active' | 'cancelling' | 'unknown';
+  schema: 1; epoch: number; phase: 'idle' | 'preparing' | 'creating' | 'active' | 'cancelling' | 'unknown';
   current: ResponseRef | null; responseId: string | null; waiting: ResponseRef | null;
-  deadline: number | null; interrupting: boolean; interruptedGenerations: string[]; asr: Record<string, string>; userSpeaking: boolean; inputPending: boolean; inputDeadline: number | null; deletions: Record<string, number>;
+  deadline: number | null; interruptionId: string | null; interrupting: boolean; interruptedGenerations: string[]; asr: Record<string, string>; userSpeaking: boolean; inputPending: boolean; inputDeadline: number | null; deletions: Record<string, number>;
 }
 function freshLane(epoch: number, waiting: ResponseRef | null = null): Lane {
   return { schema: 1, epoch, phase: 'idle', current: null, responseId: null, waiting,
-    deadline: null, interrupting: false, interruptedGenerations: [], asr: {}, userSpeaking: false, inputPending: false, inputDeadline: null, deletions: {} };
+    deadline: null, interruptionId: null, interrupting: false, interruptedGenerations: [], asr: {}, userSpeaking: false, inputPending: false, inputDeadline: null, deletions: {} };
 }
 export function createRealtimeConnection(options: {
   transport: VoiceTransport; settings: RealtimeSettings; mode: 'relay' | 'sideband'; epoch: number;
@@ -40,6 +42,9 @@ export function createRealtimeConnection(options: {
     if (!Number.isFinite(lastUtc)) throw new Error('Invalid host clock.');
     return lastUtc;
   };
+  const bootWall = options.clock.utc(); const bootMono = options.clock.now();
+  const hostNow = () => Math.max(options.clock.utc(), bootWall + Math.max(0, options.clock.now() - bootMono));
+  let interruptRequests = 0;
   let retainedBytes = 0; let retainedCount = 0; let admissionBlocked = false;
   let audioBytes = 0; let fenced = true; let closed = false;
   const observedCalls = new Set<string>();
@@ -60,7 +65,7 @@ export function createRealtimeConnection(options: {
   }
   async function update<T>(reduce: (s: VoiceState, l: Lane) => { value: T; events?: { kind: string; data: VoiceJson }[] }): Promise<T> {
     return options.journal.transact(options.fence, s => {
-      const l = lane(s); const result = reduce(s, l); s.lastHostTime = Math.max(s.lastHostTime, utcNow()); s.version++;
+      const l = lane(s); const result = reduce(s, l); s.lastHostTime = Math.max(s.lastHostTime, hostNow()); s.version++;
       s.providerState = l as unknown as VoiceJson;
       return { state: s, events: result.events ?? [], value: result.value };
     });
@@ -70,7 +75,13 @@ export function createRealtimeConnection(options: {
   }
   async function send(event: unknown, assertWrite?: () => void): Promise<void> {
     if (closed || options.transport.bufferedAmount > 256000) throw new Error('Realtime transport unavailable/pressured.');
-    await withVoiceDeadline(options.journal.withFence(options.fence, () => { assertWrite?.(); return options.transport.send(JSON.stringify(event)); }), 2000, options.clock.schedule);
+    let active = true;
+    try {
+      await withVoiceDeadline(options.journal.withFence(options.fence, () => {
+        if (!active) throw new Error('Realtime write admission expired.');
+        assertWrite?.(); return options.transport.send(JSON.stringify(event));
+      }), 2000, options.clock.schedule);
+    } finally { active = false; }
   }
   async function intent(id: string, payload: VoiceJson, write: () => Promise<void>, check?: (s: VoiceState) => void): Promise<void> {
     const fresh = await update(s => {
@@ -82,7 +93,13 @@ export function createRealtimeConnection(options: {
     });
     if (!fresh) return;
     try { await write(); }
-    catch { options.onGap('provider-operation-unknown'); throw new Error('Provider operation requires reconciliation.'); }
+    catch (error) {
+      if (error instanceof PreparationExpiredError) {
+        await update(s => { const op = s.operations[id]!; op.status = 'rejected'; op.effect = 'none'; return { value: null }; });
+        throw error;
+      }
+      options.onGap('provider-operation-unknown'); throw new Error('Provider operation requires reconciliation.');
+    }
   }
   function cancelling(state: VoiceState, l: Lane): void {
     l.phase = 'cancelling'; l.deadline = utcNow() + 2000;
@@ -100,9 +117,20 @@ export function createRealtimeConnection(options: {
     s.operations[id] = { ...operation(id, next as unknown as VoiceJson), effect: 'none', result: { phase: 'queued', origin: next.origin } };
     l.waiting = next;
   }
+  function revokeResponseGrants(s: VoiceState, ref: string): void {
+    for (const op of Object.values(s.operations)) if (op.id.startsWith('grant:')) {
+      const grant = grantOf(op)!; if (grant.responseRef === responseKey(ref) && grant.operation === null) grant.revoked = true;
+    }
+  }
+  function truncationsComplete(s: VoiceState, l: Lane): boolean {
+    return !hasUnknownTruncation(s) && l.interruptedGenerations.every(id => {
+      const g = s.generations[id];
+      return !g?.providerItem || s.operations[`truncate:${options.epoch}:${g.providerItem}:${g.contentIndex}`]?.effect === 'complete';
+    });
+  }
   async function promote(): Promise<void> {
     const next = await update((s, l) => {
-      if (admissionBlocked || l.interrupting || l.phase !== 'idle' || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length) return { value: null as ResponseRef | null };
+      if (closed || admissionBlocked || interruptRequests || l.interrupting || l.phase !== 'idle' || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length) return { value: null as ResponseRef | null };
       if (!l.waiting) {
         const pending = Object.values(s.operations).find(op => op.id.startsWith(`followup:${options.epoch}:`) && op.effect === 'none');
         if (pending) { l.waiting = pending.result as unknown as ResponseRef; pending.effect = 'complete'; queueResponse(s, l, l.waiting); }
@@ -111,14 +139,14 @@ export function createRealtimeConnection(options: {
       const ref = l.waiting; const op = s.operations[responseKey(ref.ref)];
       if (!op || op.effect !== 'none') throw new Error('Unknown response cannot be resent.');
       op.effect = 'unknown'; op.result = { phase: 'preparing', origin: ref.origin } satisfies VoiceResponseState;
-      l.waiting = null; l.current = ref; l.phase = 'creating'; l.deadline = null;
+      l.waiting = null; l.current = ref; l.phase = 'preparing'; l.deadline = utcNow() + 2000;
       return { value: ref, events: [{ kind: 'voice.operation', data: { id: op.id, status: 'intent' } }] };
     });
     if (!next) return;
-    if (next.origin === 'input' && options.prepareResponse) {
-      let active = true; const expiresAt = utcNow() + 2000;
+    if (!next.prepared && next.origin === 'input' && options.prepareResponse) {
+      let active = true; const expiresAt = options.clock.now() + 2000;
       const scope: VoicePreparationScope = { responseRef: responseKey(next.ref), assertActive() {
-        if (!active || closed || utcNow() >= expiresAt) throw new Error('Response preparation expired.');
+        if (!active || closed || options.clock.now() >= expiresAt) throw new PreparationExpiredError('Response preparation expired.');
       } };
       try { await withVoiceDeadline(options.prepareResponse(next.ref, responseKey(next.ref), scope), 2000, (ms, cb) => (options.clock.schedule ?? scheduleVoiceTimer)(ms, () => { active = false; cb(); })); scope.assertActive(); }
       catch {
@@ -126,22 +154,34 @@ export function createRealtimeConnection(options: {
         await update((s, l) => {
           const op = s.operations[responseKey(next.ref)]!; op.status = 'rejected'; op.effect = 'none';
           op.result = { phase: 'preparation-failed', origin: next.origin } satisfies VoiceResponseState;
-          for (const operation of Object.values(s.operations)) if (operation.id.startsWith('grant:')) {
-            const grant = grantOf(operation)!; if (grant.responseRef === responseKey(next.ref) && grant.operation === null) grant.revoked = true;
-          }
+          revokeResponseGrants(s, next.ref);
           l.phase = 'idle'; l.current = null; l.deadline = null;
           return { value: null };
         });
         options.onGap('response-prepare-failed'); throw new ReportedPromotionError('Response preparation failed before provider write.');
       } finally { active = false; }
     }
-    await update((s, l) => {
-      s.operations[responseKey(next.ref)]!.result = { phase: 'creating', origin: next.origin };
-      l.deadline = utcNow() + 2000; return { value: null };
-    });
+    next.prepared = true;
+    const defer = (s: VoiceState, l: Lane) => {
+      const op = s.operations[responseKey(next.ref)]!;
+      op.effect = 'none'; op.result = { phase: 'queued', origin: next.origin };
+      l.waiting = next; l.current = null; l.phase = 'idle'; l.deadline = null;
+    };
     try {
-      await send({ type: 'response.create', response: { metadata: { input_ref: next.ref, origin: next.origin } } });
-    } catch {
+      const ready = await update((s, l) => {
+        if (closed || admissionBlocked || interruptRequests || l.interrupting) { defer(s, l); return { value: false }; }
+        s.operations[responseKey(next.ref)]!.result = { phase: 'creating', origin: next.origin };
+        l.phase = 'creating'; l.deadline = utcNow() + 2000; return { value: true };
+      });
+      if (!ready) return;
+      let enteredAt = 0;
+      await send({ type: 'response.create', response: { metadata: { input_ref: next.ref, origin: next.origin } } }, () => {
+        if (interruptRequests) throw new PromotionDeferredError();
+        enteredAt = utcNow();
+      });
+      await update((_s, l) => { l.deadline = enteredAt + 2000; return { value: null }; });
+    } catch (error) {
+      if (error instanceof PromotionDeferredError) { await update((s, l) => { defer(s, l); return { value: null }; }); return; }
       await update((_s, l) => { l.phase = 'unknown'; return { value: null }; });
       options.onGap('response-create-unknown'); throw new ReportedPromotionError('Response requires host reconciliation.');
     }
@@ -175,14 +215,22 @@ export function createRealtimeConnection(options: {
       const id = await update((state, l) => { if (l.phase !== 'idle' && l.phase !== 'unknown') cancelling(state, l); return { value: l.responseId }; });
       if (id) await intent(`cancel:${options.epoch}:${id}`, { id }, () => send({ type: 'response.cancel', response_id: id }));
     }),
-    clear: async () => {
-      options.stopRenderer(); await update((s, l) => {
-        if (!l.interrupting) l.interruptedGenerations = Object.values(s.generations).filter(g => g.retiredAt === null).map(g => g.id);
-        l.interrupting = true; return { value: null };
-      }); await connection.cancel();
-      if (options.mode === 'sideband') await send({ type: 'output_audio_buffer.clear' });
-      // Relay hosts release this barrier after every required truncate is acknowledged.
-      if (options.mode === 'sideband') await update((_s, l) => { l.interrupting = false; return { value: null }; });
+    clear: interruptionId => {
+      identifier(interruptionId); interruptRequests++; fenced = true; options.stopRenderer();
+      return ordered(async () => {
+        const id = await update((s, l) => {
+          if (l.interrupting && l.interruptionId !== interruptionId) throw new Error('Interruption already in progress.');
+          if (!l.interrupting) l.interruptedGenerations = Object.values(s.generations).filter(g => g.retiredAt === null).map(g => g.id);
+          l.interruptionId = interruptionId; l.interrupting = true;
+          if (l.phase !== 'idle' && l.phase !== 'unknown') cancelling(s, l);
+          return { value: l.responseId };
+        });
+        if (id) await intent(`cancel:${options.epoch}:${id}`, { id }, () => send({ type: 'response.cancel', response_id: id }));
+        if (options.mode === 'sideband') {
+          await send({ type: 'output_audio_buffer.clear' });
+          await update((_s, l) => { l.interrupting = false; return { value: null }; });
+        }
+      }).finally(() => { interruptRequests--; });
     },
     truncate: (item, contentIndex, milliseconds) => ordered(async () => {
       if (options.mode !== 'relay') throw new Error('WebRTC has no exact sample cutoff.');
@@ -190,19 +238,22 @@ export function createRealtimeConnection(options: {
       await intent(`truncate:${options.epoch}:${item}:${contentIndex}`, { item, contentIndex, milliseconds },
         () => send({ type: 'conversation.item.truncate', item_id: item, content_index: contentIndex, audio_end_ms: milliseconds }));
     }),
-    finishInterrupt: async () => {
+    finishInterrupt: async interruptionId => {
+      identifier(interruptionId);
       let notify = () => {};
       const acknowledged = new Promise<void>(resolve => { notify = resolve; });
       try {
         await ordered(async () => {
-          if (hasUnknownTruncation(await options.journal.read())) truncateWaiters.add(notify);
+          const state = await options.journal.read(); const current = lane(state);
+          if (current.interruptionId === interruptionId && current.interrupting && !truncationsComplete(state, current)) truncateWaiters.add(notify);
           else notify();
         });
         // Receive must remain free to commit the evidence that releases this wait.
         await withVoiceDeadline(acknowledged, 2000, options.clock.schedule);
         await ordered(async () => {
           await update((s, l) => {
-            if (hasUnknownTruncation(s)) throw new Error('Truncation acknowledgement required.');
+            if (l.interruptionId !== interruptionId || !l.interrupting) return { value: null };
+            if (!truncationsComplete(s, l)) throw new Error('Truncation acknowledgement required.');
             const completed = l.interrupting;
             if (completed) retirePlayback(s, utcNow(), l.interruptedGenerations);
             l.interruptedGenerations = []; l.interrupting = false;
@@ -239,7 +290,7 @@ export function createRealtimeConnection(options: {
             state.operations[`delete:${epoch}:${item}`] = operation(`delete:${epoch}:${item}`, { item });
             return { value: true, events: [{ kind: 'voice.input.rejected', data: { item, reason: 'overflow' } }] };
           }
-          state.acceptedTurns[item] = l.asr[item] ?? '[audio input: transcription pending]'; delete l.asr[item]; state.lastActivityAt = utcNow();
+          state.acceptedTurns[item] = l.asr[item] ?? '[audio input: transcription pending]'; delete l.asr[item]; state.lastActivityAt = hostNow();
           queueResponse(state, l, { ref: item, origin: 'input' });
           return { value: false, events: [{ kind: 'voice.input', data: { item, transcription: 'pending' } }] };
         }); } catch (error) { admissionBlocked = true; fenced = true; options.stopRenderer(); options.onGap('input-admission-unknown-replace-epoch'); void connection.close().catch(() => {}); throw error; }
@@ -379,7 +430,7 @@ export function createRealtimeConnection(options: {
     }),
     reconcileResponse: (proof: { ref: string; outcome: 'not-created' | 'active' | 'settled'; responseId?: string }) => ordered(async () => {
       await update((state, l) => {
-        if (l.current?.ref !== proof.ref || !['unknown', 'creating', 'cancelling'].includes(l.phase)) throw new Error('No matching unknown response.');
+        if (l.current?.ref !== proof.ref || !['unknown', 'preparing', 'creating', 'cancelling'].includes(l.phase)) throw new Error('No matching unknown response.');
         const op = state.operations[responseKey(proof.ref)]!;
         if (proof.outcome === 'active') { l.responseId = identifier(proof.responseId!); l.phase = 'active'; op.status = 'accepted'; op.effect = 'complete'; op.result = { responseId: l.responseId, status: 'active', origin: l.current.origin }; }
         else { op.status = proof.outcome === 'settled' ? 'accepted' : 'rejected'; op.effect = proof.outcome === 'settled' ? 'complete' : 'none'; l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; }
@@ -387,7 +438,7 @@ export function createRealtimeConnection(options: {
       }); const reconciled = lane(await options.journal.read()); fenced = reconciled.phase !== 'active' || reconciled.interrupting; await promote();
     }),
     tick: () => ordered(async () => {
-      const expired = await update((_s, l) => { if (l.deadline !== null && utcNow() >= l.deadline && ['creating', 'cancelling'].includes(l.phase)) { l.phase = 'unknown'; return { value: true }; } return { value: false }; });
+      const expired = await update((_s, l) => { if (l.deadline !== null && utcNow() >= l.deadline && ['preparing', 'creating', 'cancelling'].includes(l.phase)) { l.phase = 'unknown'; return { value: true }; } return { value: false }; });
       if (expired) options.onGap('response-create-unknown');
       const current = lane(await options.journal.read());
       if (current.inputDeadline !== null && utcNow() >= current.inputDeadline) { options.onGap('input-commit-unconfirmed-replace-epoch'); await connection.close(); return; }
