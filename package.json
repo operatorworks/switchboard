@@ -102,6 +102,7 @@
     "lint": "oxlint --deny-warnings .",
     "check": "tsc -p tsconfig.json --noEmit && npm run check:pi && npm run check:codex && npm run check:claude && npm run check:pi-host && npm run check:claude-host && npm run check:cursor && npm run check:browser",
     "test": "node --import ./tests/support/native-sdk-tripwire.mjs --test \"tests/**/*.test.mjs\"",
+    "verify": "npm run lint && npm run check && npm test && npm run build && npm run verify:package && npm run test:codex-guarded && npm run verify:agui && npm run verify:compiler",
     "test:native-isolated": "node scripts/isolated-native-tests.mjs",
     "test:live-baseline": "node scripts/live-baseline.mjs",
     "test:codex-guarded": "node scripts/codex-guarded-tests.mjs",
