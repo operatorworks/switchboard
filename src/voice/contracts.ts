@@ -8,6 +8,8 @@ export interface VoiceCapabilities {
   reattach: Capability;
 }
 export interface VoiceClock { now(): number; utc(): number; schedule?: import('./recovery.js').VoiceScheduler; }
+/** Valid only during the bounded prepareResponse callback. */
+export interface VoicePreparationScope { readonly responseRef: string; assertActive(): void; }
 export interface VoiceTransport {
   readonly bufferedAmount: number;
   send(data: string | Uint8Array): void | Promise<void>;

@@ -73,42 +73,28 @@ export async function probe(t, keys, work) {
   }
 }
 
-export async function fetchInputSpeech(signal, apiKey) {
+export async function fetchInputSpeech(signal, apiKey, fail = () => {}) {
   const boundedSignal = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
-  const response = await fetch('https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=none', {
-    method: 'POST', signal: boundedSignal,
-    headers: { Authorization: 'Token ' + apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: 'Please run the ready tool, then say ready.' }) });
-  if (!response.ok) { await response.body?.cancel(); throw new Error('input-speech-tts-http-' + response.status); }
-  if (!response.body) throw new Error('input-speech-pcm-invalid');
-  const reader = response.body.getReader(); const chunks = []; let bytes = 0;
+  const invalid = code => { fail(code); return new Error(code); };
   try {
-    for (;;) {
-      const { done, value } = await reader.read(); if (done) break;
-      bytes += value.byteLength;
-      if (bytes > 24000 * 2 * 6) throw new Error('input-speech-pcm-invalid');
-      chunks.push(Buffer.from(value));
-    }
-    if (!bytes || bytes % 2) throw new Error('input-speech-pcm-invalid');
-    return Buffer.concat(chunks);
-  } finally { await reader.cancel(); reader.releaseLock(); }
+    const response = await fetch('https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=none', {
+      method: 'POST', signal: boundedSignal,
+      headers: { Authorization: 'Token ' + apiKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Please run the ready tool, then say ready.' }) });
+    if (!response.ok) { await response.body?.cancel(); throw invalid('input-speech-tts-http-' + response.status); }
+    if (!response.body) throw invalid('input-speech-pcm-invalid');
+    const reader = response.body.getReader(); const chunks = []; let bytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read(); if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 24000 * 2 * 6) throw invalid('input-speech-pcm-invalid');
+        chunks.push(Buffer.from(value));
+      }
+      if (!bytes || bytes % 2) throw invalid('input-speech-pcm-invalid');
+      return Buffer.concat(chunks);
+    } finally { await reader.cancel(); reader.releaseLock(); }
+  } catch (error) { if (boundedSignal.aborted) fail('input-speech-timeout'); throw error; }
 }
 
-export function realtimeEvidence() {
-  const continuations = new Map(); const outputCalls = new Set();
-  let acknowledgedAt;
-  return {
-    sent(event) { if (event.item?.type === 'function_call_output') outputCalls.add(event.item.call_id); },
-    receive(frame, arrivedAt) {
-      if ((frame.type === 'conversation.item.added' || frame.type === 'conversation.item.created') && frame.item?.type === 'function_call_output' && outputCalls.has(frame.item.call_id)) acknowledgedAt ??= arrivedAt;
-      if (frame.type === 'response.created' && frame.response?.metadata?.origin === 'tool-result') continuations.set(frame.response.id, { audio: 0, captions: 0, completed: false });
-      const response = continuations.get(frame.response_id ?? frame.response?.id);
-      if (!response) return;
-      if (frame.type === 'response.output_audio.delta' && frame.delta) response.audio++;
-      if (frame.type === 'response.output_audio_transcript.delta' && frame.delta) response.captions++;
-      if (frame.type === 'response.done') response.completed = frame.response.status === 'completed';
-    },
-    get acknowledgedAt() { return acknowledgedAt; },
-    get complete() { return acknowledgedAt !== undefined && [...continuations.values()].some(r => r.audio > 0 && r.captions > 0 && r.completed); },
-  };
-}
+export { realtimeEvidence } from '../voice/fixtures/realtime-evidence.mjs';

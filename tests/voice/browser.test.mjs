@@ -55,8 +55,13 @@ test('capture overflow reports the discarded device range and fences capture unt
   const p = new Processor();
   const client = createBrowserVoiceClient({ port: { postMessage: data => { if (data.kind !== 'capture-consumed') port.onmessage({ data }); }, addEventListener: (_n, cb) => { listener = cb; }, removeEventListener() {}, start() {} }, onCapture: (...args) => captures.push(args), onAck() {}, onGap: (...args) => gaps.push(args), now: () => 0, deviceRate: 24000, inputRate: 16000, aecQualified: false });
   client.attach({ rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, generation: 'g' });
+  client.mute(true);
+  for (let i = 0; i < 10; i++) p.process([[new Float32Array(128)]], [[new Float32Array(128)]]);
+  client.mute(false);
+  assert(client.enqueue(new Int16Array(256), 'g'));
+  for (let i = 0; i < 2; i++) p.process([[new Float32Array(128)]], [[new Float32Array(128)]]);
   for (let i = 0; i < 95; i++) p.process([[new Float32Array(128)]], [[new Float32Array(128)]]);
-  assert.deepEqual(gaps, [['capture-overflow-replace-media', { mediaEpoch: 1, startSample: 11904, endSample: 12032, domain: 'device-capture' }]]);
+  assert.deepEqual(gaps, [['capture-overflow-replace-media', { mediaEpoch: 1, startSample: 13440, endSample: 13568, domain: 'device-capture' }]]);
   const count = captures.length; p.process([[new Float32Array(128)]], [[new Float32Array(128)]]); assert.equal(captures.length, count);
   // Pending messages can drain, but only a new media identity reauthorizes capture.
   port.onmessage({ data: { kind: 'capture-consumed', samples: 11904 } });

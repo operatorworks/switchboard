@@ -190,3 +190,22 @@ Blocked recovery retires provider/media epochs before replacement, including whe
 STT constructors require an absolute `captureStartSample` and prior `confirmedRanges` from the host journal; retain `onTurn` ranges and restore them across socket replacement. Overlap yields an explicit gap rather than a fresh dispatch. Nova finalization timeout surfaces the confirmed prefix as uncertain for host confirmation. Realtime eligibility facts are durable; reconstruction without continuous eligibility observation completes an addressable call as unknown without dispatch.
 
 The maintained session and ACK paths share one playback/listening derivation. Automatic retries retain the original grace window and use the same jittered policy as the public delay helper. STT serializes PCM and finalization through one bounded writer; Nova candidate text carries its observed sample range. A durable call disposition arbitrates delayed native admission against no-execution settlement. Function-output acknowledgement enables its recorded continuation, and pending user input takes priority over task follow-ups. Aura group settlement retains accepted/omitted pressure through Clear races.
+
+
+The second review's controlled regressions cover late truncation recovery retiring
+playback before promotion, independent next-turn failure reporting, and an
+acknowledgement arriving during the wait with no remaining manual timers. Response
+preparation carries an expiring scope through grant transactions and provider
+context writes; provider creation gets its own acknowledgement window. UTC-domain
+deletion deadlines advance with monotonic elapsed time across wall-clock steps.
+Browser overflow ranges include muted and suppressed attached input quanta at the
+device rate; delivered capture offsets remain admitted PCM at the configured input
+rate. The standalone worklet gate tokenizes JavaScript to detect commented imports
+and re-exports without interpreting prose comments as dependencies.
+
+The live harness now matches the outgoing continuation's `metadata.input_ref` to
+the acknowledged function call. Only media delivered by the adapter callbacks for
+that provider response ID and its completed terminal satisfy qualification; raw
+frames from a rejected response cannot satisfy it. Input speech HTTP status,
+invalid PCM and timeout failures retain local redacted reason codes. These are
+offline regression results, not an additional paid provider qualification run.

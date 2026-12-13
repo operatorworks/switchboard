@@ -1,4 +1,4 @@
-import type { VoiceJournal, VoiceJson, VoiceOperation } from './contracts.js';
+import type { VoiceJournal, VoiceJson, VoiceOperation, VoicePreparationScope } from './contracts.js';
 import { grantOf, activeResponseId, responseKey, callKey, callWasClosed, revokeUnusedGrants } from './records.js';
 import type { VoiceGrant } from './records.js';
 import { boundedJson, canonical, identifier, integer } from './validation.js';
@@ -34,11 +34,15 @@ export function createVoiceToolBridge(options: {
   }
   return {
     settleTask: (taskRef: string, outcome: VoiceTaskOutcome) => settle(identifier(taskRef), outcome),
-    async grant(input: { requestRef: string; turn: string; responseRef: string; epoch: number; targets: string[] }): Promise<void> {
+    async grant(input: { requestRef: string; turn: string; responseRef: string; epoch: number; targets: string[] }, scope?: VoicePreparationScope): Promise<void> {
       const g = boundedJson(input); identifier(g.requestRef); identifier(g.turn); identifier(g.responseRef); integer(g.epoch, 1);
       if (!g.targets.length || g.targets.length > 16 || g.targets.some(t => !options.authorize(identifier(t)))) throw new Error('Delegation target rejected.');
       await journal.transact(fence, s => {
         if (!Object.hasOwn(s.acceptedTurns, g.turn) || g.responseRef !== responseKey(g.epoch, g.turn) || !s.operations[g.responseRef] || s.providerEpoch !== g.epoch) throw new Error('Delegation lacks accepted input.');
+        const response = s.operations[g.responseRef]!;
+        if (scope) { scope.assertActive(); if (scope.responseRef !== g.responseRef) throw new Error('Mismatched preparation scope.'); }
+        const phase = (response.result as { phase?: string } | null)?.phase;
+        if (response.status === 'rejected' || phase === 'preparation-failed' || (phase === 'preparing' && !scope)) throw new Error('Delegation preparation expired or missing.');
         const id = `grant:${g.requestRef}`; const payload = canonical(g);
         if (s.operations[id]) { if (s.operations[id]!.payload !== payload) throw new Error('Grant changed.'); return { state: s, events: [], value: null }; }
         if (Object.values(s.operations).some(o => o.id.startsWith('grant:') && grantOf(o)?.turn === g.turn)) throw new Error('Delegation limit for input.');

@@ -47,9 +47,28 @@ test('qualification requires audio, captions and completion from the same tool-r
   e.receive({ type: 'conversation.item.added', item: { type: 'function_call_output', call_id: 'call' } }, 5); assert.equal(e.acknowledgedAt, 5);
   e.receive({ type: 'response.created', response: { id: 'first', metadata: { origin: 'input' } } });
   e.receive({ type: 'response.output_audio.delta', response_id: 'first', delta: 'AAA=' }); e.receive({ type: 'response.output_audio_transcript.delta', response_id: 'first', delta: 'Ready' });
-  e.receive({ type: 'response.created', response: { id: 'second', metadata: { origin: 'tool-result' } } });
+  e.sent({ type: 'response.create', response: { metadata: { origin: 'tool-result', input_ref: 'tool-result-call' } } });
+  e.receive({ type: 'response.created', response: { id: 'second', metadata: { origin: 'tool-result', input_ref: 'tool-result-call' } } });
   e.receive({ type: 'response.done', response: { id: 'second', status: 'completed' } }); assert.equal(e.complete, false);
   e.receive({ type: 'response.output_audio.delta', response_id: 'second', delta: 'AAA=' }); assert.equal(e.complete, false);
-  e.receive({ type: 'response.output_audio_transcript.delta', response_id: 'second', delta: 'Ready' }); assert.equal(e.complete, true);
+  e.audio('second'); assert.equal(e.complete, false);
+  e.receive({ type: 'response.output_audio_transcript.delta', response_id: 'second', delta: 'Ready' }); assert.equal(e.complete, false);
+  e.caption('second'); assert.equal(e.complete, true);
   assert.equal(e.acknowledgedAt, 5);
+});
+
+test('input speech failures retain only local redacted reasons in probe reports', async t => {
+  const key = process.env.SWITCHBOARD_TEST_KEY; process.env.SWITCHBOARD_TEST_KEY = 'synthetic';
+  const lines = []; t.mock.method(console, 'log', line => lines.push(JSON.parse(line)));
+  try {
+    for (const [reason, response] of [['input-speech-tts-http-401', new Response('private-provider-body', { status: 401 })], ['input-speech-pcm-invalid', new Response(new Uint8Array(288002))]]) {
+      t.mock.method(globalThis, 'fetch', async () => response);
+      await assert.rejects(probe({ name: 'offline' }, ['SWITCHBOARD_TEST_KEY'], h => fetchInputSpeech(h.signal, 'synthetic', h.fail)));
+      assert.equal(lines.at(-1).reason, reason); assert(!JSON.stringify(lines).includes('private-provider-body'));
+    }
+    t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException('private', 'TimeoutError')));
+    t.mock.method(globalThis, 'fetch', async (_url, init) => { init.signal.throwIfAborted(); });
+    await assert.rejects(probe({ name: 'offline' }, ['SWITCHBOARD_TEST_KEY'], h => fetchInputSpeech(h.signal, 'synthetic', h.fail)));
+    assert.equal(lines.at(-1).reason, 'input-speech-timeout');
+  } finally { if (key === undefined) delete process.env.SWITCHBOARD_TEST_KEY; else process.env.SWITCHBOARD_TEST_KEY = key; }
 });

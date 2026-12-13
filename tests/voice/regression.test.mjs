@@ -51,9 +51,9 @@ test('expired tool arguments never execute even if response.done beats tick', as
 });
 test('a provider-assigned response ID binds the prior grant, and tool continuation grants no fresh input', async () => {
   let f; let bridge; let executions = 0; let preparations = 0;
-  f = realtime({ prepareResponse: async (turn, responseRef) => {
-    preparations++; await bridge.grant({ requestRef: 'grant', turn, responseRef, epoch: 1, targets: ['agent'] });
-    await f.r.insertGrantContext('grant', 'Use the granted requestRef grant for agent.');
+  f = realtime({ prepareResponse: async (turn, responseRef, scope) => {
+    preparations++; await bridge.grant({ requestRef: 'grant', turn, responseRef, epoch: 1, targets: ['agent'] }, scope);
+    await f.r.insertGrantContext('grant', 'Use the granted requestRef grant for agent.', scope);
   }, onTool: async c => { const result = await bridge.invoke(c); await f.r.deliverFunctionOutput(c.callId, result.id, result.result); } });
   bridge = api.createVoiceToolBridge({ journal: f.store.journal, fence: 1, authorize: id => id === 'agent', wait: p => p, execute: async () => { executions++; return { status: 'completed', effect: 'complete', result: { answer: 'done' } }; } });
   await f.commit('a'); const contextIndex = f.t.sent.findIndex(e => e.item?.type === 'message'); const responseIndex = f.t.sent.findIndex(e => e.type === 'response.create'); assert(contextIndex < responseIndex);

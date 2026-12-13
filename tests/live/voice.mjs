@@ -92,14 +92,14 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, ['OPENAI_API_
     evidence.sent(event); await base.send(JSON.stringify(event));
   } }, settings: { model, voice: 'marin', maxOutputTokens: 256 }, mode: 'relay', epoch: 1, journal: store.journal, fence: 1,
     clock: { now, utc: () => Date.now() }, maxAudioBytes: 1440000, admitInput: async () => 'accepted',
-    onAudio: (_item, _index, pcm) => { firstAudio ??= now(); chunks++; r.drained(pcm.length); },
-    onCaption: (_id, text) => { firstCaption ??= now(); captions += text.length; }, onGap: () => h.fail('realtime-gap'), stopRenderer() {},
-    prepareResponse: async (turn, responseRef) => { await bridge.grant({ requestRef: 'live-grant', turn, responseRef, epoch: 1, targets: ['echo'] }); },
+    onAudio: (_item, _index, pcm, responseId) => { evidence.audio(responseId); firstAudio ??= now(); chunks++; r.drained(pcm.length); },
+    onCaption: (_id, text, responseId) => { evidence.caption(responseId); firstCaption ??= now(); captions += text.length; }, onGap: () => h.fail('realtime-gap'), stopRenderer() {},
+    prepareResponse: async (turn, responseRef, scope) => { await bridge.grant({ requestRef: 'live-grant', turn, responseRef, epoch: 1, targets: ['echo'] }, scope); },
     onTool: async call => { toolAt = now(); const op = await bridge.invoke(call); assert.equal(op.effect, 'complete'); await r.deliverFunctionOutput(call.callId, op.id, op.result); resultAt = now(); },
   });
   h.receive(ws, async frame => {
     const arrivedAt = now();
-    await r.receive(frame); evidence.receive(frame, arrivedAt);
+    evidence.receive(frame, arrivedAt); await r.receive(frame);
     if (frame.type === 'session.updated') updated = true;
     if (frame.type === 'input_audio_buffer.committed') { h.metrics.inputCommittedByVad = true; }
     if ((frame.type === 'conversation.item.added' || frame.type === 'conversation.item.created') && frame.item?.type === 'function_call_output') { h.metrics.functionOutputAckEvent ??= frame.type; }
@@ -112,7 +112,7 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, ['OPENAI_API_
   // With server_vad enabled, the provider does not retain silence and rejects a
   // manual commit of an empty buffer, so feed short synthesized speech (Deepgram
   // Aura, in memory) plus trailing silence and let VAD commit the input turn.
-  const speech = Buffer.concat([await fetchInputSpeech(h.signal, process.env.DEEPGRAM_API_KEY), Buffer.alloc(24000 * 2 * 1.5)]);
+  const speech = Buffer.concat([await fetchInputSpeech(h.signal, process.env.DEEPGRAM_API_KEY, h.fail), Buffer.alloc(24000 * 2 * 1.5)]);
   h.metrics.inputSpeechMs = ms(speech.length / 48);
   const start = now();
   const paced = now();

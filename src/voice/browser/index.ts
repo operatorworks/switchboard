@@ -25,6 +25,7 @@ export class VoiceResampler {
 }
 export function createBrowserVoiceClient(options: {
   port: Pick<MessagePort, 'postMessage' | 'addEventListener' | 'removeEventListener' | 'start'>;
+  /** Capture offsets count admitted PCM at inputRate; overflow ranges count every attached input sample at deviceRate. */
   onAck(ack: BrowserPlayedAck): void; onCapture(samples: Int16Array, startSample: number, source: Omit<BrowserVoiceIdentity, 'generation'>): void;
   onGap(reason: string, range?: { mediaEpoch: number; startSample: number; endSample: number; domain: 'device-capture' }): void; now(): number; deviceRate: number; inputRate: 16000 | 24000;
   aecQualified: boolean;

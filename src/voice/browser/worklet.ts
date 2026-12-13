@@ -60,8 +60,9 @@ class SwitchboardVoiceProcessor extends AudioWorkletProcessor {
       if (this.finished && !this.queued && !this.stopped) { this.ack('drained'); this.stopped = true; }
     }
     const capture = inputs[0]?.[0];
+    const startSample = this.captureSample;
+    if (capture && this.attached) this.captureSample += capture.length;
     if (capture && this.attached && !this.muted && (this.aecQualified || (this.queued === 0 && !renderedThisBlock))) {
-      const startSample = this.captureSample; this.captureSample += capture.length;
       if (this.capturePending + capture.length <= sampleRate / 2) {
         this.capturePending += capture.length;
         this.port.postMessage({ kind: 'capture', mediaEpoch: this.mediaEpoch, samples: capture.slice(), outputActive: this.queued > 0 });

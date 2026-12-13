@@ -21,8 +21,8 @@ export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): 
     status: g.status === 'playing' ? ack.status : g.status };
 
 }
-export function retirePlayback(state: VoiceState, now: number): void {
-  for (const g of Object.values(state.generations)) if (g.retiredAt === null) {
+export function retirePlayback(state: VoiceState, now: number, generationIds?: readonly string[]): void {
+  for (const g of Object.values(state.generations)) if (g.retiredAt === null && (!generationIds || generationIds.includes(g.id))) {
     g.missingTail = !g.uncertain && g.offset < g.issued; g.retiredAt = now; g.uncertain = g.offset < g.issued || g.uncertain;
   }
   const retired = Object.values(state.generations).filter(g => g.retiredAt !== null).sort((a, b) => a.retiredAt! - b.retiredAt!);
