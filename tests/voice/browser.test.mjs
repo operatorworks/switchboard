@@ -33,3 +33,33 @@ test('browser port enforces half duplex, local stop and two-second aggregate que
   listener({ data: { kind: 'capture', mediaEpoch: 1, samples: new Float32Array(128) } }); assert.equal(capture, 1);
   assert.equal(client.enqueue(new Int16Array(1), 'old'), false); client.close();
 });
+
+test('worklet terminal receipts are emitted once across stop, finish and the next quantum', () => {
+  let Processor; const messages = []; const port = { onmessage: null, postMessage: e => messages.push(e) };
+  vm.runInNewContext(readControlledWorklet().replace('export {};', ''), { AudioWorkletProcessor: class { port = port; }, registerProcessor: (_n, cls) => { Processor = cls; }, sampleRate: 24000, currentTime: 0, Int16Array, Float32Array });
+  const p = new Processor(); const send = data => port.onmessage({ data });
+  send({ kind: 'attach', identity: { mediaEpoch: 1 } });
+  for (const interrupted of [false, true]) {
+    const generation = interrupted ? 'interrupted' : 'drained'; const identity = { generation, mediaEpoch: 1 };
+    send({ kind: 'generation', ...identity }); send({ kind: 'audio', ...identity, pcm: new Int16Array(128) });
+    if (interrupted) send({ kind: 'stop', ...identity }); else p.process([], [[new Float32Array(128)]]);
+    send({ kind: 'finish', ...identity }); p.process([], [[new Float32Array(128)]]); send({ kind: 'stop', ...identity }); send({ kind: 'finish', ...identity });
+    const terminal = messages.filter(e => e.kind === 'ack' && e.generation === generation && e.status !== 'playing');
+    assert.equal(terminal.length, 1); assert.equal(terminal[0].status, interrupted ? 'stopped' : 'drained');
+  }
+});
+test('capture overflow reports the discarded device range and fences capture until a new attachment', () => {
+  let Processor; let listener; const gaps = []; const captures = []; const messages = [];
+  const port = { onmessage: null, postMessage: data => { messages.push(data); listener?.({ data }); } };
+  vm.runInNewContext(readControlledWorklet().replace('export {};', ''), { AudioWorkletProcessor: class { port = port; }, registerProcessor: (_n, cls) => { Processor = cls; }, sampleRate: 24000, currentTime: 0, Int16Array, Float32Array });
+  const p = new Processor();
+  const client = createBrowserVoiceClient({ port: { postMessage: data => { if (data.kind !== 'capture-consumed') port.onmessage({ data }); }, addEventListener: (_n, cb) => { listener = cb; }, removeEventListener() {}, start() {} }, onCapture: (...args) => captures.push(args), onAck() {}, onGap: (...args) => gaps.push(args), now: () => 0, deviceRate: 24000, inputRate: 16000, aecQualified: false });
+  client.attach({ rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, generation: 'g' });
+  for (let i = 0; i < 95; i++) p.process([[new Float32Array(128)]], [[new Float32Array(128)]]);
+  assert.deepEqual(gaps, [['capture-overflow-replace-media', { mediaEpoch: 1, startSample: 11904, endSample: 12032, domain: 'device-capture' }]]);
+  const count = captures.length; p.process([[new Float32Array(128)]], [[new Float32Array(128)]]); assert.equal(captures.length, count);
+  // Pending messages can drain, but only a new media identity reauthorizes capture.
+  port.onmessage({ data: { kind: 'capture-consumed', samples: 11904 } });
+  client.attach({ rendererId: 'sink', rendererLease: 2, mediaEpoch: 2, generation: 'next' });
+  p.process([[new Float32Array(128)]], [[new Float32Array(128)]]); assert.equal(captures.at(-1)[1], 0);
+});

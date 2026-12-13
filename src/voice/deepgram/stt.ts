@@ -40,7 +40,7 @@ export function createDeepgramStt(options: {
       if (failed) throw new Error('STT write outcome unknown; replace the epoch.');
       if (captureStopped) throw new Error('Utterance cap requires confirmation and a new capture turn.');
       if (!pcm.length || pcm.length % 2 || pendingBytes + aggregate.length + pcm.length > 16000 || options.transport.bufferedAmount > 16000) throw new Error('STT capture pressure.');
-      pendingBytes += pcm.length;
+      pcm = new Uint8Array(pcm); pendingBytes += pcm.length;
       return ordered(async () => {
       captured += pcm.length / 2;
       const combined = new Uint8Array(aggregate.length + pcm.length); combined.set(aggregate); combined.set(pcm, aggregate.length); aggregate = combined;
@@ -72,7 +72,7 @@ export function createDeepgramStt(options: {
         integer(from); integer(end, from, captured);
         if (event.is_final === true) {
           const key = `segment:${from}:${end}`;
-          if (!seen.has(key)) { if (seen.size >= 4096) throw new Error('STT segment ledger full.'); seen.add(key); nova = nova ? { text: `${nova.text} ${text}`.trim(), start: Math.min(nova.start, from), end: Math.max(nova.end, end) } : { text, start: from, end }; }
+          if (text.trim() && !seen.has(key)) { if (seen.size >= 4096) throw new Error('STT segment ledger full.'); seen.add(key); nova = nova ? { text: `${nova.text} ${text}`.trim(), start: Math.min(nova.start, from), end: Math.max(nova.end, end) } : { text, start: from, end }; }
         } else options.onPartial(text);
         if (nova && nova.text.length > 100000) throw new Error('STT transcript limit.');
         if (event.speech_final === true || (event.from_finalize === true && finalizeAt !== null)) confirmNova(false);

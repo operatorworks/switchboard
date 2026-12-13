@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { probe, fetchInputSpeech, realtimeEvidence } from './harness.mjs';
+
+test('missing required credentials skip before invoking probe work', async () => {
+  const previous = process.env.DEEPGRAM_API_KEY; delete process.env.DEEPGRAM_API_KEY;
+  try {
+    let skipped; let called = false;
+    await probe({ skip: reason => { skipped = reason; } }, ['DEEPGRAM_API_KEY'], async () => { called = true; });
+    assert.equal(called, false); assert.equal(skipped, 'DEEPGRAM_API_KEY missing');
+  } finally { if (previous !== undefined) process.env.DEEPGRAM_API_KEY = previous; }
+});
+test('probe deadline aborts pending HTTP work and reports a local reason', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const previous = process.env.SWITCHBOARD_TEST_KEY; process.env.SWITCHBOARD_TEST_KEY = 'synthetic';
+  const lines = []; t.mock.method(console, 'log', line => lines.push(JSON.parse(line)));
+  let signal;
+  try {
+    const work = probe({ name: 'offline' }, ['SWITCHBOARD_TEST_KEY'], async h => {
+      signal = h.signal;
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+    });
+    const rejected = assert.rejects(work, /Live voice qualification failed/); t.mock.timers.tick(60000); await rejected;
+    assert.equal(signal.aborted, true); assert.equal(lines[0].reason, 'total-deadline');
+  } finally { if (previous === undefined) delete process.env.SWITCHBOARD_TEST_KEY; else process.env.SWITCHBOARD_TEST_KEY = previous; }
+});
+test('input speech enforces PCM size, shape, cancellation and HTTP abort signal', async t => {
+  const controller = new AbortController(); let cancelled = 0; let observedSignal;
+  for (const size of [0, 1, 288002, 2]) {
+    t.mock.method(globalThis, 'fetch', async (_url, init) => {
+      observedSignal = init.signal;
+      return { ok: true, body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array(size)); }, cancel() { cancelled++; } }) };
+    });
+    // The bounded-size failure must cancel without waiting for end-of-stream.
+    if (size > 288000) await assert.rejects(fetchInputSpeech(controller.signal, 'synthetic'), /pcm-invalid/);
+    else {
+      t.mock.method(globalThis, 'fetch', async (_url, init) => { observedSignal = init.signal; return new Response(new Uint8Array(size)); });
+      if (size < 2) await assert.rejects(fetchInputSpeech(controller.signal, 'synthetic'), /pcm-invalid/);
+      else assert.equal((await fetchInputSpeech(controller.signal, 'synthetic')).length, 2);
+    }
+  }
+  assert.equal(cancelled, 1); controller.abort(); assert.equal(observedSignal.aborted, true);
+});
+test('qualification requires audio, captions and completion from the same tool-result response', () => {
+  const e = realtimeEvidence(); e.sent({ item: { type: 'function_call_output', call_id: 'call' } });
+  e.receive({ type: 'conversation.item.added', item: { type: 'function_call_output', call_id: 'unrelated' } }, 1); assert.equal(e.acknowledgedAt, undefined);
+  e.receive({ type: 'conversation.item.added', item: { type: 'function_call_output', call_id: 'call' } }, 5); assert.equal(e.acknowledgedAt, 5);
+  e.receive({ type: 'response.created', response: { id: 'first', metadata: { origin: 'input' } } });
+  e.receive({ type: 'response.output_audio.delta', response_id: 'first', delta: 'AAA=' }); e.receive({ type: 'response.output_audio_transcript.delta', response_id: 'first', delta: 'Ready' });
+  e.receive({ type: 'response.created', response: { id: 'second', metadata: { origin: 'tool-result' } } });
+  e.receive({ type: 'response.done', response: { id: 'second', status: 'completed' } }); assert.equal(e.complete, false);
+  e.receive({ type: 'response.output_audio.delta', response_id: 'second', delta: 'AAA=' }); assert.equal(e.complete, false);
+  e.receive({ type: 'response.output_audio_transcript.delta', response_id: 'second', delta: 'Ready' }); assert.equal(e.complete, true);
+  assert.equal(e.acknowledgedAt, 5);
+});

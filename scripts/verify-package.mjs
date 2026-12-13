@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { assertStandaloneWorklet } from './support/worklet.mjs';
 import { verifyTestkit, testkitInvalidCases } from './verify-testkit.mjs';
 import { verifyObservability } from './verify-observability.mjs';
 import { run, runNpm, testEnvironment } from './support/exec.mjs';
@@ -137,7 +138,7 @@ void [options, flash, missingModel, terminal];
   process.stdout.write(run(process.execPath, [join(consumer, 'voice.consumer.mjs')], consumer));
   const browserFiles = readdirSync(join(installed, 'dist/voice/browser')).filter(p => p.endsWith('.js'));
   for (const file of browserFiles) assert.doesNotMatch(readFileSync(join(installed, 'dist/voice/browser', file), 'utf8'), /node:|@ag-ui|@earendil|@openai|@anthropic|@cursor/);
-  assert.doesNotMatch(readFileSync(join(installed, 'dist/voice/browser/worklet.js'), 'utf8'), /\b(?:import|require)\s*[("']/);
+  assertStandaloneWorklet(readFileSync(join(installed, 'dist/voice/browser/worklet.js'), 'utf8'));
   assert(!existsSync(join(consumer, 'node_modules/@ag-ui/core')), 'Core consumer has no SDK installed.');
   assert(!existsSync(join(consumer, 'node_modules/@opentelemetry')), 'Core consumer has no telemetry installed.');
   assert.equal(installedManifest.private, true);

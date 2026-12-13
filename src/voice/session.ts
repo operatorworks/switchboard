@@ -129,7 +129,10 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       });
   }
   return {
-    open: () => serialize(connect),
+    open: () => serialize(async () => {
+      if ((await journal.read()).connection === 'closed') throw new VoiceAdmissionError('Intentional close requires manual Resume.');
+      await connect();
+    }),
     command: (c: VoiceCommand) => serialize(() => command(c)),
     attachMedia: (raw: MediaAttachment) => serialize(async () => {
       const media = boundedJson(raw); identifier(media.rendererId); integer(media.rendererLease, 1); integer(media.mediaEpoch, 1); integer(media.renderRate, 8000, 192000);
@@ -140,7 +143,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     }),
     capture: (raw: Uint8Array, source: import('./contracts.js').VoiceCaptureSource): Promise<boolean> => {
       if (captureCount >= 256 || !source || source.fence !== fence || !raw.length || raw.length % 2 || raw.length > budgets.captureMs * captureBytesPerMs || captureBytes + raw.length > budgets.captureMs * captureBytesPerMs) return Promise.resolve(false);
-      const identity = boundedJson(source); const stamp = captureStamp; const capturedAt = clock.now(); const pcm = raw.slice(); captureBytes += pcm.length; captureCount++;
+      const identity = boundedJson(source); const stamp = captureStamp; const capturedAt = clock.now(); const pcm = new Uint8Array(raw); captureBytes += pcm.length; captureCount++;
       const eligible = (s: VoiceState) => stamp === captureStamp && !blocked && s.fence === fence && s.connection === 'ready' && s.media
         && deriveListening(s)
         && identity.rendererId === s.media.rendererId && identity.rendererLease === s.media.rendererLease && identity.mediaEpoch === s.media.mediaEpoch;
@@ -166,7 +169,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     }),
     advancePlayback: (id: string, samples: number, sourceSamples: number) => serialize(() => change('voice.playback', s => {
       const g = s.generations[identifier(id)]; integer(samples, 1); integer(sourceSamples, 1);
-      if (!g || g.retiredAt !== null || g.status !== 'playing' || !s.media || g.mediaEpoch !== s.media.mediaEpoch
+      if (blocked || s.connection !== 'ready' || !g || g.retiredAt !== null || g.status !== 'playing' || !s.media || g.mediaEpoch !== s.media.mediaEpoch
         || (g.issued + samples - g.offset) / g.renderRate * 1000 > budgets.hostAudioMs) throw new VoiceAdmissionError('Issued range rejected.');
       g.issued = integer(g.issued + samples); g.sourceSamples = integer(g.sourceSamples + sourceSamples);
     })),
@@ -175,9 +178,9 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       catch (error) { if (error instanceof VoiceLeaseLostError) { blocked = true; options.stopRenderer(); } throw error; }
     },
     acceptTurn: (input: { id: string; text: string; source: { kind: 'provider'; epoch: number } | { kind: 'manual' } }) => serialize(async () => {
-      const { id, text, source } = boundedJson(input); identifier(id);
+      const { id, text, source } = boundedJson(input, budgets.textBytes * 6 + 8192); identifier(id);
       if (!source || (source.kind !== 'manual' && source.kind !== 'provider')) throw new VoiceAdmissionError('Input source required.');
-      if (source.kind === 'provider') integer(source.epoch, 1); if (typeof text !== 'string' || text.length > budgets.textBytes) throw new TypeError('Turn exceeds bounds.');
+      if (source.kind === 'provider') integer(source.epoch, 1); if (typeof text !== 'string' || new TextEncoder().encode(text).length > budgets.textBytes) throw new TypeError('Turn exceeds bounds.');
       return transact(s => {
         if (source.kind === 'provider' && source.epoch !== s.providerEpoch) throw new VoiceAdmissionError('Stale input provider epoch.');
         if (Object.hasOwn(s.acceptedTurns, id)) {

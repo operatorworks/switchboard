@@ -26,7 +26,7 @@ export class VoiceResampler {
 export function createBrowserVoiceClient(options: {
   port: Pick<MessagePort, 'postMessage' | 'addEventListener' | 'removeEventListener' | 'start'>;
   onAck(ack: BrowserPlayedAck): void; onCapture(samples: Int16Array, startSample: number, source: Omit<BrowserVoiceIdentity, 'generation'>): void;
-  onGap(reason: string): void; now(): number; deviceRate: number; inputRate: 16000 | 24000;
+  onGap(reason: string, range?: { mediaEpoch: number; startSample: number; endSample: number; domain: 'device-capture' }): void; now(): number; deviceRate: number; inputRate: 16000 | 24000;
   aecQualified: boolean;
 }) {
   let resampler = new VoiceResampler(options.deviceRate, options.inputRate);
@@ -64,6 +64,9 @@ export function createBrowserVoiceClient(options: {
       } } finally { options.port.postMessage({ kind: 'capture-consumed', samples: e.samples.length }); }
     } else if (e?.kind === 'attached') {
       if (attachment && e.mediaEpoch === attachment.mediaEpoch && e.renderRate !== options.deviceRate) { stop(); attachment = null; options.onGap('worklet-rate-mismatch'); }
+    } else if (e?.kind === 'capture-gap' && attachment && e.mediaEpoch === attachment.mediaEpoch) {
+      attachment = null; stop(); resampler = new VoiceResampler(options.deviceRate, options.inputRate);
+      options.onGap('capture-overflow-replace-media', { mediaEpoch: e.mediaEpoch, startSample: e.startSample, endSample: e.endSample, domain: 'device-capture' });
     } else if (e?.kind === 'gap') options.onGap('worklet-overflow');
   };
   options.port.addEventListener('message', listener as EventListener); options.port.start();

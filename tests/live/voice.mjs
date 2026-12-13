@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import WebSocket from 'ws';
+import { probe, fetchInputSpeech, realtimeEvidence } from './harness.mjs';
 import { createDeepgramCascade, deepgramUrls, createAuraSink, auraDocumentedLimits } from '../../dist/voice/deepgram/index.js';
 import { createRealtimeConnection } from '../../dist/voice/openai-realtime/index.js';
 import { createAgentDriver, createVoiceToolBridge, initialVoiceState } from '../../dist/voice/index.js';
@@ -13,75 +13,6 @@ const now = () => performance.now();
 const ms = n => Math.round(n);
 const capabilities = { incrementalText: 'token', effectVisibility: 'opaque', speechInterruptSafety: 'unsafe', evidence: 'fixture-qualified', restore: false, hostInteractions: false };
 const input = text => ({ operationId: 'live-op', text, signal: new AbortController().signal, recordIntent: async () => {}, onObservation() {}, onText() {} });
-
-// Only local codes and numeric metrics leave this harness. Never serialize errors,
-// frames, headers, socket objects, URLs, transcripts or provider error messages.
-async function probe(t, key, work) {
-  if (!process.env[key]) { t.skip(`${key} missing`); return; }
-  const sockets = [];
-  let failure = null;
-  let stage = 'connect';
-  const metrics = {};
-  const fail = code => { failure ??= code; };
-  const check = async predicate => {
-    const until = now() + 15000;
-    while (!predicate()) {
-      if (failure) throw new Error('live failure');
-      if (now() >= until) { fail('timeout'); throw new Error('live timeout'); }
-      await delay(10);
-    }
-    if (failure) throw new Error('live failure');
-  };
-  async function connect(url, authorization) {
-    const ws = new WebSocket(url, { headers: { Authorization: authorization }, handshakeTimeout: 10000, maxPayload: 2 ** 20 });
-    sockets.push(ws);
-    ws.on('message', (data, binary) => {
-      if (binary) return;
-      try {
-        const frame = JSON.parse(data.toString());
-        if (frame.type === 'error' || frame.type === 'Error') {
-          const code = frame.error?.code;
-          const known = ['model_not_found', 'invalid_api_key', 'insufficient_quota', 'invalid_request_error', 'unknown_parameter', 'invalid_value', 'unsupported_value'];
-          metrics.providerError = known.includes(code) ? code : 'other';
-          fail('provider-error');
-        }
-      } catch { fail('invalid-json'); }
-    });
-    ws.on('error', () => fail('socket-error'));
-    ws.on('unexpected-response', (_req, res) => { fail(`http-${res.statusCode}`); res.resume(); ws.terminate(); });
-    ws.on('close', code => { if (!ws.intentionalClose) { metrics.closeCode = code; fail('socket-closed'); } });
-    await check(() => ws.readyState === WebSocket.OPEN);
-    return ws;
-  }
-  function transport(ws) {
-    return { get bufferedAmount() { return ws.bufferedAmount; }, send(data) {
-      return new Promise((resolve, reject) => ws.send(data, error => error ? reject(new Error('send failed')) : resolve()));
-    }, close() { ws.intentionalClose = true; ws.close(); } };
-  }
-  // Catch callback failures locally: node:test must never print a provider payload
-  // embedded in an assertion or a WebSocket exception.
-  function receive(ws, handler) {
-    ws.on('message', (data, binary) => {
-      try {
-        const frame = binary ? new Uint8Array(data) : JSON.parse(data.toString());
-        if (!binary && (frame.type === 'error' || frame.type === 'Error')) { fail('provider-error'); return; }
-        Promise.resolve(handler(frame)).catch(() => fail('adapter-receive'));
-      } catch { fail('frame-receive'); }
-    });
-  }
-  const deadline = setTimeout(() => { fail('total-deadline'); for (const ws of sockets) { ws.intentionalClose = true; ws.terminate(); } }, 60000);
-  try {
-    await work({ connect, transport, receive, check, fail, metrics, stage: value => { stage = value; } });
-    if (failure) throw new Error('live failure');
-    console.log(JSON.stringify({ strategy: t.name, result: 'pass', ...metrics }));
-  } catch {
-    console.log(JSON.stringify({ strategy: t.name, result: 'fail', stage, reason: failure ?? 'assertion-or-adapter', ...metrics }));
-    throw new Error(`Live voice qualification failed at ${stage}; see redacted metrics.`);
-  } finally {
-    clearTimeout(deadline);
-    for (const ws of sockets) { ws.intentionalClose = true; ws.terminate(); }
-  }
-}
 
 test('cascade', { skip: !enabled, timeout: 65000 }, t => probe(t, 'DEEPGRAM_API_KEY', async h => {
   const urls = deepgramUrls({ mode: 'nova-3', voice: 'aura-2-thalia-en' });
@@ -141,16 +72,16 @@ test('cascade', { skip: !enabled, timeout: 65000 }, t => probe(t, 'DEEPGRAM_API_
   h.metrics.clearSent = clearSent; h.metrics.clearedObserved = cleared; h.metrics.retiredAudioFenced = true;
 }));
 
-test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, 'OPENAI_API_KEY', async h => {
+test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, ['OPENAI_API_KEY', 'DEEPGRAM_API_KEY'], async h => {
   // No automatic model fallback: rejected account/model is qualification evidence.
   const model = process.env.SWITCHBOARD_REALTIME_MODEL ?? 'gpt-realtime-2.1';
   assert(['gpt-realtime-2.1', 'gpt-realtime-2.1-mini'].includes(model)); h.metrics.model = model;
   const ws = await h.connect(`wss://api.openai.com/v1/realtime?model=${model}`, `Bearer ${process.env.OPENAI_API_KEY}`);
-  const store = createVoiceTestJournal(initialVoiceState({ sessionId: 'live', conversationId: 'live', principal: 'owner', scope: 'live', authorityRepo: 'host', ownerInstance: 'spark' }, 1, Date.now()));
-  let executions = 0; let toolAt; let resultAt; let resultAck; let firstAudio; let firstCaption; let chunks = 0; let captions = 0; let responseDone = 0; let updated = false;
+  const store = createVoiceTestJournal(initialVoiceState({ sessionId: 'live', conversationId: 'live', principal: 'owner', scope: 'live', authorityRepo: 'host', ownerInstance: 'probe' }, 1, Date.now()));
+  let executions = 0; let toolAt; let resultAt; let firstAudio; let firstCaption; let chunks = 0; let captions = 0; let responseDone = 0; let updated = false;
   const bridge = createVoiceToolBridge({ journal: store.journal, fence: 1, authorize: id => id === 'echo', wait: work => work,
     execute: async () => { executions++; return { status: 'completed', effect: 'complete', result: { answer: 'ready' } }; } });
-  const base = h.transport(ws);
+  const base = h.transport(ws); const evidence = realtimeEvidence();
   const r = createRealtimeConnection({ transport: { get bufferedAmount() { return base.bufferedAmount; }, close: base.close, send: async data => {
     const event = JSON.parse(data);
     if (event.type === 'session.update') {
@@ -158,7 +89,7 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, 'OPENAI_API_K
     }
     // Force one deterministic call, then prevent any second paid tool turn.
     if (event.type === 'response.create') event.response.tool_choice = event.response.metadata.origin === 'input' ? { type: 'function', name: 'run_agent' } : 'none';
-    await base.send(JSON.stringify(event));
+    evidence.sent(event); await base.send(JSON.stringify(event));
   } }, settings: { model, voice: 'marin', maxOutputTokens: 256 }, mode: 'relay', epoch: 1, journal: store.journal, fence: 1,
     clock: { now, utc: () => Date.now() }, maxAudioBytes: 1440000, admitInput: async () => 'accepted',
     onAudio: (_item, _index, pcm) => { firstAudio ??= now(); chunks++; r.drained(pcm.length); },
@@ -167,10 +98,11 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, 'OPENAI_API_K
     onTool: async call => { toolAt = now(); const op = await bridge.invoke(call); assert.equal(op.effect, 'complete'); await r.deliverFunctionOutput(call.callId, op.id, op.result); resultAt = now(); },
   });
   h.receive(ws, async frame => {
-    await r.receive(frame);
+    const arrivedAt = now();
+    await r.receive(frame); evidence.receive(frame, arrivedAt);
     if (frame.type === 'session.updated') updated = true;
     if (frame.type === 'input_audio_buffer.committed') { h.metrics.inputCommittedByVad = true; }
-    if ((frame.type === 'conversation.item.added' || frame.type === 'conversation.item.created') && frame.item?.type === 'function_call_output') { resultAck ??= now(); h.metrics.functionOutputAckEvent ??= frame.type; }
+    if ((frame.type === 'conversation.item.added' || frame.type === 'conversation.item.created') && frame.item?.type === 'function_call_output') { h.metrics.functionOutputAckEvent ??= frame.type; }
     if (frame.type === 'response.done') { assert.equal(frame.response.status, 'completed'); responseDone++; }
   });
   h.stage('session-update'); await r.connection.attach(); await h.check(() => updated);
@@ -180,12 +112,7 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, 'OPENAI_API_K
   // With server_vad enabled, the provider does not retain silence and rejects a
   // manual commit of an empty buffer, so feed short synthesized speech (Deepgram
   // Aura, in memory) plus trailing silence and let VAD commit the input turn.
-  if (!process.env.DEEPGRAM_API_KEY) { h.fail('deepgram-key-missing-for-realtime-input-speech'); throw new Error('live failure'); }
-  const tts = await fetch('https://api.deepgram.com/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=none', {
-    method: 'POST', headers: { Authorization: 'Token ' + process.env.DEEPGRAM_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: 'Please run the ready tool, then say ready.' }) });
-  if (!tts.ok) { h.fail('input-speech-tts-http-' + tts.status); throw new Error('live failure'); }
-  const speech = Buffer.concat([Buffer.from(await tts.arrayBuffer()), Buffer.alloc(24000 * 2 * 1.5)]);
+  const speech = Buffer.concat([await fetchInputSpeech(h.signal, process.env.DEEPGRAM_API_KEY), Buffer.alloc(24000 * 2 * 1.5)]);
   h.metrics.inputSpeechMs = ms(speech.length / 48);
   const start = now();
   const paced = now();
@@ -193,9 +120,9 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, 'OPENAI_API_K
     await r.connection.capture(new Uint8Array(speech.subarray(offset, Math.min(offset + 4800, speech.length))));
     await delay(Math.max(0, paced + Math.min(offset + 4800, speech.length) / 48 - now()));
   }
-  await h.check(() => responseDone === 2 && chunks > 0 && captions > 0 && !!resultAck);
+  await h.check(() => responseDone === 2 && chunks > 0 && captions > 0 && evidence.complete);
   assert.equal(executions, 1);
   h.metrics.firstAudioMs = ms(firstAudio - start); h.metrics.firstTranscriptMs = ms(firstCaption - start);
-  h.metrics.toolExecuteAndSendMs = ms(resultAt - toolAt); h.metrics.toolRoundTripMs = ms(resultAck - toolAt);
+  h.metrics.toolExecuteAndSendMs = ms(resultAt - toolAt); h.metrics.toolRoundTripMs = ms(evidence.acknowledgedAt - toolAt);
   h.metrics.audioChunks = chunks; h.metrics.toolExecutions = executions;
 }));

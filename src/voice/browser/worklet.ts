@@ -16,17 +16,17 @@ class SwitchboardVoiceProcessor extends AudioWorkletProcessor {
   private muted = false;
   private sinceAck = 0;
   private capturePending = 0;
-  private captureGap = false;
+  private captureSample = 0;
   private aecQualified = false;
   constructor() {
     super();
     this.port.onmessage = (e: MessageEvent) => {
       const m = e.data;
       if (m?.kind === 'detach') { this.attached = false; this.queue = []; this.queued = 0; this.stopped = true; }
-      else if (m?.kind === 'stop' && (!m.generation || (m.generation === this.generation && m.mediaEpoch === this.mediaEpoch))) { this.ack('stopped'); this.queue = []; this.queued = 0; this.position = 0; this.stopped = true; }
+      else if (m?.kind === 'stop' && !this.stopped && (!m.generation || (m.generation === this.generation && m.mediaEpoch === this.mediaEpoch))) { this.ack('stopped'); this.queue = []; this.queued = 0; this.position = 0; this.stopped = true; }
       else if (m?.kind === 'attach' && Number.isSafeInteger(m.identity?.mediaEpoch) && m.identity.mediaEpoch > this.mediaEpoch) {
         this.queue = []; this.queued = 0; this.position = 0; this.rendered = 0; this.finished = false;
-        this.attached = true; this.aecQualified = m.aecQualified === true;
+        this.attached = true; this.captureSample = 0; this.aecQualified = m.aecQualified === true;
         this.mediaEpoch = m.identity.mediaEpoch; this.generation = ''; this.stopped = true;
         this.port.postMessage({ kind: 'attached', mediaEpoch: this.mediaEpoch, renderRate: sampleRate });
       } else if (m?.kind === 'generation' && m.mediaEpoch === this.mediaEpoch && typeof m.generation === 'string' && m.generation !== this.generation) {
@@ -36,8 +36,8 @@ class SwitchboardVoiceProcessor extends AudioWorkletProcessor {
         if (!m.pcm.length || this.queue.length >= 256 || this.queued + m.pcm.length > sampleRate * 2) { this.port.postMessage({ kind: 'gap' }); this.ack('stopped'); this.queue = []; this.queued = 0; this.position = 0; this.stopped = true; }
         else { this.queue.push(m.pcm); this.queued += m.pcm.length; }
       } else if (m?.kind === 'capture-consumed' && Number.isSafeInteger(m.samples) && m.samples >= 0 && m.samples <= this.capturePending) {
-        this.capturePending -= m.samples; this.captureGap = false;
-      } else if (m?.kind === 'finish' && m.generation === this.generation && m.mediaEpoch === this.mediaEpoch) { this.finished = true; if (!this.queued) this.ack('drained'); }
+        this.capturePending -= m.samples;
+      } else if (m?.kind === 'finish' && !this.stopped && !this.finished && m.generation === this.generation && m.mediaEpoch === this.mediaEpoch) { this.finished = true; if (!this.queued) { this.ack('drained'); this.stopped = true; } }
       else if (m?.kind === 'mute') this.muted = m.value === true;
     };
   }
@@ -61,10 +61,14 @@ class SwitchboardVoiceProcessor extends AudioWorkletProcessor {
     }
     const capture = inputs[0]?.[0];
     if (capture && this.attached && !this.muted && (this.aecQualified || (this.queued === 0 && !renderedThisBlock))) {
+      const startSample = this.captureSample; this.captureSample += capture.length;
       if (this.capturePending + capture.length <= sampleRate / 2) {
         this.capturePending += capture.length;
         this.port.postMessage({ kind: 'capture', mediaEpoch: this.mediaEpoch, samples: capture.slice(), outputActive: this.queued > 0 });
-      } else if (!this.captureGap) { this.captureGap = true; this.port.postMessage({ kind: 'gap' }); }
+      } else {
+        this.attached = false;
+        this.port.postMessage({ kind: 'capture-gap', mediaEpoch: this.mediaEpoch, startSample, endSample: this.captureSample });
+      }
     }
     return true;
   }

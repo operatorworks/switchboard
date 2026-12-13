@@ -9,7 +9,7 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
   let tail: Promise<unknown> = Promise.resolve();
   function encode(events: VoiceEvent[], s: VoiceState): VoiceEnvelope[] {
     return events.map(e => ({ sequence: ++s.sequence, sourceKey: 'operatorworks.voice@1', runId: s.descriptor.sessionId,
-      event: { type: 'CUSTOM', name: e.kind, value: { namespace: 'operatorworks.voice', schema: 1, data: e.data } } }));
+      event: { type: 'CUSTOM', name: e.kind, value: { namespace: 'operatorworks.voice', schemaVersion: '1', publicPayload: e.data } } }));
   }
   function atomic<T>(fence: number, reduce: (s: VoiceState) => VoiceCommit<T>, ack = false): Promise<T> {
     const run = tail.then(() => {

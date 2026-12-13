@@ -4,7 +4,7 @@ export interface VoiceGrant extends Record<string, VoiceJson> {
   turn: string; responseRef: string; epoch: number; targets: string[];
   operation: string | null; payload: string | null; revoked: boolean;
 }
-export type VoiceResponseState = { phase: 'queued' | 'creating'; origin: 'input' | 'tool-result' | 'completion' }
+export type VoiceResponseState = { phase: 'queued' | 'creating' | 'preparation-failed'; origin: 'input' | 'tool-result' | 'completion' }
   | { responseId: string; status: string; origin: 'input' | 'tool-result' | 'completion' };
 export const responseKey = (epoch: number, ref: string) => `response:${epoch}:${ref}`;
 export const callKey = (epoch: number, id: string) => `call:${epoch}:${id}`;

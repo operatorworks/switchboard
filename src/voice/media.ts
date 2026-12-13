@@ -28,7 +28,7 @@ export function decodeVoiceFrame(bytes: Uint8Array, expected: Pick<VoiceFrameHea
   const header = boundedJson(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(prefix, prefix + length))) as VoiceFrameHeader, 2048);
   validate(header, bytes.length - prefix - length);
   for (const key of ['rate', 'direction', 'fence', 'mediaEpoch'] as const) if (header[key] !== expected[key]) throw new Error('Stale or unnegotiated voice frame.');
-  return { header, pcm: bytes.slice(prefix + length) };
+  return { header, pcm: new Uint8Array(bytes.subarray(prefix + length)) };
 }
 /** Explicit byte and time admission; the caller exposes a gap if admission fails. */
 export class AudioQueue {
@@ -41,7 +41,7 @@ export class AudioQueue {
     integer(bufferedAmount);
     if (!pcm.length || this.chunks.length >= 256 || pcm.length % 2 || this.bytes + pcm.length + bufferedAmount > this.maxBytes
       || (this.bytes + pcm.length + bufferedAmount) / 2 / this.rate * 1000 > this.maxMs) return false;
-    this.chunks.push(pcm.slice()); this.bytes += pcm.length; return true;
+    this.chunks.push(new Uint8Array(pcm)); this.bytes += pcm.length; return true;
   }
   shift(maxSamples = Number.MAX_SAFE_INTEGER): Uint8Array | undefined {
     integer(maxSamples, 1);

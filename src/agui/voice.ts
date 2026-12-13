@@ -35,6 +35,6 @@ export async function voiceConversationSnapshot(messages: MessagesSnapshotEvent[
 }
 export interface MultiplexedVoiceEvent { sequence: number; sourceKey: string; runId: string; event: Json; }
 export function voiceEnvelope(sequence: number, sourceKey: string, runId: string, event: Json): MultiplexedVoiceEvent {
-  integer(sequence, 1); identifier(sourceKey); identifier(runId);
+  integer(sequence, 1); identifier(sourceKey.replaceAll('@', '/')); identifier(runId);
   return boundedJson({ sequence, sourceKey, runId, event }, 1100000, 20010);
 }

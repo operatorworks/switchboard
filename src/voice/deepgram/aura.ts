@@ -86,7 +86,7 @@ export function createAuraSink(options: { transport: VoiceTransport; now(): numb
       if (!active || sourceEpoch !== epoch || !group || group.settled) return;
       if (frame instanceof Uint8Array) {
         if (frame.length % 2 || audioBytes + frame.length > options.limits.audioBytes) { options.onPressure('audio-overflow'); void clear().catch(() => {}); return; }
-        audioBytes += frame.length; options.onAudio(frame.slice(), { groupId: group.id, epoch });
+        audioBytes += frame.length; options.onAudio(new Uint8Array(frame), { groupId: group.id, epoch });
       } else if (frame.type === 'Flushed') {
         integer(frame.sequence_id!, 0); if (frame.sequence_id! <= lastSequence) return; const completed = processing.shift();
         if (!completed) throw new Error('Unmatched Aura processing boundary.');

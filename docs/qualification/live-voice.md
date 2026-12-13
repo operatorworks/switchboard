@@ -125,8 +125,9 @@ is empty. Manual commit does succeed mid-utterance while speech is buffered, and
 with `turn_detection: null` a silence commit succeeds. Speech streamed under
 server VAD is committed automatically after `speech_stopped`. The probe
 previously appended 200 ms of PCM silence and committed manually, which can
-never succeed under the adapter's VAD configuration. This is a probe defect, not
-an adapter defect; library code is unchanged. The probe now synthesizes the
+never succeed under the adapter's VAD configuration. This also exposed a
+capability mismatch: the adapter now advertises manual commit as unavailable
+with server VAD. The probe now synthesizes the
 fixed request with Deepgram Aura in memory (one short TTS request), streams it
 plus 1.5 s trailing silence through `capture` in 100 ms blocks, and lets server
 VAD commit the turn. The Realtime probe therefore now also needs

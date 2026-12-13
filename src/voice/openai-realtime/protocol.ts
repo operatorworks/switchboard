@@ -1,10 +1,12 @@
 import { boundedJson, identifier, integer } from '../validation.js';
-export interface RealtimeSettings { model: 'gpt-realtime-2.1' | 'gpt-realtime-2.1-mini'; voice: string; maxOutputTokens: number; }
+export interface RealtimeSettings { model: 'gpt-realtime-2.1' | 'gpt-realtime-2.1-mini'; voice: string; maxOutputTokens: number; transcriptionModel?: 'gpt-4o-mini-transcribe' | 'gpt-4o-transcribe'; }
 export function realtimeSessionUpdate(settings: RealtimeSettings) {
   if (!['gpt-realtime-2.1', 'gpt-realtime-2.1-mini'].includes(settings.model)) throw new TypeError('Explicit GA Realtime 2.1 model required.');
   identifier(settings.voice); integer(settings.maxOutputTokens, 1, 4096);
+  const transcriptionModel = settings.transcriptionModel ?? 'gpt-4o-mini-transcribe';
+  if (!['gpt-4o-mini-transcribe', 'gpt-4o-transcribe'].includes(transcriptionModel)) throw new TypeError('Unsupported input transcription model.');
   return { type: 'session.update', session: { type: 'realtime', model: settings.model, output_modalities: ['audio'], max_output_tokens: settings.maxOutputTokens,
-    audio: { input: { format: { type: 'audio/pcm', rate: 24000 }, turn_detection: { type: 'server_vad', create_response: false, interrupt_response: false } },
+    audio: { input: { transcription: { model: transcriptionModel }, format: { type: 'audio/pcm', rate: 24000 }, turn_detection: { type: 'server_vad', create_response: false, interrupt_response: false } },
       output: { format: { type: 'audio/pcm', rate: 24000 }, voice: settings.voice } },
     tools: [{ type: 'function', name: 'run_agent', description: 'Delegate only with a host-issued requestRef; references never grant authority.',
       parameters: { type: 'object', additionalProperties: false, required: ['requestRef', 'agentId', 'request'], properties: {
