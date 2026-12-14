@@ -1,19 +1,29 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { dirname, join } from 'node:path';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
-if (!existsSync(join(root, 'dist', 'index.js')) || !existsSync(join(root, 'dist', 'host', 'pi', 'route.js'))) {
-  execFileSync(process.execPath, [tsc, '-p', 'tsconfig.json'], { cwd: root, stdio: 'inherit' });
-  execFileSync(process.execPath, [tsc, '-p', 'adapters/pi-host/tsconfig.json'], { cwd: root, stdio: 'inherit' });
-}
-const { admitPiHostTransport } = await import('../dist/host/pi/route.js');
-const { isPiHostSystemEntry, validatePiHostSessionState } = await import('../dist/host/pi/contract.js');
+// The package suite rebuilds dist concurrently. Resolve the adapter and its library imports from source.
+const pi = new URL('../adapters/pi-host/src/', import.meta.url).href;
+const src = new URL('../src/', import.meta.url).href;
+const hook = registerHooks({ resolve(specifier, context, next) {
+  const parent = context.parentURL;
+  if (parent?.startsWith(pi) && specifier === '#switchboard') {
+    return next(new URL('index.ts', src).href, context);
+  }
+  if ((parent?.startsWith(pi) || parent?.startsWith(src)) && specifier.startsWith('.') && specifier.endsWith('.js')) {
+    return next(new URL(specifier.replace(/\.js$/, '.ts'), parent).href, context);
+  }
+  return next(specifier, context);
+}, load(url, context, next) {
+  if (!(url.startsWith(pi) || url.startsWith(src)) || !url.endsWith('.ts')) return next(url, context);
+  return { format: 'module', source: stripTypeScriptTypes(readFileSync(new URL(url), 'utf8'), { mode: 'transform', sourceUrl: url }),
+    shortCircuit: true };
+} });
+const { admitPiHostTransport } = await import('../adapters/pi-host/src/route.ts');
+const { isPiHostSystemEntry, validatePiHostSessionState } = await import('../adapters/pi-host/src/contract.ts');
+hook.deregister();
 
 const scope = { engine: 'pi', account: 'account-a', adapterInstanceId: 'adapter-a', sessionId: 'session-a' };
 const signal = () => new AbortController().signal;
