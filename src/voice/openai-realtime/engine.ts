@@ -167,7 +167,8 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
         if (event.safetyGeneration === undefined && !replay) { safety(); if (a.kind === 'clear') {
           const id = (a.input as { id: string }).id;
           const preparation = state.phase.kind === 'preparing' ? state.phase.attempt : state.phase.kind === 'interrupting' ? state.phase.interruption.preparation : null;
-          const response = state.engine.snapshot?.response ?? null;
+          const observed = state.engine.snapshot?.response ?? null;
+          const response = observed ? { ...observed, invoked: observed.invoked || state.phase.kind === 'creating' && state.phase.admission === 'admitted' || state.engine.writes.some(w => (w.frame as { type: string }).type === 'response.create' && w.status === 'invoked') } : null;
           state = { ...state, phase: { kind: 'interrupting', interruption: { id: id as import('./state.js').InterruptionId, plan: { kind: 'pending' }, response, preparation, truncates: [], finishRequested: false } } };
         } }
       }
@@ -177,7 +178,8 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       if (a.kind === 'promote' && state.engine.tools > 0) { engine({ promotions: [...state.engine.promotions, event] }); return finish(); }
       if (state.pending) { state = { ...state, backlog: [...state.backlog, { ...event, safetyGeneration: event.safetyGeneration ?? state.safetyGeneration }] }; return finish(); }
       const effectId = `transaction:${event.sequence}` as EffectId;
-      const request = { ...event, safetyGeneration: state.safetyGeneration, ...(state.engine.snapshot ? { expectedRevision: state.engine.snapshot.revision } : {}) };
+      const action = a.kind === 'clear' && state.phase.kind === 'interrupting' ? { ...a, input: { ...(a.input as object), invocationRef: state.phase.interruption.response?.response.ref ?? null, observedInvocation: state.phase.interruption.response?.invoked ?? false } } : a;
+      const request = { ...event, action, safetyGeneration: state.safetyGeneration, ...(state.engine.snapshot ? { expectedRevision: state.engine.snapshot.revision } : {}) };
       state = { ...state, pending: { effectId, safetyGeneration: state.safetyGeneration } }; engine({ transaction: request });
       armRequest(event.requestId);
       effects.push({ kind: 'Persist', authority: null, effectId, safetyGeneration: state.safetyGeneration, event: request }); return finish();
@@ -284,7 +286,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       if (event.outcome !== 'completed') {
         const refused = w.status !== 'invoked'; retain(w.requestId);
         effects.push({ kind: 'RunWork', requestId: w.requestId, generation: state.safetyGeneration, work: { kind: 'Request', action: { kind: 'write-failed', input: { id: w.operation, refused } } } });
-        settle(w.requestId, undefined, refused && interrupted() && !w.scope ? undefined : event.reason ?? 'Response requires host reconciliation.');
+        settle(w.requestId, undefined, refused && interrupted() && (w.frame as { type: string }).type === 'response.create' ? undefined : event.reason ?? 'Response requires host reconciliation.');
       } else settle(w.requestId);
       nextWriter(); return finish();
     }
@@ -306,7 +308,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       if (parked) return reduceEngine(state, { ...event, kind: 'WriterSettled', id: parked.id, outcome: 'refused', reason: 'Preparation context expired before invocation.' });
       const finishing = state.engine.finishes.some(f => f.requestId === event.requestId);
       if (!finishing) { safety(); state = { ...state, reconciliation: { kind: 'required', reason: 'request-timeout', responseRef: null, priorPhase: state.phase.kind } }; }
-      resolve(event.requestId, null, state.engine.requests[event.requestId]!.tolerant && !state.engine.finishes.some(f => f.requestId === event.requestId) ? undefined : 'Realtime request deadline exceeded.');
+      resolve(event.requestId, null, state.engine.requests[event.requestId]!.tolerant && !state.engine.finishes.some(f => f.requestId === event.requestId) ? undefined : finishing ? 'Interrupt evidence missing; recover with replaceRealtimeEpoch.' : 'Realtime request deadline exceeded.');
       const requests = { ...state.engine.requests }; const r = requests[event.requestId]!; delete requests[event.requestId];
       engine({ requests, writes: state.engine.writes.filter(w => w.requestId !== event.requestId), writer: state.engine.writes.some(w => w.id === state.engine.writer && w.requestId === event.requestId) ? null : state.engine.writer, media: [], finishes: state.engine.finishes.filter(f => f.requestId !== event.requestId) });
       state = { ...state, retainedBytes: state.retainedBytes - r.bytes, retainedCount: state.retainedCount - (r.bytes ? 1 : 0) };

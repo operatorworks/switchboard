@@ -9,7 +9,7 @@ import { freshRealtimeSnapshot, readRealtimeSnapshot } from './state.js';
 import type { ProviderDeadlineUtc } from '../clock.js';
 import type { ResponseRef } from './state.js';
 export function clientEventId(id: string): string { return `client-${createHash('sha256').update(id).digest('hex')}`; }
-interface ActionFields { item: string; decision: string; ref: string; success: boolean; id: string; admittedAt: ProviderDeadlineUtc; refused: boolean; index: number; ms: number; callId: string; operationId: string; result: VoiceJson; reason: string; outcome: string; responseId: string; taskRef: string; revision: number; text: string; narrate: boolean; audio: string; frame: VoiceJson; }
+interface ActionFields { invocationRef: string | null; observedInvocation: boolean; item: string; decision: string; ref: string; success: boolean; id: string; admittedAt: ProviderDeadlineUtc; refused: boolean; index: number; ms: number; callId: string; operationId: string; result: VoiceJson; reason: string; outcome: string; responseId: string; taskRef: string; revision: number; text: string; narrate: boolean; audio: string; frame: VoiceJson; }
 interface PendingCall { event: { response_id: string; call_id: string; status: string; name: string; arguments: string }; expiresAt: ProviderDeadlineUtc; incarnation: string; }
 import type { AdapterRequest, AdapterWork, DurableResult } from './engine-state.js';
 import type { RealtimeEvent } from './state.js';
@@ -60,7 +60,10 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
     work.push({ kind: 'FinishReady' }, { kind: 'Promotion' });
   };
   if (a.kind === 'initialize') {
-    const recovered = l.incarnation !== incarnation && l.current !== null;
+    // This is historical completion evidence, never a resumable preparation proof.
+    const suspended = l.waiting && (s.operations[responseKey(epoch, l.waiting.ref)]?.result as { preparationObserved?: boolean } | null)?.preparationObserved;
+    const recovered = l.incarnation !== incarnation && (l.current !== null || suspended);
+    if (recovered && !l.current && l.waiting) { l.current = l.waiting; l.waiting = null; }
     if (recovered) { l.phase = 'unknown'; l.deadline = null; work.push({ kind: 'Gap', reason: 'response-create-unknown' });
       const receipt = s.operations[responseKey(epoch, l.current!.ref)]; if (receipt && receipt.effect === 'unknown') receipt.status = 'outcome-unknown';
       for (const p of Object.values(s.operations)) if (p.id.startsWith('grant:')) { const g = grantOf(p); if (g?.epoch === epoch && g.operation === null) g.revoked = true; }
@@ -108,7 +111,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
           for (const p of Object.values(s.operations)) if (p.id.startsWith('grant:')) { const g = grantOf(p)!; if (g.responseRef === responseKey(epoch, x.ref) && g.operation === null) g.revoked = true; }
           l.phase = 'idle'; l.current = null; l.deadline = null; work.push({ kind: 'Fail', reason: 'Response preparation failed before provider write.' }, { kind: 'Gap', reason: 'response-prepare-failed' }); break;
         }
-        if (l.interrupting) { const p = s.operations[responseKey(epoch, x.ref)]!; p.effect = 'none'; p.result = { phase: 'queued', origin: l.current!.origin }; l.waiting = l.current; l.current = null; l.phase = 'idle'; break; }
+        if (l.interrupting) { const p = s.operations[responseKey(epoch, x.ref)]!; p.effect = 'none'; p.result = { phase: 'queued', origin: l.current!.origin, preparationObserved: true }; l.waiting = l.current; l.current = null; l.phase = 'idle'; break; }
         l.phase = 'creating'; l.deadline = null;
         const id = `create-attempt:${epoch}:${x.ref}:${snapshot.revision}`;
         s.operations[id] = op(id, { ref: x.ref, origin: l.current.origin });
@@ -124,7 +127,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         if (l.current && matching && l.phase !== 'active' && l.phase !== 'idle') {
           const p = s.operations[responseKey(epoch, l.current.ref)]!;
           if (x.refused) {
-            p.effect = 'none'; p.result = { phase: l.interrupting ? 'queued' : 'preparation-failed', origin: l.current.origin };
+            p.effect = 'none'; p.result = { phase: l.interrupting ? 'queued' : 'preparation-failed', origin: l.current.origin, preparationObserved: true };
             if (l.interrupting) l.waiting = l.current; else p.status = 'rejected';
             l.current = null; l.phase = 'idle'; l.deadline = null;
           } else { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
@@ -136,6 +139,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         const key = interruptKey(x.id); const prior = s.operations[key];
         if (prior) { value = (prior.result as unknown as InterruptEvidence).plan as unknown as VoiceJson; break; }
         if (Object.keys(s.operations).filter(id => id.startsWith('interrupt:')).length >= 256) throw new VoiceAdmissionError('Interrupt evidence budget exhausted; retire logical session.');
+        if (l.current?.ref === x.invocationRef && x.observedInvocation) l.invoked = true;
         const captured = captureInterruptPlan(s, epoch, x.id); const previous = l.plan;
         const targets = [...(previous?.targets ?? [])].map(t => ({ ...t, generationIds: [...t.generationIds] }));
         for (const t of captured.targets) {
@@ -164,7 +168,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
           const p = s.operations[responseKey(epoch, l.current.ref)]!;
           const attempt = createId();
           if (attempt && s.operations[attempt]) { s.operations[attempt]!.status = 'rejected'; s.operations[attempt]!.effect = 'none'; }
-          p.effect = 'none'; p.result = { phase: 'queued', origin: l.current.origin };
+          p.effect = 'none'; p.result = { phase: 'queued', origin: l.current.origin, preparationObserved: true };
           l.waiting = l.current; l.current = null; l.phase = 'idle'; l.deadline = null;
         }
         release();

@@ -16,7 +16,7 @@ export function reduceReplacement(current: VoiceState, fence: number, proof: Rep
   if (!old || old.epoch === proof.epoch) return { state: s, events: [], value: null };
   if (old.current) {
     const op = s.operations[`response:${old.epoch}:${old.current.ref}`];
-    if (op && !['completed', 'cancelled', 'failed', 'incomplete'].includes((op.result as { status?: string } | null)?.status ?? '')) op.status = 'outcome-unknown';
+    if (op && op.effect !== 'none' && !['completed', 'cancelled', 'failed', 'incomplete'].includes((op.result as { status?: string } | null)?.status ?? '')) op.status = 'outcome-unknown';
   }
   // Queued identities carry across; preparation proofs and live scopes never do.
   for (const op of Object.values(s.operations)) {
@@ -31,7 +31,8 @@ export function reduceReplacement(current: VoiceState, fence: number, proof: Rep
   revokeUnusedGrants(s, old.epoch);
   const retired = `epoch-retired:${old.epoch}`;
   s.operations[retired] = { id: retired, payload: canonical({ epoch: old.epoch }), status: 'accepted', effect: 'complete', delivery: 'unknown', result: { epoch: proof.epoch } };
-  const fresh = freshLane(proof.epoch, old.waiting); fresh.incarnation = old.incarnation;
+  const knownWaiting = old.current && s.operations[`response:${old.epoch}:${old.current.ref}`]?.effect === 'none' && (s.operations[`response:${old.epoch}:${old.current.ref}`]?.result as { preparationObserved?: boolean } | null)?.preparationObserved ? old.current : null;
+  const fresh = freshLane(proof.epoch, old.waiting ?? knownWaiting); fresh.incarnation = old.incarnation;
   s.providerState = snapshotOf(fresh, s);
   return { state: s, events: [{ kind: 'voice.provider.replaced', data: { epoch: proof.epoch } }], value: null };
 }

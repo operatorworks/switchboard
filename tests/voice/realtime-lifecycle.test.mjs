@@ -264,3 +264,41 @@ test('higher fence takeover advances epoch before replacement and refuses lost-o
   held.release(); await observed; assert.equal(creates(f).length, 0); assert.equal((await f.store.journal.read()).providerState.epoch, 2);
   await f.r.connection.close();
 });
+
+test('restart of completed preparation parked by clear requires reconciliation and new-epoch preparation', async () => {
+  const held = gate(); const entered = gate(); let bridge; let prepared = 0;
+  const f = makeRealtimeFixture({ prepareResponse: async (_turn, _ref, scope) => { await bridge.grant(grant(), scope); entered.release(); await held.promise; } });
+  bridge = bridgeFor(f); const pending = f.commit('input'); await entered.promise;
+  await f.r.connection.clear('stop'); held.release(); await pending;
+  const recovered = makeRealtimeFixture({ journal: f.store.journal, prepareResponse: async () => { assert.fail('restart cannot resume preparation'); } });
+  await assert.rejects(recovered.r.connection.attach()); assert.deepEqual(recovered.gaps, ['response-create-unknown']); assert.equal(creates(recovered).length, 0);
+  await f.store.journal.transact(1, state => { state.providerEpoch = 2; return { state, events: [], value: null }; });
+  await rt.replaceRealtimeEpoch(f.store.journal, 1, { epoch: 2, oldConversationRetired: true });
+  const next = makeRealtimeFixture({ journal: f.store.journal, epoch: 2, prepareResponse: async (_turn, _ref, scope) => { prepared++; await bridge.grant(grant('fresh', 2), scope); } });
+  await next.r.connection.attach(); await next.r.tick();
+  assert.equal(prepared, 1); assert.equal(creates(next).length, 1); assert.equal((await f.store.journal.read()).operations['grant:grant'].result.revoked, true);
+  await f.r.connection.close(); await recovered.r.connection.close(); await next.r.connection.close();
+});
+
+test('terminal tool permit rejects changed completed arguments before any native callback', async () => {
+  let called = 0; const f = await active({ onTool: async () => { called++; } });
+  const item = { type: 'function_call', call_id: 'call', name: 'run_agent', arguments: '{}', status: 'completed' };
+  await f.r.receive({ type: 'response.output_item.done', response_id: 'r', item });
+  await f.done('r', 'completed', [{ ...item, arguments: '{"changed":true}' }]);
+  const state = await f.store.journal.read(); assert.equal(state.operations['response:1:input'].result.status, 'completed');
+  assert.equal(state.operations['eligibility:1:call'].result.eligibility, 'unknown'); assert.equal(called, 0);
+  assert.equal(state.operations['call:1:call'].result.disposition, 'no-execution'); await f.r.connection.close();
+});
+
+test('clear and finish reentered from send retain synchronous create invocation before its journal notification', async () => {
+  let f; let clear; let finish; let finished = false; let creates = 0;
+  f = makeRealtimeFixture({ transport: { bufferedAmount: 0, close() {}, send(raw) {
+    if (JSON.parse(raw).type !== 'response.create') return;
+    creates++; clear = f.r.connection.clear('stop'); finish = f.r.connection.finishInterrupt('stop').then(() => { finished = true; });
+  } } });
+  await f.commit('input'); await clear; await flush();
+  assert.equal(finished, false); assert.equal((await f.store.journal.read()).providerState.response.invoked, true);
+  await f.created('input'); await f.done('r', 'cancelled'); await finish;
+  assert.equal(creates, 1); assert.equal((await f.store.journal.read()).providerState.interruptPlan, null);
+  await f.r.connection.close();
+});
