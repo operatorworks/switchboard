@@ -43,3 +43,62 @@ test('Realtime qualifies guard and current-state writer even without preparation
   missingState.store.journal.withFence = (fence, write) => original(fence, () => write());
   await assert.rejects(missingState.r.connection.attach(), /current-state/); assert.equal(missingState.sent.length, 0);
 });
+
+test('session connect shares its original host anchor with Realtime through wall correction and reconnect', async () => {
+  const { createVoiceSession } = await import('@operatorworks/switchboard/voice');
+  const { createRealtimeConnection, replaceRealtimeEpoch } = await import('@operatorworks/switchboard/voice/openai-realtime');
+  let wall = 1000; let elapsed = 0; let firstClock; let connects = 0; let adapter;
+  const clock = { utc: () => wall, now: () => elapsed };
+  const store = createVoiceTestJournal(initialVoiceState(descriptor, 1, hostTimestamp(wall)));
+  const session = createVoiceSession({ descriptor, fence: 1, journal: store.journal, clock, captureRate: 24000,
+    budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 },
+    aecQualified: true, stopRenderer() {}, reconcile: async () => true,
+    strategy: { kind: 'speech-to-speech', model: 'gpt-realtime-2.1', voice: 'marin', connect: async context => {
+      connects++; assert.equal(context.fence, 1); assert.equal(context.providerEpoch, connects);
+      if (firstClock) assert.equal(context.hostClock, firstClock); else firstClock = context.hostClock;
+      if (connects === 1) wall = 41000;
+      else await replaceRealtimeEpoch(store.journal, 1, { epoch: context.providerEpoch, oldConversationRetired: true });
+      adapter = createRealtimeConnection({ journal: store.journal, fence: context.fence, epoch: context.providerEpoch,
+        hostClock: context.hostClock, clock, transport: { bufferedAmount: 0, send() {}, close() {} },
+        settings: { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 256 }, mode: 'relay', maxAudioBytes: 1440000,
+        admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onGap() {}, onTool: async () => {}, stopRenderer() {} });
+      wall = 1000; return adapter.connection;
+    } } });
+  await session.open(); elapsed = 100;
+  await adapter.receive({ type: 'input_audio_buffer.committed', item_id: 'input' });
+  let current = await store.journal.read();
+  assert.equal(current.lastActivityAt, 1100); assert.equal(current.lastHostTime, 1100);
+  await session.transportLost(1); elapsed = 200; await session.resume('automatic');
+  current = await store.journal.read();
+  assert.equal(connects, 2); assert.equal(current.connection, 'ready'); assert.equal(current.lastHostTime, 1200);
+  await session.close();
+});
+
+test('Realtime retirement uses the shared host clock and expires late ACK retention', async () => {
+  const { createVoiceSession } = await import('@operatorworks/switchboard/voice');
+  const { createRealtimeConnection } = await import('@operatorworks/switchboard/voice/openai-realtime');
+  let wall = 1000; let elapsed = 0; let adapter;
+  const clock = { utc: () => wall, now: () => elapsed };
+  const store = createVoiceTestJournal(initialVoiceState(descriptor, 1, hostTimestamp(wall)));
+  const session = createVoiceSession({ descriptor, fence: 1, journal: store.journal, clock, captureRate: 24000,
+    budgets: { currency: 1, usage: 1000, journalBytes: 1000000, retentionMs: 60000, captureMs: 500, clientAudioMs: 2000, hostAudioMs: 30000, textBytes: 100000 },
+    aecQualified: true, stopRenderer() {}, reconcile: async () => true,
+    strategy: { kind: 'speech-to-speech', model: 'gpt-realtime-2.1', voice: 'marin', connect: async context => {
+      wall = 41000;
+      adapter = createRealtimeConnection({ journal: store.journal, fence: context.fence, epoch: context.providerEpoch,
+        hostClock: context.hostClock, clock, transport: { bufferedAmount: 0, send() {}, close() {} },
+        settings: { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 256 }, mode: 'relay', maxAudioBytes: 1440000,
+        admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onGap() {}, onTool: async () => {}, stopRenderer() {} });
+      wall = 1000; return adapter.connection;
+    } } });
+  await session.open();
+  const media = { rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, renderRate: 24000 };
+  await session.attachMedia(media);
+  await session.issuePlayback({ ...media, id: 'generation', issued: 24, offset: 0, status: 'playing', retiredAt: null, uncertain: false, providerItem: null, contentIndex: 0, providerRate: 24000, sourceSamples: 24 });
+  elapsed = 100; await adapter.connection.clear('stop'); await adapter.connection.finishInterrupt('stop');
+  assert.equal((await store.journal.read()).generations.generation.retiredAt, 1100);
+  elapsed = 30101;
+  await assert.rejects(session.played({ ...media, generation: 'generation', offset: 24, status: 'drained', evidence: 'sample-rendered', clockDomain: 'render', timestamp: elapsed }), /identity or range/);
+  assert.equal((await store.journal.read()).generations.generation.offset, 0);
+  await session.close();
+});
