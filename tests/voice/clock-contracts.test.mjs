@@ -1,7 +1,8 @@
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { regressionTest } from './fixtures/realtime-regression-register.mjs';
+const test = regressionTest(import.meta.url);
 const { createVoiceHostClock, hostTimestamp, initialVoiceState } = await import('@operatorworks/switchboard/voice');
 const { createVoiceTestJournal } = await import('@operatorworks/switchboard/testkit');
 const { makeRealtimeFixture } = await import('./fixtures/realtime.mjs');

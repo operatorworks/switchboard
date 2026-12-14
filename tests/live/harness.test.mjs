@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { regressionTest } from '../voice/fixtures/realtime-regression-register.mjs';
+const test = regressionTest(import.meta.url);
 import { probe, fetchInputSpeech, realtimeEvidence } from './harness.mjs';
 
 test('missing required credentials skip before invoking probe work', async () => {
@@ -72,4 +73,11 @@ test('input speech failures retain only local redacted reasons in probe reports'
     await assert.rejects(probe({ name: 'offline' }, ['SWITCHBOARD_TEST_KEY'], h => fetchInputSpeech(h.signal, 'synthetic', h.fail)));
     assert.equal(lines.at(-1).reason, 'input-speech-timeout');
   } finally { if (key === undefined) delete process.env.SWITCHBOARD_TEST_KEY; else process.env.SWITCHBOARD_TEST_KEY = key; }
+});
+
+test('live cascade passes a stable explicit interruption identity', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('./voice.mjs', import.meta.url), 'utf8');
+  const calls = [...source.matchAll(/cascade\.connection\.clear\(([^)]*)\)/g)];
+  assert.equal(calls.length, 1); assert.equal(calls[0][1], "'live-cascade-interrupt'");
 });

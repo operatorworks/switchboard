@@ -1,7 +1,8 @@
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { regressionTest } from './fixtures/realtime-regression-register.mjs';
+const test = regressionTest(import.meta.url);
 import { appendFileSync } from 'node:fs';
 import { EventSchema } from '@ag-ui/core/schemas';
 const { createVoiceProjection, voiceConversationSnapshot, voiceEnvelope, createAguiProjection } = await import('@operatorworks/switchboard/agui');

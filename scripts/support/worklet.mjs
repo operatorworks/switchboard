@@ -12,11 +12,12 @@ export function assertStandaloneWorklet(source) {
     using snapshot = api.updateSnapshot({ openProjects: [root + '/tsconfig.json'] });
     const program = snapshot.getProjects()[0].program;
     assert.equal(program.getSyntacticDiagnostics(file).length, 0, 'Invalid AudioWorklet JavaScript.');
+    const callee = node => node.kind === SyntaxKind.ParenthesizedExpression ? callee(node.expression) : node;
     const visit = node => {
       const dependency = node.kind === SyntaxKind.ImportDeclaration ||
         (node.kind === SyntaxKind.ExportDeclaration && node.moduleSpecifier) ||
         (node.kind === SyntaxKind.CallExpression && (node.expression.kind === SyntaxKind.ImportKeyword ||
-          (node.expression.kind === SyntaxKind.Identifier && node.expression.text === 'require')));
+          (callee(node.expression).kind === SyntaxKind.Identifier && callee(node.expression).text === 'require')));
       assert(!dependency, 'The AudioWorklet must load without module dependencies.');
       node.forEachChild(visit);
     };

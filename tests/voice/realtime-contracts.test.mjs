@@ -1,7 +1,8 @@
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { regressionTest } from './fixtures/realtime-regression-register.mjs';
+const test = regressionTest(import.meta.url);
 import { addPlayback } from './fixtures/tool.mjs';
 import { makeSessionFixture } from './fixtures/session.mjs';
 const api = await import('@operatorworks/switchboard/voice');

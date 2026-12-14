@@ -64,7 +64,7 @@ test('cascade', { skip: !enabled, timeout: 65000 }, t => probe(t, 'DEEPGRAM_API_
     await delay(200);
     // Barge-in while the deterministic agent is still active. Clear retires the
     // socket immediately; Cleared is recorded only if it arrives before retirement.
-    await cascade.connection.clear(); agentDone = true; return { kind: 'complete' };
+    await cascade.connection.clear('live-cascade-interrupt'); agentDone = true; return { kind: 'complete' };
   } });
   await cascade.speakAgent(driver, { ...input(turn.text), onText() { firstText ??= now(); } }, { generationId: 'reply', select: () => true, admitClause: async () => true });
   h.metrics.auraFirstByteMs = ms(firstAudio - firstText); h.metrics.audioChunks = chunks; h.metrics.audioBytes = bytes;

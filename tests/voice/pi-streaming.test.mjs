@@ -3,7 +3,8 @@ import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
-import test from 'node:test';
+import { regressionTest } from './fixtures/realtime-regression-register.mjs';
+const test = regressionTest(import.meta.url);
 const stub = new URL('./fixtures/pi-sdk.mjs', import.meta.url).href;
 const hook = registerHooks({ resolve(specifier, context, next) {
   if (specifier.startsWith('@earendil-works/')) return { url: stub, shortCircuit: true };

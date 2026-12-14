@@ -219,7 +219,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       if (same) {
         if (r.snapshot.reconciliation.kind === 'required') state = { ...state, reconciliation: r.snapshot.reconciliation };
         else if (request.action.kind === 'finish' && r.snapshot.interruptPlan === null || request.action.kind === 'reconcile' || request.action.kind === 'prepared' && !(request.action.input as { success: boolean }).success || r.snapshot.phase === 'active') state = { ...state, reconciliation: { kind: 'clear' } };
-        if (state.phase.kind === 'interrupting' && r.snapshot.interruptPlan === null && (request.action.kind === 'finish' || request.action.kind === 'provider' || request.action.kind === 'prepared' || request.action.kind === 'reconcile')) {
+        if (state.phase.kind === 'interrupting' && state.phase.interruption.plan.kind === 'confirmed' && r.snapshot.interruptPlan === null && (request.action.kind === 'finish' || request.action.kind === 'provider' || request.action.kind === 'prepared' || request.action.kind === 'reconcile')) {
           const attempt = state.phase.interruption.preparation;
           state = { ...state, reconciliation: r.snapshot.reconciliation, phase: attempt && state.engine.preparing.length ? { kind: 'preparing', attempt } : { kind: 'idle', waiting: r.snapshot.waiting } };
           engine({ writes: state.engine.writes.map(w => w.scope ? { ...w, generation: state.safetyGeneration } : w) }); nextWriter();

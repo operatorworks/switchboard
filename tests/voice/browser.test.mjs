@@ -3,7 +3,8 @@ import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import { readControlledWorklet } from './fixtures/source-loader.mjs';
 import vm from 'node:vm';
-import test from 'node:test';
+import { regressionTest } from './fixtures/realtime-regression-register.mjs';
+const test = regressionTest(import.meta.url);
 const { VoiceResampler, createBrowserVoiceClient } = await import('@operatorworks/switchboard/voice/browser');
 test('streaming resampler preserves input mapping across frame splits', () => {
   const input = Float32Array.from({ length: 960 }, (_, i) => Math.sin(i / 20));
