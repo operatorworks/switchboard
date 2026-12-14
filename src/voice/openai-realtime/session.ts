@@ -1,3 +1,4 @@
+import type { VoiceHostClock } from '../clock.js';
 import type { VoiceJson, VoiceJournal, VoiceProviderConnection, VoiceTransport, VoiceState, VoiceOperation, VoiceClock, VoicePreparationScope } from '../contracts.js';
 import { retirePlayback } from '../playback.js';
 import { responseKey as providerResponseKey, callKey, deliveryKey, revokeUnusedGrants, grantOf, setResponseStatus } from '../records.js';
@@ -23,7 +24,7 @@ function freshLane(epoch: number, waiting: ResponseRef | null = null): Lane {
 }
 export function createRealtimeConnection(options: {
   transport: VoiceTransport; settings: RealtimeSettings; mode: 'relay' | 'sideband'; epoch: number;
-  journal: VoiceJournal; fence: number; clock: VoiceClock; maxAudioBytes: number;
+  journal: VoiceJournal; fence: number; clock: VoiceClock; hostClock: VoiceHostClock; maxAudioBytes: number;
   /** Authorization policy only: admission and lane positions are committed by the library. */
   admitInput(itemId: string): Promise<'accepted' | 'overflow' | 'duplicate'>;
   onAudio(itemId: string, contentIndex: number, pcm: Uint8Array, responseId: string): void;
@@ -42,8 +43,7 @@ export function createRealtimeConnection(options: {
     if (!Number.isFinite(lastUtc)) throw new Error('Invalid host clock.');
     return lastUtc;
   };
-  const bootWall = options.clock.utc(); const bootMono = options.clock.now();
-  const hostNow = () => Math.max(options.clock.utc(), bootWall + Math.max(0, options.clock.now() - bootMono));
+  const hostNow = options.hostClock.now;
   let interruptRequests = 0;
   let retainedBytes = 0; let retainedCount = 0; let admissionBlocked = false;
   let audioBytes = 0; let fenced = true; let closed = false;
@@ -145,7 +145,7 @@ export function createRealtimeConnection(options: {
     if (!next) return;
     if (!next.prepared && next.origin === 'input' && options.prepareResponse) {
       let active = true; const expiresAt = options.clock.now() + 2000;
-      const scope: VoicePreparationScope = { responseRef: responseKey(next.ref), assertActive() {
+      const scope: VoicePreparationScope = { responseRef: responseKey(next.ref), attemptId: 'preparation', assertActive() {
         if (!active || closed || options.clock.now() >= expiresAt) throw new PreparationExpiredError('Response preparation expired.');
       } };
       try { await withVoiceDeadline(options.prepareResponse(next.ref, responseKey(next.ref), scope), 2000, (ms, cb) => (options.clock.schedule ?? scheduleVoiceTimer)(ms, () => { active = false; cb(); })); scope.assertActive(); }
@@ -204,7 +204,12 @@ export function createRealtimeConnection(options: {
   const connection: VoiceProviderConnection = {
     capabilities: { commitInput: no, cancel: yes, clear: yes, truncate: options.mode === 'relay' ? yes : no,
       reattach: options.mode === 'sideband' ? yes : no, playback: options.mode === 'relay' ? 'sample-rendered' : 'provider-buffer' },
-    attach: async () => { await update(() => ({ value: null })); await send(realtimeSessionUpdate(options.settings)); const current = lane(await options.journal.read()); fenced = current.phase !== 'active' || current.interrupting; },
+    attach: async () => {
+      if (typeof options.journal.transactGuarded !== 'function') throw new Error('Realtime requires guarded journal commits.');
+      await options.journal.withFence(options.fence, current => {
+        if (!current || current.fence !== options.fence || current.providerEpoch !== options.epoch) throw new Error('Realtime requires current-state fenced writer context.');
+      });
+      await update(() => ({ value: null })); await send(realtimeSessionUpdate(options.settings)); const current = lane(await options.journal.read()); fenced = current.phase !== 'active' || current.interrupting; },
     capture: async pcm => {
       if (options.mode !== 'relay' || pcm.length % 2 || pcm.length > 24000) throw new Error('Invalid relay capture.');
       await send({ type: 'input_audio_buffer.append', audio: Buffer.from(pcm).toString('base64') });
@@ -255,7 +260,7 @@ export function createRealtimeConnection(options: {
             if (l.interruptionId !== interruptionId || !l.interrupting) return { value: null };
             if (!truncationsComplete(s, l)) throw new Error('Truncation acknowledgement required.');
             const completed = l.interrupting;
-            if (completed) retirePlayback(s, utcNow(), l.interruptedGenerations);
+            if (completed) retirePlayback(s, hostNow(), l.interruptedGenerations);
             l.interruptedGenerations = []; l.interrupting = false;
             return { value: null, events: completed ? [{ kind: 'voice.playback', data: { speaking: s.speaking, listening: s.listening } }] : [] }; });
           try { await promote(); } catch (error) { if (!(error instanceof ReportedPromotionError)) throw error; }

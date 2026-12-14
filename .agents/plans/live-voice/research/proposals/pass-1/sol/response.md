@@ -223,7 +223,7 @@
    git diff --cached --name-only
    git diff --cached --check
    git diff --cached
-   git -c user.name="Matt Spurlin" -c user.email="mattsp1290@gmail.com" commit -m "Plan switchboard live voice"
+   git -c user.name="Matt Spurlin" -c user.email="<user>@gmail.com" commit -m "Plan switchboard live voice"
    git push origin HEAD:feat/live-voice
    ```
 

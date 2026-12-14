@@ -2,6 +2,7 @@ import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+const { createVoiceHostClock } = await import('@operatorworks/switchboard/voice');
 const { makeRealtimeFixture } = await import('./fixtures/realtime.mjs');
 const { createRealtimeConnection } = await import('@operatorworks/switchboard/voice/openai-realtime');
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -14,7 +15,7 @@ test('restart during preparation exposes a bounded unknown response', async () =
   const timer = timers(); const f = makeRealtimeFixture({ schedule: timer.schedule, prepareResponse: () => new Promise(() => {}) });
   const work = f.commit('a'); const failed = assert.rejects(work); await flush();
   let time = 60000;
-  const recovered = createRealtimeConnection({ transport: f.transport, settings, mode: 'relay', epoch: 1, journal: f.store.journal, fence: 1, clock: { now: () => time, utc: () => time }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onTool: async () => {}, onGap: gap => f.gaps.push(gap), stopRenderer() {} });
+  const recovered = createRealtimeConnection({ hostClock: createVoiceHostClock({ now: () => time, utc: () => time }), transport: f.transport, settings, mode: 'relay', epoch: 1, journal: f.store.journal, fence: 1, clock: { now: () => time, utc: () => time }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onTool: async () => {}, onGap: gap => f.gaps.push(gap), stopRenderer() {} });
   await recovered.tick(); assert(f.gaps.includes('response-create-unknown'));
   assert.equal((await f.store.journal.read()).providerState.phase, 'unknown');
   // Finish the abandoned callback's local deadline only after inspecting recovered state.

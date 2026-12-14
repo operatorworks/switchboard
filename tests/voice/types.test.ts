@@ -8,3 +8,29 @@ const worklet: URL = voiceWorkletUrl;
 const resampler = new VoiceResampler(48000, 16000);
 declare const options: VoiceSessionOptions;
 void [command, capabilities, settings, worklet, resampler, options];
+
+// These negative consumer fixtures must fail if the time brands collapse.
+/* oxlint-disable typescript/ban-ts-comment */
+import type { HostTimestamp, ProviderDeadlineUtc, ElapsedTimestamp, VoiceConnectContext, VoiceInterruptPlan, VoicePreparationScope, VoiceJournal } from '@operatorworks/switchboard/voice';
+import { retirePlayback, applyVoicePlayedAck } from '@operatorworks/switchboard/voice';
+declare const host: HostTimestamp;
+declare const provider: ProviderDeadlineUtc;
+declare const elapsed: ElapsedTimestamp;
+declare const state: Parameters<typeof retirePlayback>[0];
+declare const ack: Parameters<typeof applyVoicePlayedAck>[1];
+retirePlayback(state, host);
+// @ts-expect-error Provider UTC cannot retire shared host playback.
+retirePlayback(state, provider);
+// @ts-expect-error Process elapsed time cannot enter the shared ACK retention domain.
+applyVoicePlayedAck(state, ack, elapsed);
+// @ts-expect-error A number does not establish a checked host time domain.
+retirePlayback(state, 10);
+// @ts-expect-error Host timestamps cannot serve as provider deadlines.
+const badDeadline: ProviderDeadlineUtc = host;
+// @ts-expect-error Provider deadlines cannot serve as process elapsed timestamps.
+const badElapsed: ElapsedTimestamp = provider;
+declare const context: VoiceConnectContext;
+declare const plan: VoiceInterruptPlan;
+declare const scope: VoicePreparationScope;
+declare const journal: VoiceJournal;
+void [badDeadline, badElapsed, context.hostClock.now(), plan.retirementIds, scope.attemptId, journal.transactGuarded];

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSessionFixture } from './fixtures/session.mjs';
 import { voiceRenderer } from './fixtures/renderer.mjs';
+const { createVoiceHostClock } = await import('@operatorworks/switchboard/voice');
 const api = await import('@operatorworks/switchboard/voice');
 const kit = await import('@operatorworks/switchboard/testkit');
 const { createRealtimeConnection } = await import('@operatorworks/switchboard/voice/openai-realtime');
@@ -18,7 +19,7 @@ function gate() { let release; const promise = new Promise(r => { release = r; }
 function transport(onSend) { return { sent: [], bufferedAmount: 0, async send(data) { const e = typeof data === 'string' ? JSON.parse(data) : data; this.sent.push(e); await onSend?.(e); }, async close() {} }; }
 function realtime(extra = {}) {
   let time = 0; const store = kit.createVoiceTestJournal(api.initialVoiceState(descriptor, 1, 0)); const t = transport(); const gaps = []; const toolCalls = [];
-  const r = createRealtimeConnection({ transport: t, settings, mode: 'relay', epoch: 1, journal: store.journal, fence: 1,
+  const r = createRealtimeConnection({ hostClock: createVoiceHostClock({ now: () => time, utc: () => time }), transport: t, settings, mode: 'relay', epoch: 1, journal: store.journal, fence: 1,
     clock: { now: () => time, utc: () => time }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onGap: s => gaps.push(s), onTool: async c => toolCalls.push(c), stopRenderer() {}, ...extra });
   const commit = id => r.receive({ type: 'input_audio_buffer.committed', item_id: id });
   const created = (ref, id) => r.receive({ type: 'response.created', response: { id, metadata: { input_ref: ref } } });

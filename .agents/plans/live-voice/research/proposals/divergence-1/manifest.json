@@ -7,7 +7,7 @@
     "prompt_sha256": "f671d0adb758b1da81e7b9320e33323b5b230800333b54cf531a84cc3b92e90f",
     "reported_model": "claude-opus-5-5",
     "command": [
-      "/home/punk1290/.local/bin/claude",
+      "<home>/.local/bin/claude",
       "--safe-mode",
       "--print",
       "--model",

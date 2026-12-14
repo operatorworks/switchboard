@@ -1,7 +1,7 @@
 Improve this selected implementation design while preserving the user's outcome and constraints. Trace it as a coding agent would. Identify concrete corrections to ownership, interfaces, sequencing, compatibility, error/recovery, observability, verification. Prefer smaller coherent correction; another architecture only if evidence shows hard constraint failure. Do not implement, use tools, delegate, invoke skills or edit files. All evidence embedded; identify gaps rather than inventing facts. Map every explicit requirement to plan location and acceptance criterion, then give findings: priority (blocking/improvement), location, supporting evidence/gap, implementing-agent failure mode, proposed correction. Omit style-only preferences. If none, say No material findings. External handoffs: check ownership, demonstrated/prospective consumers, pin/adoption gates and consistent blocking. No external request filed/accepted.
 
 ## Verbatim request
-Run the $implementation-plan skill (installed in ~/.agents/skills/implementation-plan) for adding live voice chat support to this repo (switchboard).
+Run the $implementation-plan skill (installed in <home>/.agents/skills/implementation-plan) for adding live voice chat support to this repo (switchboard).
 
 Inputs (read first, all uncommitted reference files, do NOT commit them): .agents/research/live-voice.md (research doc, also its Sources section) and .agents/research/landr-live-voice-notes.md (reference design from the sibling Landr app).
 
@@ -9,7 +9,7 @@ Plan prerequisites, already answered by the owner (do not ask again): has_active
 
 The plan must cover: one provider-neutral VoiceSession interface supporting BOTH a cascaded pipeline (Deepgram STT + Aura TTS + any switchboard agent as the LLM) and speech-to-speech (OpenAI Realtime, gpt-realtime-2.1 family; GPT-Live evaluated as a later strategy); streaming TTS from partial LLM output; auto-reconnect/resume; echo and barge-in as a deliberate policy; played-audio acks so transcripts reflect what was heard; tool calls bridged to switchboard agents; AG-UI event mapping for openpane and crew; qualification/tests (deterministic synthetic-audio fixtures; no live credit-spending runs without explicit authorization); the owner open questions from the research doc turned into explicit assumptions or decision points.
 
-Output: write the plan files under .agents/plans/live-voice/ only, per the skill's layout. You are on branch feat/live-voice (off origin/main). Commit ONLY .agents/plans/live-voice/ (never .agents/research/) with author and committer Matt Spurlin <mattsp1290@gmail.com> (use git -c user.name='Matt Spurlin' -c user.email=mattsp1290@gmail.com commit), then git push -u origin feat/live-voice. Do NOT open a PR. Do not implement anything and do not touch source code. Do not use fable or astra models. Never print secrets. Do not run model inference locally.
+Output: write the plan files under .agents/plans/live-voice/ only, per the skill's layout. You are on branch feat/live-voice (off origin/main). Commit ONLY .agents/plans/live-voice/ (never .agents/research/) with author and committer Matt Spurlin <<user>@gmail.com> (use git -c user.name='Matt Spurlin' -c user.email=<user>@gmail.com commit), then git push -u origin feat/live-voice. Do NOT open a PR. Do not implement anything and do not touch source code. Do not use fable or astra models. Never print secrets. Do not run model inference locally.
 
 # Live voice planning evidence
 
@@ -17,7 +17,7 @@ Request: produce a repository-grounded numbered implementation plan for switchbo
 
 Owner-confirmed application context: has_active_users=false; backward_compatibility_required=false; feature_flags=not-appropriate (no flags). Breaking changes accepted, all consumers owned. No IaC expected; if introduced it must support Terraform AND Pulumi Go.
 
-Planning only: write only .agents/plans/live-voice/. Do not implement, edit source or references, open PRs, run local model inference, spend live provider credits, print secrets, use fable/astra, or authorize changes in consumer repositories. Owner authorized committing this plan only as Matt Spurlin <mattsp1290@gmail.com> and pushing feat/live-voice.
+Planning only: write only .agents/plans/live-voice/. Do not implement, edit source or references, open PRs, run local model inference, spend live provider credits, print secrets, use fable/astra, or authorize changes in consumer repositories. Owner authorized committing this plan only as Matt Spurlin <<user>@gmail.com> and pushing feat/live-voice.
 
 Repository HEAD: 55e04a1d255ce4d5acf6302a900f57e0bb718b70, branch feat/live-voice off origin/main. Initial tracked worktree clean; only the following untracked reference inputs. No applicable ancestor/repository AGENTS.md or contributor guidance found. No local issue tracker configuration found; use repository tracker discovery at execution rather than inventing IDs.
 

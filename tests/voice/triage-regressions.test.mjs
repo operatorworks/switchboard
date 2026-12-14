@@ -3,6 +3,7 @@ import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSessionFixture } from './fixtures/session.mjs';
+const { createVoiceHostClock } = await import('@operatorworks/switchboard/voice');
 const api = await import('@operatorworks/switchboard/voice');
 const kit = await import('@operatorworks/switchboard/testkit');
 const rt = await import('@operatorworks/switchboard/voice/openai-realtime');
@@ -15,7 +16,7 @@ function realtime(extra = {}) {
   const f = makeSessionFixture(api, kit); const sent = []; const gaps = []; let time = 1000;
   const transport = { bufferedAmount: 0, send: async raw => { sent.push(JSON.parse(raw)); }, close: async () => {} };
   const clock = { now: () => time, utc: () => time };
-  const r = rt.createRealtimeConnection({ transport, clock, journal: f.store.journal, fence: 1, epoch: 1, mode: 'relay', settings: { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 256 }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onTool: async () => {}, onGap: g => gaps.push(g), stopRenderer() {}, ...extra });
+  const r = rt.createRealtimeConnection({ hostClock: createVoiceHostClock(clock), transport, clock, journal: f.store.journal, fence: 1, epoch: 1, mode: 'relay', settings: { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 256 }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onTool: async () => {}, onGap: g => gaps.push(g), stopRenderer() {}, ...extra });
   return { ...f, r, sent, gaps, transport, advance: n => { time += n; }, commit: item_id => r.receive({ type: 'input_audio_buffer.committed', item_id }) };
 }
 test('documented versioned orchestration source wraps and replays the public CUSTOM payload', async () => {

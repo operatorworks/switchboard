@@ -6,7 +6,7 @@
   "prompt_sha256": "98a9cdfea68200b29137dd991ab8ce257e4bc8a8985106195a65127e957c1df6",
   "reported_model": "Grok 4.7 256K High",
   "command": [
-    "/home/punk1290/.local/share/cursor-agent/versions/2026.12.10-bbb5732/cursor-agent",
+    "<home>/.local/share/cursor-agent/versions/2026.12.10-bbb5732/cursor-agent",
     "--print",
     "--trust",
     "--mode",

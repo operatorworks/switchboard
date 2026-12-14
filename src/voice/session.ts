@@ -1,10 +1,12 @@
+import { createVoiceHostClock } from './clock.js';
+import type { HostTimestamp } from './clock.js';
 import type { MediaAttachment, PlayedAck, PlaybackGeneration, VoiceCommand, VoiceDescriptor, VoiceOperation, VoiceProviderConnection, VoiceSessionOptions, VoiceState, VoiceCommit } from './contracts.js';
 import { boundedJson, canonical, identifier, integer, VoiceAdmissionError, VoiceLeaseLostError } from './validation.js';
 import { voiceDefaults } from './contracts.js';
 import { retirePlayback, providerCutoff, deriveListening, refreshVoicePlayback } from './playback.js';
 import { withVoiceDeadline, voiceRecoveryDelay } from './recovery.js';
 
-export function initialVoiceState(descriptor: VoiceDescriptor, fence: number, now: number): VoiceState {
+export function initialVoiceState(descriptor: VoiceDescriptor, fence: number, now: HostTimestamp): VoiceState {
   for (const key of ['sessionId', 'conversationId', 'principal', 'scope', 'authorityRepo', 'ownerInstance'] as const) identifier(descriptor[key]);
   integer(fence, 1); integer(now);
   return { schema: 1, descriptor: boundedJson(descriptor), fence, version: 0, controlVersion: 0, sequence: 0,
@@ -16,12 +18,8 @@ export function initialVoiceState(descriptor: VoiceDescriptor, fence: number, no
 /** One local writer; cross-process ordering and durability are supplied by the qualified host journal. */
 export function createVoiceSession(options: VoiceSessionOptions) {
   const { journal, clock, fence } = options;
-  const bootWall = clock.utc(); const bootMono = clock.now(); integer(bootWall);
-  const utcNow = () => {
-    const time = Math.max(clock.utc(), bootWall + Math.max(0, clock.now() - bootMono));
-    if (!Number.isFinite(time)) throw new Error('Invalid host clock.');
-    return time;
-  };
+  const hostClock = createVoiceHostClock(clock);
+  const utcNow = hostClock.now;
   const descriptor = boundedJson(options.descriptor);
   const budgets = boundedJson(options.budgets); const aecQualified = options.aecQualified;
   const connectProvider = options.strategy.connect.bind(options.strategy);
@@ -63,7 +61,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       s.settings = settings; s.connection = 'opening'; if (s.reconnectExpiresAt !== null) s.reconnectAttempts++;
     });
     let expired = false;
-    const creating = journal.withFence(fence, connectProvider);
+    const creating = journal.withFence(fence, current => connectProvider({ hostClock, providerEpoch: current.providerEpoch, fence }));
     void creating.then(next => { if (expired) void next.close().catch(() => {}); }, () => {});
     let next: VoiceProviderConnection;
     try { next = await withVoiceDeadline(creating, 2000, clock.schedule); }

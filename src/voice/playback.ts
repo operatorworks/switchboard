@@ -1,7 +1,8 @@
+import type { HostTimestamp } from './clock.js';
 import type { PlaybackGeneration, PlayedAck, VoiceState, VoiceCommit } from './contracts.js';
 import { voiceDefaults } from './contracts.js';
 import { integer, identifier } from './validation.js';
-export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): PlaybackGeneration {
+export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: HostTimestamp): PlaybackGeneration {
   identifier(ack.generation); identifier(ack.rendererId); identifier(ack.clockDomain);
   integer(ack.offset); integer(ack.mediaEpoch, 1); integer(ack.rendererLease, 1); integer(ack.renderRate, 8000, 192000);
   if (!Number.isFinite(ack.timestamp) || ack.timestamp < 0 || ack.evidence !== 'sample-rendered'
@@ -21,7 +22,7 @@ export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: number): 
     status: g.status === 'playing' ? ack.status : g.status };
 
 }
-export function retirePlayback(state: VoiceState, now: number, generationIds?: readonly string[]): void {
+export function retirePlayback(state: VoiceState, now: HostTimestamp, generationIds?: readonly string[]): void {
   for (const g of Object.values(state.generations)) if (g.retiredAt === null && (!generationIds || generationIds.includes(g.id))) {
     g.missingTail = !g.uncertain && g.offset < g.issued; g.retiredAt = now; g.uncertain = g.offset < g.issued || g.uncertain;
   }
@@ -41,7 +42,7 @@ export function providerCutoff(g: PlaybackGeneration): number {
 }
 
 /** Pure ACK transaction shared by real host journals and controlled stores. */
-export function applyVoicePlayedAck(state: VoiceState, ack: PlayedAck, now: number): VoiceCommit<PlaybackGeneration> {
+export function applyVoicePlayedAck(state: VoiceState, ack: PlayedAck, now: HostTimestamp): VoiceCommit<PlaybackGeneration> {
   state.lastHostTime = Math.max(state.lastHostTime, now);
   const prior = state.generations[ack.generation];
   const previous = prior?.offset ?? 0;

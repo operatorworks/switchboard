@@ -120,7 +120,7 @@ A recoverable socket drop is a voice session fact. Interim STT is never a durabl
 
 Each unit is one reviewable switchboard change, tests green, no consumer repo edits, no live credits, no local model inference.
 
-1. **Plan commit** on `feat/live-voice` at `55e04a1d255ce4d5acf6302a900f57e0bb718b70`. Add only `.agents/plans/live-voice/`. Author and committer `Matt Spurlin <mattsp1290@gmail.com>` for that commit, without changing git config. Push `feat/live-voice`.
+1. **Plan commit** on `feat/live-voice` at `55e04a1d255ce4d5acf6302a900f57e0bb718b70`. Add only `.agents/plans/live-voice/`. Author and committer `Matt Spurlin <<user>@gmail.com>` for that commit, without changing git config. Push `feat/live-voice`.
 2. **Contracts and session shell.** States, capabilities, receipts, lease port, fake provider. Second lease rejected. Commands rejected when the capability is absent.
 3. **Wire header, media queues, ACK ledger, browser entry.** Fake clock. Overflow emits a gap. Browser import test fails if that entry or `wire.ts` imports `node:` or a native SDK. ACK monotonicity enforced against issued audio. `AudioContext` time and socket receipt are not ACKs.
 4. **Scheduler.** Suffixes from extending snapshots. A non-extending snapshot fences the generation and speaks only the replacement. Withhold fences, tool JSON, reasoning, and host-marked redactions. Flush budget is a pure function of an injected limit table.
@@ -180,7 +180,7 @@ Commands, grounded in current scripts, plus the one new script:
 - `npm run verify:package`
 - `npm run verify:agui`
 
-Do not run native-isolated, live-baseline, or codex-guarded qualification. Do not spend live credits. Plan commit excludes the two research files. Commit identity for the plan commit is Matt Spurlin `<mattsp1290@gmail.com>`.
+Do not run native-isolated, live-baseline, or codex-guarded qualification. Do not spend live credits. Plan commit excludes the two research files. Commit identity for the plan commit is Matt Spurlin `<<user>@gmail.com>`.
 
 ## Tradeoff, rejected alternative, uncertain fact
 

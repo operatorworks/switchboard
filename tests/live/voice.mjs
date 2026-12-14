@@ -1,3 +1,4 @@
+import { createVoiceHostClock } from '../../dist/voice/index.js';
 // Deliberately not *.test.mjs: npm test never runs paid provider calls.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -82,7 +83,7 @@ test('realtime', { skip: !enabled, timeout: 65000 }, t => probe(t, ['OPENAI_API_
   const bridge = createVoiceToolBridge({ journal: store.journal, fence: 1, authorize: id => id === 'echo', wait: work => work,
     execute: async () => { executions++; return { status: 'completed', effect: 'complete', result: { answer: 'ready' } }; } });
   const base = h.transport(ws); const evidence = realtimeEvidence();
-  const r = createRealtimeConnection({ transport: { get bufferedAmount() { return base.bufferedAmount; }, close: base.close, send: async data => {
+  const r = createRealtimeConnection({ hostClock: createVoiceHostClock({ now, utc: () => Date.now() }), transport: { get bufferedAmount() { return base.bufferedAmount; }, close: base.close, send: async data => {
     const event = JSON.parse(data);
     if (event.type === 'session.update') {
       event.session.instructions = 'For the first request call run_agent exactly once with requestRef live-grant, agentId echo, request ready. After the tool result, say only Ready.';

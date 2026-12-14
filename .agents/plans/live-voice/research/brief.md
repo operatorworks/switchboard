@@ -4,7 +4,7 @@ Request: produce a repository-grounded numbered implementation plan for switchbo
 
 Owner-confirmed application context: has_active_users=false; backward_compatibility_required=false; feature_flags=not-appropriate (no flags). Breaking changes accepted, all consumers owned. No IaC expected; if introduced it must support Terraform AND Pulumi Go.
 
-Planning only: write only .agents/plans/live-voice/. Do not implement, edit source or references, open PRs, run local model inference, spend live provider credits, print secrets, use fable/astra, or authorize changes in consumer repositories. Owner authorized committing this plan only as Matt Spurlin <mattsp1290@gmail.com> and pushing feat/live-voice.
+Planning only: write only .agents/plans/live-voice/. Do not implement, edit source or references, open PRs, run local model inference, spend live provider credits, print secrets, use fable/astra, or authorize changes in consumer repositories. Owner authorized committing this plan only as Matt Spurlin <<user>@gmail.com> and pushing feat/live-voice.
 
 Repository HEAD: 55e04a1d255ce4d5acf6302a900f57e0bb718b70, branch feat/live-voice off origin/main. Initial tracked worktree clean; only the following untracked reference inputs. No applicable ancestor/repository AGENTS.md or contributor guidance found. No local issue tracker configuration found; use repository tracker discovery at execution rather than inventing IDs.
 
@@ -29,7 +29,7 @@ Connected GitHub org:operatorworks switchboard search reproduced consumer eviden
 ## Supplied reference conclusions
 
 # Landr / rolelanding live voice interview design (reference)
-Source: github.com/mattsp1290/interviewprep (main fbd6fb1): docs/live-interview.md, apps/api/voice-protocol.md
+Source: github.com/<user>/interviewprep (main fbd6fb1): docs/live-interview.md, apps/api/voice-protocol.md
 
 UX: always-on mic after Start; Mute / Interrupt / Repeat / Finish. Live mode has NO spoken barge-in (speaker echo kept cutting replies); only the Interrupt button. Coding mode barges in on SpeechStarted. Live captions, transcript panel and interim speech preview over SSE. Measured: 8.6 s from Start to greeting, 6.3 s from final transcript to reply start; alert when p95 > 10 s.
 

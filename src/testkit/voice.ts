@@ -11,13 +11,14 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
     return events.map(e => ({ sequence: ++s.sequence, sourceKey: 'operatorworks.voice@1', runId: s.descriptor.sessionId,
       event: { type: 'CUSTOM', name: e.kind, value: { namespace: 'operatorworks.voice', schemaVersion: '1', publicPayload: e.data } } }));
   }
-  function atomic<T>(fence: number, reduce: (s: VoiceState) => VoiceCommit<T>, ack = false): Promise<T> {
+  function atomic<T>(fence: number, reduce: (s: VoiceState) => VoiceCommit<T>, ack = false, admit?: (current: Readonly<VoiceState>, candidate: Readonly<VoiceState>) => void): Promise<T> {
     const run = tail.then(() => {
       if (state.fence !== fence) throw new VoiceLeaseLostError('Stale host lease.');
       if (fault === 'before-commit' || (ack && fault === 'ack')) { fault = null; throw new Error('Injected store failure.'); }
       const commit = reduce(boundedJson(state, maxBytes));
       const encoded = encode(commit.events, commit.state);
       const next = boundedJson({ state: commit.state, envelopes: [...envelopes, ...encoded] }, maxBytes);
+      admit?.(boundedJson(state, maxBytes), next.state);
       state = next.state; envelopes = next.envelopes;
       if (fault === 'after-commit') { fault = null; throw new Error('Injected lost notification.'); }
       return boundedJson(commit.value === undefined ? null : commit.value, maxBytes) as T;
@@ -28,13 +29,14 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
     withFence: async (fence, write) => {
       const entry = tail.then(() => {
         if (state.fence !== fence) throw new VoiceLeaseLostError('Stale host lease.');
-        return { result: write() };
+        return { result: write(boundedJson(state, maxBytes)) };
       });
       tail = entry.then(() => {}, () => {});
       return (await entry).result;
     },
     read: async () => { await tail; return boundedJson(state, maxBytes); },
     transact: (fence, reduce) => atomic(fence, reduce),
+    transactGuarded: (fence, reduce, admit) => atomic(fence, reduce, false, admit),
     replay: async (after, limit) => {
       integer(after); integer(limit, 1, 1024); await tail;
       return boundedJson({ snapshot: snapshot && after < snapshot.sequence ? { schema: 1, sequence: snapshot.sequence, materialized: snapshot.materialized, playback: { ...snapshot.retiredEvidence, ...Object.fromEntries(Object.values(snapshot.generations).map(g => [g.id, { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain }])) } } : null,

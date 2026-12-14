@@ -2,6 +2,7 @@ import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+const { createVoiceHostClock } = await import('@operatorworks/switchboard/voice');
 const { createDeepgramCascade, createAuraSink, auraDocumentedLimits, createDeepgramStt } = await import('@operatorworks/switchboard/voice/deepgram');
 const { createRealtimeConnection, realtimeSessionUpdate, brokerRealtimeSdp, realtimeSidebandUrl } = await import('@operatorworks/switchboard/voice/openai-realtime');
 const { createAgentDriver, createVoiceToolBridge, initialVoiceState } = await import('@operatorworks/switchboard/voice');
@@ -49,7 +50,7 @@ test('Flux eager/interim causes no dispatch; duplicate confirmed boundary conver
 });
 test('Realtime committed audio admits without ASR; WS truncation maps 48000 Hz renderer to 1500 ms', async () => {
   const t = transport(); const j = store(); const calls = []; const gaps = [];
-  const r = createRealtimeConnection({ transport: t, settings, mode: 'relay', epoch: 1, journal: j.journal, fence: 1, clock: { now: () => 0, utc: () => 0 }, maxAudioBytes: 1440000,
+  const r = createRealtimeConnection({ hostClock: createVoiceHostClock({ now: () => 0, utc: () => 0 }), transport: t, settings, mode: 'relay', epoch: 1, journal: j.journal, fence: 1, clock: { now: () => 0, utc: () => 0 }, maxAudioBytes: 1440000,
     admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onGap: x => gaps.push(x), onTool: async x => calls.push(x), stopRenderer() {} });
   await r.connection.attach(); const update = t.sent[0]; assert.equal(update.session.audio.input.turn_detection.create_response, false);
   await r.receive({ type: 'input_audio_buffer.committed', item_id: 'input' }); assert.equal(t.sent.filter(e => e.type === 'response.create').length, 1); assert.equal(calls.length, 0);
@@ -61,7 +62,7 @@ test('Realtime committed audio admits without ASR; WS truncation maps 48000 Hz r
 });
 test('Realtime does not execute cancelled or eligibility-unknown calls', async () => {
   let time = 0; const calls = []; const gaps = []; const j = store();
-  const r = createRealtimeConnection({ transport: transport(), settings, mode: 'relay', epoch: 1, journal: j.journal, fence: 1, clock: { now: () => time, utc: () => time }, maxAudioBytes: 1440000,
+  const r = createRealtimeConnection({ hostClock: createVoiceHostClock({ now: () => time, utc: () => time }), transport: transport(), settings, mode: 'relay', epoch: 1, journal: j.journal, fence: 1, clock: { now: () => time, utc: () => time }, maxAudioBytes: 1440000,
     admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onGap: x => gaps.push(x), onTool: async x => calls.push(x), stopRenderer() {} });
   const event = { type: 'response.output_item.done', response_id: 'r', item: { type: 'function_call', call_id: 'c', name: 'run_agent', arguments: '{}' } };
   await r.receive(event); await r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled', output: [event.item] } }); assert.equal(calls.length, 0);
@@ -83,7 +84,7 @@ test('WebRTC brokerage and sideband use owned call IDs and weaker evidence', asy
   assert.equal((await brokerRealtimeSdp('v=0\r\nsynthetic', async () => ({ answer: 'v=0\r\nanswer', callId: 'call-synthetic' }))).callId, 'call-synthetic');
   assert.equal(realtimeSidebandUrl('call-synthetic'), 'wss://api.openai.com/v1/realtime?call_id=call-synthetic');
   assert.throws(() => realtimeSidebandUrl('wrong?api_key=secret'));
-  const r = createRealtimeConnection({ transport: transport(), settings, mode: 'sideband', epoch: 1, journal: store().journal, fence: 1, clock: { now: () => 0, utc: () => 0 }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onGap() {}, onTool: async () => {}, stopRenderer() {} });
+  const r = createRealtimeConnection({ hostClock: createVoiceHostClock({ now: () => 0, utc: () => 0 }), transport: transport(), settings, mode: 'sideband', epoch: 1, journal: store().journal, fence: 1, clock: { now: () => 0, utc: () => 0 }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onGap() {}, onTool: async () => {}, stopRenderer() {} });
   assert.equal(r.connection.capabilities.playback, 'provider-buffer'); await assert.rejects(r.connection.truncate('item', 0, 1));
   assert.throws(() => realtimeSessionUpdate({ ...settings, model: 'gpt-live' }));
 });

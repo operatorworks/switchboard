@@ -1,7 +1,7 @@
 Final focused constructive review. Do not implement, use tools, delegate, invoke skills or edit files. Exact request, verified evidence and all numbered selected-plan files follow. Map requirements briefly, then check remaining material correctness/executability. Focus: topology, Realtime admission, concurrent ACKs, recovery-safe tools, atomic journal projection, opaque effects, caption/source identity, long-task delivery, browser build/ACK owner, consumer pins, Aura Speak wire spelling, timer/overflow/half-duplex policy. Prefer smaller corrections. Return blocking/improvement findings with location, evidence, failure mode and correction. Explicitly say whether blockers remain. Keep response <=1400 words. No earlier reviews or winning-provider identity supplied.
 
 ## Verbatim request
-Run the $implementation-plan skill (installed in ~/.agents/skills/implementation-plan) for adding live voice chat support to this repo (switchboard).
+Run the $implementation-plan skill (installed in <home>/.agents/skills/implementation-plan) for adding live voice chat support to this repo (switchboard).
 
 Inputs (read first, all uncommitted reference files, do NOT commit them): .agents/research/live-voice.md (research doc, also its Sources section) and .agents/research/landr-live-voice-notes.md (reference design from the sibling Landr app).
 
@@ -9,7 +9,7 @@ Plan prerequisites, already answered by the owner (do not ask again): has_active
 
 The plan must cover: one provider-neutral VoiceSession interface supporting BOTH a cascaded pipeline (Deepgram STT + Aura TTS + any switchboard agent as the LLM) and speech-to-speech (OpenAI Realtime, gpt-realtime-2.1 family; GPT-Live evaluated as a later strategy); streaming TTS from partial LLM output; auto-reconnect/resume; echo and barge-in as a deliberate policy; played-audio acks so transcripts reflect what was heard; tool calls bridged to switchboard agents; AG-UI event mapping for openpane and crew; qualification/tests (deterministic synthetic-audio fixtures; no live credit-spending runs without explicit authorization); the owner open questions from the research doc turned into explicit assumptions or decision points.
 
-Output: write the plan files under .agents/plans/live-voice/ only, per the skill's layout. You are on branch feat/live-voice (off origin/main). Commit ONLY .agents/plans/live-voice/ (never .agents/research/) with author and committer Matt Spurlin <mattsp1290@gmail.com> (use git -c user.name='Matt Spurlin' -c user.email=mattsp1290@gmail.com commit), then git push -u origin feat/live-voice. Do NOT open a PR. Do not implement anything and do not touch source code. Do not use fable or astra models. Never print secrets. Do not run model inference locally.
+Output: write the plan files under .agents/plans/live-voice/ only, per the skill's layout. You are on branch feat/live-voice (off origin/main). Commit ONLY .agents/plans/live-voice/ (never .agents/research/) with author and committer Matt Spurlin <<user>@gmail.com> (use git -c user.name='Matt Spurlin' -c user.email=<user>@gmail.com commit), then git push -u origin feat/live-voice. Do NOT open a PR. Do not implement anything and do not touch source code. Do not use fable or astra models. Never print secrets. Do not run model inference locally.
 
 ## Verified evidence (curated for focused follow-up)
 Repository HEAD 55e04a1d255ce4d5acf6302a900f57e0bb718b70; source unchanged. Research input hashes and inventory remain in brief.md. No applicable repo/ancestor AGENTS instructions found. Source excerpts in first review packet were verified again, facts unchanged. This packet curates the same source facts to fit the 96KiB CLI bound; all numbered plan text remains complete.
@@ -520,11 +520,11 @@ Current authorization covers this plan commit/push only. Never use fable/astra o
 git add -f -- .agents/plans/live-voice/
 git diff --cached --name-only
 git diff --cached --check
-git -c user.name='Matt Spurlin' -c user.email=mattsp1290@gmail.com commit -m 'Plan live voice chat support'
+git -c user.name='Matt Spurlin' -c user.email=<user>@gmail.com commit -m 'Plan live voice chat support'
 git show -s --format=fuller HEAD
 git diff-tree --no-commit-id --name-only -r HEAD
 git push -u origin feat/live-voice
 git ls-remote origin refs/heads/feat/live-voice
 ```
 
-Review staged content before committing. Both author and committer must be Matt Spurlin <mattsp1290@gmail.com>; no environment identity override may replace them. Confirm remote branch equals the plan commit, references remain untracked/unchanged and no PR exists from this action. These commands do not authorize implementation/package publication or external consumer changes.
+Review staged content before committing. Both author and committer must be Matt Spurlin <<user>@gmail.com>; no environment identity override may replace them. Confirm remote branch equals the plan commit, references remain untracked/unchanged and no PR exists from this action. These commands do not authorize implementation/package publication or external consumer changes.

@@ -18,3 +18,6 @@ export { applyVoicePlayedAck } from './playback.js';
 export { VoiceAdmissionError, VoiceLeaseLostError } from './validation.js';
 export { scheduleVoiceTimer, withVoiceDeadline } from './recovery.js';
 export type { VoiceScheduler } from './recovery.js';
+
+export { createVoiceHostClock, hostTimestamp } from './clock.js';
+export type { HostTimestamp, ProviderDeadlineUtc, ElapsedTimestamp, DurationMs, VoiceHostClock } from './clock.js';

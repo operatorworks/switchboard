@@ -1,9 +1,10 @@
+import type { VoiceToolEligibility } from './authority.js';
 import type { VoiceJournal, VoiceJson, VoiceOperation, VoicePreparationScope } from './contracts.js';
 import { grantOf, activeResponseId, responseKey, callKey, callWasClosed, revokeUnusedGrants } from './records.js';
 import type { VoiceGrant } from './records.js';
 import { boundedJson, canonical, identifier, integer } from './validation.js';
 export interface AgentDelegation { requestRef: string; agentId: string; request: string; operationRef?: string; }
-export interface EligibleVoiceCall { epoch: number; responseId: string; callId: string; name: 'run_agent'; status: 'completed'; arguments: string; }
+export interface EligibleVoiceCall { epoch: number; responseId: string; callId: string; name: 'run_agent'; status: 'completed'; arguments: string; eligibility?: VoiceToolEligibility; }
 
 export type VoiceTaskOutcome = { status: 'completed'; effect: 'complete'; result: VoiceJson } | { status: 'pending' | 'failed'; effect: 'unknown' | 'none'; result: VoiceJson };
 /** Durable grants and operations live in the same host transaction domain as turn admission. */

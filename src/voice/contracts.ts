@@ -1,3 +1,5 @@
+export type { VoiceToolEligibility } from './authority.js';
+import type { HostTimestamp, VoiceHostClock } from './clock.js';
 /** Provider-independent, host-owned live voice contracts. No credentials belong in these values. */
 export type VoiceJson = null | boolean | number | string | VoiceJson[] | { [key: string]: VoiceJson };
 export type Evidence = 'documented' | 'fixture-qualified' | 'device-qualified' | 'live-provider-qualified';
@@ -9,7 +11,7 @@ export interface VoiceCapabilities {
 }
 export interface VoiceClock { now(): number; utc(): number; schedule?: import('./recovery.js').VoiceScheduler; }
 /** Valid only during the bounded prepareResponse callback. */
-export interface VoicePreparationScope { readonly responseRef: string; assertActive(): void; }
+export interface VoicePreparationScope { readonly responseRef: string; readonly attemptId: string; assertActive(): void; }
 export interface VoiceTransport {
   readonly bufferedAmount: number;
   /** Admit the write synchronously; a returned promise reports completion only. Never queue admission. */
@@ -22,12 +24,18 @@ export interface VoiceProviderConnection {
   capture(pcm: Uint8Array): Promise<void>;
   commitInput(): Promise<void>;
   cancel(): Promise<void>;
-  clear(interruptionId: string): Promise<void>;
+  clear(interruptionId: string): Promise<VoiceInterruptPlan | void>;
   /** Release response promotion only after clear/truncate evidence is reconciled. */
   finishInterrupt?(interruptionId: string): Promise<void>;
   truncate(item: string, contentIndex: number, milliseconds: number): Promise<void>;
   close(): Promise<void>;
 }
+export interface VoiceInterruptPlan {
+  readonly interruptionId: string; readonly providerEpoch: number;
+  readonly retirementIds: readonly string[];
+  readonly targets: readonly { readonly generationIds: readonly string[]; readonly item: string; readonly contentIndex: number }[];
+}
+export interface VoiceConnectContext { readonly hostClock: VoiceHostClock; readonly providerEpoch: number; readonly fence: number; }
 export interface SpeechClause { messageId: string; revision: number; start: number; end: number; text: string; }
 export type SpeechPressure = 'accepted' | 'throttled' | 'omitted';
 export interface SpeechSink {
@@ -94,10 +102,14 @@ export interface VoiceJournal {
   /** Invoke write once under the live lease check, serialized with ownership changes.
    * Never retry it. Release the journal lock after invocation, before awaiting its result.
    * The writer must admit transport writes synchronously under this fence. */
-  withFence<T>(fence: number, write: () => T | Promise<T>): Promise<T>;
+  withFence<T>(fence: number, write: (current: Readonly<VoiceState>) => T | Promise<T>): Promise<T>;
   transact<T>(fence: number, reduce: (current: VoiceState) => VoiceCommit<T>): Promise<T>;
+  /** Pure retries; admit runs once, synchronously, immediately before atomic commit.
+   * A thrown admission error discards both candidate state and envelopes. */
+  transactGuarded?<T>(fence: number, reduce: (current: VoiceState) => VoiceCommit<T>,
+    admit: (current: Readonly<VoiceState>, candidate: Readonly<VoiceState>) => void): Promise<T>;
   replay(after: number, limit: number): Promise<{ snapshot: VoiceReplaySnapshot | null; envelopes: VoiceEnvelope[] }>;
-  mergePlayedAck(fence: number, ack: PlayedAck, now: number): Promise<PlaybackGeneration>;
+  mergePlayedAck(fence: number, ack: PlayedAck, now: HostTimestamp): Promise<PlaybackGeneration>;
 }
 export interface VoiceCaptureSource { fence: number; rendererId: string; rendererLease: number; mediaEpoch: number; }
 export interface VoiceControl { operationId: string; fence: number; version: number; }
@@ -110,7 +122,7 @@ export type VoiceCommand = VoiceControl & (
 );
 export interface VoiceStrategy {
   kind: 'cascade' | 'speech-to-speech'; model: string; voice: string;
-  connect(): Promise<VoiceProviderConnection>;
+  connect(context: VoiceConnectContext): Promise<VoiceProviderConnection>;
 }
 export interface VoiceSessionOptions {
   descriptor: VoiceDescriptor; fence: number; journal: VoiceJournal; strategy: VoiceStrategy;
