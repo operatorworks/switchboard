@@ -50,7 +50,7 @@ test('historical shared policy, typed ledger, fresh lane and public source bound
     assert.match(readFileSync(new URL('docs/architecture/boundaries.md', sourceRoot), 'utf8'), /voiceConversationSnapshot/);
   } else {
     const entry = import.meta.resolve('@operatorworks/switchboard/voice');
-    assert.match(readFileSync(new URL('../../../docs/architecture/boundaries.md', entry), 'utf8'), /voiceConversationSnapshot/);
+    assert.match(readFileSync(new URL('../../docs/architecture/boundaries.md', entry), 'utf8'), /voiceConversationSnapshot/);
   }
 });
 

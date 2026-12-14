@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { VoiceInterruptPlan, VoiceJson, VoiceOperation, VoiceState } from '../contracts.js';
 import { addProviderDuration, durationMs, latestHostTimestamp, hostTimestamp, providerReached } from '../clock.js';
 import { canonical, VoiceAdmissionError } from '../validation.js';
@@ -8,7 +7,15 @@ import { captureInterruptPlan } from './interrupt-plan.js';
 import { freshRealtimeSnapshot, readRealtimeSnapshot } from './state.js';
 import type { ProviderDeadlineUtc } from '../clock.js';
 import type { ResponseRef } from './state.js';
-export function clientEventId(id: string): string { return `client-${createHash('sha256').update(id).digest('hex')}`; }
+/** A portable correlation label, never a security credential. Admission checks
+ * collisions against the durable operation ledger before any physical write. */
+export function clientEventId(id: string): string {
+  const lanes = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  for (let i = 0; i < id.length; i++) for (let lane = 0; lane < lanes.length; lane++) {
+    lanes[lane] = Math.imul(lanes[lane]! ^ id.charCodeAt(i), 0x01000193 + lane * 2) >>> 0;
+  }
+  return `client-${lanes.map(value => value.toString(16).padStart(8, '0')).join('')}`;
+}
 interface ActionFields { invocationRef: string | null; observedInvocation: boolean; item: string; decision: string; ref: string; success: boolean; id: string; admittedAt: ProviderDeadlineUtc; refused: boolean; index: number; ms: number; callId: string; operationId: string; result: VoiceJson; reason: string; outcome: string; responseId: string; taskRef: string; revision: number; text: string; narrate: boolean; audio: string; frame: VoiceJson; }
 interface PendingCall { event: { response_id: string; call_id: string; status: string; name: string; arguments: string }; expiresAt: ProviderDeadlineUtc; incarnation: string; }
 import type { AdapterRequest, AdapterWork, DurableResult } from './engine-state.js';
@@ -33,6 +40,8 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   const send = (id: string, payload: VoiceJson, frame: VoiceJson, positive = false) => {
     const prior = s.operations[id];
     if (prior) { if (prior.payload !== canonical(payload)) throw new VoiceAdmissionError('Provider operation changed.'); return; }
+    const eventId = clientEventId(id);
+    if (Object.keys(s.operations).some(key => key !== id && clientEventId(key) === eventId)) throw new VoiceAdmissionError('Client correlation identity collision; retire logical session.');
     s.operations[id] = op(id, payload); work.push({ kind: 'Write', id, frame: { ...(frame as object), event_id: clientEventId(id) }, positive });
   };
   const ack = (id: string, result: VoiceJson) => { const p = s.operations[id]; if (p) { p.status = 'accepted'; p.effect = 'complete'; p.delivery = 'delivered'; p.result = result; } };
