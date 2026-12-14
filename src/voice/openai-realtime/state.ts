@@ -48,7 +48,7 @@ export type RealtimeEvent = EventIdentity & (
   | { readonly kind: 'PolicySettled'; readonly requestId: string; readonly itemId: string; readonly decision: 'accepted' | 'overflow' | 'duplicate' | 'failed' }
   | { readonly kind: 'Drained'; readonly bytes: number }
   | { readonly kind: 'JournalCommitted'; readonly requestId: string; readonly effectId: EffectId; readonly safetyGeneration: number; readonly current: VoiceState; readonly value: VoiceJson }
-  | { readonly kind: 'JournalFailed'; readonly requestId: string; readonly effectId: EffectId; readonly reason: 'admission-refused' | 'lease-lost' | 'storage' | 'notification-lost' }
+  | { readonly kind: 'JournalFailed'; readonly requestId: string; readonly error: unknown; readonly effectId: EffectId; readonly reason: 'admission-refused' | 'lease-lost' | 'storage' | 'notification-lost' }
   | { readonly kind: 'PreparationSettled'; readonly requestId: string; readonly attemptId: AttemptId; readonly outcome: 'succeeded' | 'failed' }
   | { readonly kind: 'TimerExpired'; readonly id: string; readonly effectId: EffectId | null; readonly attemptId: AttemptId | null }
   | { readonly kind: 'PreparationCompleted'; readonly object: object }
@@ -64,15 +64,16 @@ export type RealtimeEvent = EventIdentity & (
   | { readonly kind: 'InvalidInput'; readonly reason: string }
 );
 export type RealtimeEffect =
-  | { readonly kind: 'Persist'; readonly effectId: EffectId; readonly safetyGeneration: number; readonly event: RealtimeEvent }
+  | { readonly kind: 'Persist'; readonly authority: Pick<CapabilityRegistration, 'binding' | 'responseRef'> | null; readonly effectId: EffectId; readonly safetyGeneration: number; readonly event: RealtimeEvent }
   | { readonly kind: 'Send'; readonly effectId: EffectId; readonly frame: VoiceJson }
   | { readonly kind: 'Prepare'; readonly attempt: PreparationAttempt }
   | { readonly kind: 'Publish'; readonly effectId: EffectId; readonly responseId: string; readonly value: VoiceJson }
   | { readonly kind: 'Timer'; readonly id: string; readonly deadline: ElapsedTimestamp }
   | { readonly kind: 'StopRenderer' | 'CloseTransport' }
+  | { readonly kind: 'AuthorityFault'; readonly reason: 'storage' | 'lease-lost' }
   | { readonly kind: 'Gap'; readonly reason: string }
   | { readonly kind: 'Resolve'; readonly requestId: string; readonly value: VoiceJson }
-  | { readonly kind: 'Reject'; readonly requestId: string; readonly reason: string };
+  | { readonly kind: 'Reject'; readonly requestId: string; readonly reason: string; readonly error?: unknown };
 export interface RealtimeState {
   readonly phase: LanePhase; readonly reconciliation: Reconciliation; readonly safetyGeneration: number;
   readonly epoch: number; readonly fence: number; readonly incarnation: string;

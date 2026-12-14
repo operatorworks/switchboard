@@ -138,3 +138,55 @@ test('native callback admission-shaped failures remain unknown after physical en
   await ready(f, bridge); await completeTool(f.r, call);
   assert.equal(executed, 1); assert.equal(result.status, 'outcome-unknown'); assert.equal(result.effect, 'unknown');
 });
+
+test('native rethrow of an earlier capability refusal cannot claim no-effect after invocation', async () => {
+  let bridge; let result; let earlierRefusal; let executed = 0;
+  const f = makeRealtimeFixture({ onTool: async input => {
+    try { await bridge.invoke({ ...input, eligibility: clone(input.eligibility) }); } catch (error) { earlierRefusal = error; }
+    assert(earlierRefusal instanceof VoiceAdmissionError);
+    result = await bridge.invoke(input);
+  } });
+  bridge = bridgeFor(f.store.journal, async () => { executed++; throw earlierRefusal; });
+  await ready(f, bridge); await completeTool(f.r, call);
+  assert.equal(executed, 1); assert.equal(result.status, 'outcome-unknown'); assert.equal(result.effect, 'unknown');
+});
+
+test('typed scoped submissions launch after the stack and release the ordered slot after refusal', async () => {
+  let bridge; let scopeSeen; let reductionCalls = 0; let firstEntered;
+  const entered = new Promise(resolve => { firstEntered = resolve; }); const held = hold();
+  const f = makeRealtimeFixture({ prepareResponse: async (_turn, _ref, scope) => {
+    scopeSeen = scope;
+    const original = f.store.journal.transactGuarded;
+    let first = true;
+    f.store.journal.transactGuarded = async (...input) => {
+      reductionCalls++;
+      if (first) { first = false; firstEntered(); await held.promise; throw new VoiceAdmissionError('known refusal'); }
+      return original(...input);
+    };
+    const refused = bridge.grant({ ...grant, requestRef: 'refused' }, scope);
+    const accepted = bridge.grant(grant, scope);
+    assert.equal(reductionCalls, 0, 'a submission must not start journal work on this stack');
+    await entered; assert.equal(reductionCalls, 1, 'only one ordered transaction may be outstanding');
+    scope.assertActive(); // An outstanding transaction does not block synchronous decisions.
+    const rejection = assert.rejects(refused, VoiceAdmissionError); held.release(); await rejection; await accepted;
+    assert.equal(reductionCalls, 2);
+  } });
+  bridge = bridgeFor(f.store.journal); await f.commit('input');
+  assert.equal((await f.store.journal.read()).operations['grant:refused'], undefined);
+  assert.equal((await f.store.journal.read()).operations['grant:grant'].status, 'accepted');
+  assert.throws(() => scopeSeen.assertActive(), VoiceAdmissionError); assert.deepEqual(f.gaps, []);
+});
+
+for (const failure of ['storage', 'lease-lost']) test(`scoped ${failure} failure closes positive authority and reports its distinct outcome`, async () => {
+  let bridge; let closed = 0;
+  const f = makeRealtimeFixture({ transport: { bufferedAmount: 0, send() { assert.fail('positive provider work after journal failure'); }, close() { closed++; } },
+    prepareResponse: async (_turn, _ref, scope) => {
+      if (failure === 'storage') f.store.failNext('before-commit');
+      else await f.store.acquire();
+      await bridge.grant(grant, scope);
+    } });
+  bridge = bridgeFor(f.store.journal); await assert.rejects(f.commit('input'));
+  assert.equal(closed, 1); assert(f.gaps.includes(`journal-${failure}-requires-reconciliation`));
+  assert.equal((await f.store.journal.read()).operations['grant:grant'], undefined);
+  await assert.rejects(f.r.connection.capture(new Uint8Array(2))); assert.equal(closed, 1);
+});

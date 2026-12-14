@@ -66,7 +66,11 @@ export function createVoiceToolBridge(options: {
       const id = admission.operation.id;
       const work = journal.withFence(fence, current => {
         route!.enter(eligibility!, current, id);
-        return options.execute(id, args);
+        // Only enter() can prove that this physical invocation was refused.
+        // Once execute is called, even a previously captured refusal error is an unknown native outcome.
+        try {
+          return Promise.resolve(options.execute(id, args)).catch(cause => { throw new Error('Native task outcome requires reconciliation.', { cause }); });
+        } catch (cause) { throw new Error('Native task outcome requires reconciliation.', { cause }); }
       }).then(async outcome => {
         return settle(id, outcome);
       }).catch(async error => {
@@ -74,7 +78,7 @@ export function createVoiceToolBridge(options: {
         if (committed && committed.status !== 'intent') return committed.result;
         await journal.transact(fence, s => { const operation = s.operations[id]!; if (operation.effect !== 'complete') {
           operation.status = error instanceof VoiceAuthorityRefusedError ? 'rejected' : 'outcome-unknown';
-          if (error instanceof VoiceAuthorityRefusedError) { operation.effect = 'none'; s.pendingTasks = s.pendingTasks.filter(task => task !== id); s.backendWorking = s.pending.length > 0 || s.pendingTasks.length > 0; }
+          if (error instanceof VoiceAuthorityRefusedError) { operation.effect = 'none'; operation.result = { taskRef: id, status: 'not-executed' }; s.pendingTasks = s.pendingTasks.filter(task => task !== id); s.backendWorking = s.pending.length > 0 || s.pendingTasks.length > 0; }
         } s.version++;
           return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: operation.status } }], value: null }; });
         return { taskRef: id, status: error instanceof VoiceAuthorityRefusedError ? 'not-executed' : 'unknown' };

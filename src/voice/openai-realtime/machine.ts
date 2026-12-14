@@ -1,6 +1,6 @@
 import type { VoiceReadState } from '../contracts.js';
 import { elapsedReached, estimateProviderTime } from '../clock.js';
-import type { CapabilityRegistration, RealtimeEvent, RealtimeReduction, RealtimeState } from './state.js';
+import type { CapabilityRegistration, EffectId, RealtimeEffect, RealtimeEvent, RealtimeReduction, RealtimeState } from './state.js';
 /** Exact-object membership and boundary decisions are pure, with time supplied by the queue. */
 function currentOwner(state: RealtimeState, current: VoiceReadState): boolean {
   const provider = current.providerState;
@@ -18,6 +18,38 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
   let state: RealtimeState = { ...previous, preparedProofs: previous.preparedProofs.filter(proof => !elapsedReached(event.time.elapsed, proof.expiresAt)), providerTime: estimateProviderTime(previous.providerTime, { utc: event.time.provider, elapsed: event.time.elapsed }) };
   const result = (): RealtimeReduction => ({ state, effects: [] });
   switch (event.kind) {
+    case 'GrantRequested': case 'ContextRequested': case 'ToolClaimRequested': {
+      const entry = state.capabilities.find(entry => entry.object === event.object);
+      let allowed = !!entry && live(state, entry, event) && entry.status === 'live';
+      if (entry && event.kind !== 'ContextRequested') allowed &&= event.binding.journal === entry.binding.journal && event.binding.fence === entry.binding.fence;
+      if (event.kind === 'ToolClaimRequested') allowed &&= entry?.kind === 'tool' && entry.callId === event.call.callId && entry.responseId === event.call.responseId;
+      else allowed &&= entry?.kind === 'preparation' && state.phase.kind === 'preparing' && state.phase.attempt.attemptId === entry.binding.id;
+      if (!allowed) return { state, effects: [{ kind: 'Reject', requestId: event.requestId, reason: 'Live voice authority expired or refused.' }] };
+      if (state.pending) {
+        if (state.backlog.length >= 32) return { state, effects: [{ kind: 'Reject', requestId: event.requestId, reason: 'Voice authority request queue full.' }] };
+        state = { ...state, backlog: [...state.backlog, event] }; return result();
+      }
+      const effectId = event.requestId as EffectId;
+      state = { ...state, pending: { effectId, safetyGeneration: state.safetyGeneration } };
+      return { state, effects: [{ kind: 'Persist', authority: entry!, effectId, safetyGeneration: state.safetyGeneration, event }] };
+    }
+    case 'JournalCommitted': case 'JournalFailed': {
+      if (state.pending?.effectId !== event.effectId) return result();
+      const fault = event.kind === 'JournalFailed' && event.reason !== 'admission-refused';
+      state = { ...state, pending: null, ...(fault ? { closed: true, capabilities: [], preparedProofs: [],
+        reconciliation: { kind: 'required' as const, reason: `journal-${event.reason}`, responseRef: null, priorPhase: state.phase.kind } } : {}) };
+      const effects: RealtimeEffect[] = [event.kind === 'JournalCommitted'
+        ? { kind: 'Resolve', requestId: event.requestId, value: event.value }
+        : { kind: 'Reject', requestId: event.requestId, reason: event.reason, error: event.error }];
+      if (fault) effects.push({ kind: 'AuthorityFault', reason: event.reason === 'lease-lost' ? 'lease-lost' : 'storage' });
+      // Drain only decisions. The interpreter launches the next persistence effect later.
+      while (!state.pending && state.backlog.length) {
+        const [next, ...rest] = state.backlog;
+        const reduced = reduceRealtime({ ...state, backlog: rest }, { ...next!, time: event.time });
+        state = reduced.state; effects.push(...reduced.effects);
+      }
+      return { state, effects };
+    }
     case 'PreparationCompleted': {
       const entry = state.capabilities.find(entry => entry.object === event.object);
       if (!entry || entry.kind !== 'preparation' || !live(state, entry, event) || state.phase.kind !== 'preparing' || state.phase.attempt.attemptId !== entry.binding.id) return { state, effects: [{ kind: 'Reject', requestId: 'preparation', reason: 'Preparation proof expired.' }] };
