@@ -1,3 +1,4 @@
+import type { EngineInput, EngineEffect, EngineState } from './engine-state.js';
 import type { VoiceReadState } from '../contracts.js';
 import type { HostTimestamp, ElapsedTimestamp, ProviderDeadlineUtc, ProviderTimeSample } from '../clock.js';
 import type { VoiceInterruptPlan, VoiceJournal, VoiceJson, VoiceState } from '../contracts.js';
@@ -38,7 +39,7 @@ export interface CapabilityRegistration {
 export interface SampledTime { readonly host: HostTimestamp; readonly elapsed: ElapsedTimestamp; readonly provider: ProviderDeadlineUtc; }
 interface EventIdentity { readonly sequence: number; readonly time: SampledTime; readonly epoch: number; readonly fence: number; }
 /** Requests and completions retain their original identities across every asynchronous boundary. */
-export type RealtimeEvent = EventIdentity & (
+export type RealtimeEvent = EventIdentity & (EngineInput
   | { readonly kind: 'Hydrated'; readonly current: VoiceState }
   | { readonly kind: 'ProviderReceived'; readonly frame: RealtimeProviderEvent }
   | { readonly kind: 'CommandRequested'; readonly requestId: string; readonly command: 'attach' | 'capture' | 'commit-input' | 'cancel' | 'clear' | 'truncate' | 'finish' | 'close' | 'replace' | 'context' | 'grant' | 'tool' | 'reconcile' | 'complete' | 'function-output' | 'reconcile-function-output' | 'tick'; readonly input: VoiceJson }
@@ -48,7 +49,7 @@ export type RealtimeEvent = EventIdentity & (
   | { readonly kind: 'PolicySettled'; readonly requestId: string; readonly itemId: string; readonly decision: 'accepted' | 'overflow' | 'duplicate' | 'failed' }
   | { readonly kind: 'Drained'; readonly bytes: number }
   | { readonly kind: 'JournalCommitted'; readonly requestId: string; readonly effectId: EffectId; readonly safetyGeneration: number; readonly current: VoiceState; readonly value: VoiceJson }
-  | { readonly kind: 'JournalFailed'; readonly requestId: string; readonly error: unknown; readonly effectId: EffectId; readonly reason: 'admission-refused' | 'lease-lost' | 'storage' | 'notification-lost' }
+  | { readonly kind: 'JournalFailed'; readonly requestId: string; readonly error: unknown; readonly effectId: EffectId; readonly reason: 'stale-admission' | 'admission-refused' | 'lease-lost' | 'storage' | 'notification-lost' }
   | { readonly kind: 'PreparationSettled'; readonly requestId: string; readonly attemptId: AttemptId; readonly outcome: 'succeeded' | 'failed' }
   | { readonly kind: 'TimerExpired'; readonly id: string; readonly effectId: EffectId | null; readonly attemptId: AttemptId | null }
   | { readonly kind: 'PreparationCompleted'; readonly object: object }
@@ -63,7 +64,7 @@ export type RealtimeEvent = EventIdentity & (
   | { readonly kind: 'EffectSettled'; readonly requestId: string; readonly effectId: EffectId; readonly outcome: 'completed' | 'failed' }
   | { readonly kind: 'InvalidInput'; readonly reason: string }
 );
-export type RealtimeEffect =
+export type RealtimeEffect = EngineEffect
   | { readonly kind: 'Persist'; readonly authority: Pick<CapabilityRegistration, 'binding' | 'responseRef'> | null; readonly effectId: EffectId; readonly safetyGeneration: number; readonly event: RealtimeEvent }
   | { readonly kind: 'Send'; readonly effectId: EffectId; readonly frame: VoiceJson }
   | { readonly kind: 'Prepare'; readonly attempt: PreparationAttempt }
@@ -75,6 +76,8 @@ export type RealtimeEffect =
   | { readonly kind: 'Resolve'; readonly requestId: string; readonly value: VoiceJson }
   | { readonly kind: 'Reject'; readonly requestId: string; readonly reason: string; readonly error?: unknown };
 export interface RealtimeState {
+  readonly engine: EngineState;
+  readonly maxAudioBytes: number;
   readonly phase: LanePhase; readonly reconciliation: Reconciliation; readonly safetyGeneration: number;
   readonly epoch: number; readonly fence: number; readonly incarnation: string;
   readonly providerTime: ProviderTimeSample | null; readonly closed: boolean;

@@ -111,7 +111,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       if (command.kind === 'mute') { captureStamp++; await change('voice.media', s => { s.muted = command.muted;  }); }
       else if (command.kind === 'commit-input') await effect(() => provider!.commitInput());
       else if (command.kind === 'interrupt-speech') {
-        captureStamp++; options.stopRenderer(); const plan = await effect(() => provider!.clear(command.operationId));
+        captureStamp++; options.stopRenderer(); const plan = await provider!.clear(command.operationId);
         if (plan) {
           if (plan.interruptionId !== command.operationId || plan.providerEpoch !== (await journal.read()).providerEpoch) throw new VoiceAdmissionError('Mismatched interrupt plan.');
           retirementIds = plan.retirementIds;

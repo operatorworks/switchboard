@@ -1,0 +1,197 @@
+import type { VoiceJson, VoiceOperation, VoiceState } from '../contracts.js';
+import { addProviderDuration, durationMs, latestHostTimestamp, hostTimestamp, providerReached } from '../clock.js';
+import { canonical, VoiceAdmissionError } from '../validation.js';
+import { retirePlayback } from '../playback.js';
+import { callKey, deliveryKey, responseKey, setResponseStatus, grantOf } from '../records.js';
+import { captureInterruptPlan } from './interrupt-plan.js';
+import { freshRealtimeSnapshot, readRealtimeSnapshot } from './state.js';
+import type { ProviderDeadlineUtc } from '../clock.js';
+import type { ResponseRef } from './state.js';
+interface ActionFields { item: string; decision: string; ref: string; success: boolean; id: string; admittedAt: ProviderDeadlineUtc; refused: boolean; index: number; ms: number; callId: string; operationId: string; result: VoiceJson; reason: string; outcome: string; responseId: string; taskRef: string; revision: number; text: string; narrate: boolean; audio: string; frame: VoiceJson; }
+interface PendingCall { event: { response_id: string; call_id: string; status: string; name: string; arguments: string }; expiresAt: ProviderDeadlineUtc; incarnation: string; }
+import type { AdapterRequest, AdapterWork, DurableResult } from './engine-state.js';
+import type { RealtimeEvent } from './state.js';
+import { fromSnapshot, snapshotOf } from './lane.js';
+import { hostContextItem, realtimeEvent } from './protocol.js';
+
+/** Owned fields: providerState, exact adapter operation keys, acceptedTurns,
+ * lastActivityAt/lastHostTime/version, and captured playback retirement. All are
+ * computed from the latest journal candidate; host ACK/task/media maps survive. */
+export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind: 'AdapterRequested' }, incarnation: string, mode: 'relay' | 'sideband') {
+  const s = structuredClone(current);
+  if (s.fence !== event.fence || s.providerEpoch !== event.epoch) throw new VoiceAdmissionError('Stale Realtime epoch/fence.');
+  const snapshot = s.providerState === null ? freshRealtimeSnapshot(event.epoch, incarnation) : readRealtimeSnapshot(s.providerState, event.epoch);
+  const l = fromSnapshot(snapshot); const a = event.action; const x = a.input as unknown as ActionFields;
+  const work: AdapterWork[] = []; let value: VoiceJson = null;
+  const notices: { kind: string; data: VoiceJson }[] = [];
+  const now = event.time.provider; const epoch = event.epoch;
+  const op = (id: string, payload: VoiceJson): VoiceOperation => ({ id, payload: canonical(payload), status: 'intent', effect: 'unknown', delivery: 'unknown', result: null });
+  const request = (kind: AdapterRequest['kind'], input: VoiceJson = {}) => work.push({ kind: 'Request', action: { kind, input } });
+  const send = (id: string, payload: VoiceJson, frame: VoiceJson, positive = false) => {
+    const prior = s.operations[id];
+    if (prior) { if (prior.payload !== canonical(payload)) throw new VoiceAdmissionError('Provider operation changed.'); return; }
+    s.operations[id] = op(id, payload); work.push({ kind: 'Write', id, frame, positive });
+  };
+  const ack = (id: string, result: VoiceJson) => { const p = s.operations[id]; if (p) { p.status = 'accepted'; p.effect = 'complete'; p.delivery = 'delivered'; p.result = result; } };
+  const enqueue = (ref: { ref: string; origin: 'input' | 'tool-result' | 'completion' }) => {
+    const id = responseKey(epoch, ref.ref); if (s.operations[id]) return;
+    s.operations[id] = { ...op(id, ref), effect: 'none', result: { phase: 'queued', origin: ref.origin } }; l.waiting = ref;
+  };
+  const cancel = (id: string) => send(`cancel:${epoch}:${id}`, { id }, { type: 'response.cancel', response_id: id });
+  const cancelling = () => { if (l.current && l.phase !== 'unknown') { l.phase = 'cancelling'; l.deadline = addProviderDuration(now, durationMs(2000)); setResponseStatus(s.operations[responseKey(epoch, l.current.ref)], 'cancelling'); } };
+  const complete = () => !!l.plan && l.plan.targets.every(t => s.operations[`truncate:${epoch}:${t.item}:${t.contentIndex}`]?.effect === 'complete');
+  if (a.kind === 'initialize') {
+    const recovered = l.incarnation !== incarnation && l.current !== null;
+    if (recovered) { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
+    l.incarnation = incarnation;
+  } else {
+    if (l.incarnation !== incarnation) throw new VoiceAdmissionError('Stale Realtime incarnation.');
+    switch (a.kind) {
+      case 'fault': l.phase = 'unknown'; break;
+      case 'attach': work.push({ kind: 'SessionUpdate' }); break;
+      case 'capture': work.push({ kind: 'Write', id: null, positive: true, frame: { type: 'input_audio_buffer.append', audio: x.audio } }); break;
+      case 'policy': {
+        const item = x.item as string; l.inputPending = false; l.inputDeadline = null;
+        if (Object.hasOwn(s.acceptedTurns, item) || s.operations[`delete:${epoch}:${item}`]) break;
+        if (x.decision !== 'accepted' || l.waiting) {
+          if (Object.keys(l.deletions).length >= 16) throw new Error('Deletion barrier full; replace provider epoch.');
+          l.deletions[item] = addProviderDuration(now, durationMs(2000));
+          send(`delete:${epoch}:${item}`, { item }, { type: 'conversation.item.delete', item_id: item });
+          notices.push({ kind: 'voice.input.rejected', data: { item, reason: 'overflow' } });
+        } else {
+          s.acceptedTurns[item] = l.asr[item] ?? '[audio input: transcription pending]'; delete l.asr[item]; s.lastActivityAt = event.time.host;
+          enqueue({ ref: item, origin: 'input' }); notices.push({ kind: 'voice.input', data: { item, transcription: 'pending' } });
+        }
+        request('promote'); break;
+      }
+      case 'promote': {
+        if (l.phase !== 'idle' || l.interrupting || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length) break;
+        if (!l.waiting) { const pending = Object.values(s.operations).find(p => p.id.startsWith(`followup:${epoch}:`) && p.effect === 'none');
+          if (pending) { pending.effect = 'complete'; enqueue(pending.result as unknown as ResponseRef); } }
+        if (!l.waiting) break;
+        const ref = l.waiting; const p = s.operations[responseKey(epoch, ref.ref)]; if (!p || p.effect !== 'none') throw new Error('Unknown response cannot be resent.');
+        p.effect = 'unknown'; p.result = { phase: 'preparing', origin: ref.origin }; l.waiting = null; l.current = ref; l.responseId = null; l.invoked = false; l.phase = 'preparing'; l.deadline = null;
+        work.push({ kind: 'Preparation', response: ref }); break;
+      }
+      case 'prepared': {
+        if (l.current?.ref !== x.ref) break;
+        if (!x.success) {
+          const p = s.operations[responseKey(epoch, x.ref)]!; p.status = 'rejected'; p.effect = 'none'; p.result = { phase: 'preparation-failed', origin: l.current!.origin };
+          for (const p of Object.values(s.operations)) if (p.id.startsWith('grant:')) { const g = grantOf(p)!; if (g.responseRef === responseKey(epoch, x.ref) && g.operation === null) g.revoked = true; }
+          l.phase = 'idle'; l.current = null; l.deadline = null; work.push({ kind: 'Fail', reason: 'Response preparation failed before provider write.' }, { kind: 'Gap', reason: 'response-prepare-failed' }); break;
+        }
+        if (l.interrupting) { const p = s.operations[responseKey(epoch, x.ref)]!; p.effect = 'none'; p.result = { phase: 'queued', origin: l.current!.origin }; l.waiting = l.current; l.current = null; l.phase = 'idle'; break; }
+        l.phase = 'creating'; l.deadline = null; s.operations[responseKey(epoch, x.ref)]!.result = { phase: 'creating', origin: l.current!.origin };
+        work.push({ kind: 'Write', id: responseKey(epoch, x.ref), positive: true, frame: { type: 'response.create', response: { metadata: { input_ref: x.ref, origin: l.current!.origin } } } }); break;
+      }
+      case 'invoked':
+        if (l.current && x.id === responseKey(epoch, l.current.ref) && !['idle', 'active'].includes(l.phase)) { l.invoked = true; l.deadline = addProviderDuration(x.admittedAt, durationMs(2000)); }
+        break;
+      case 'write-failed':
+        if (x.refused && x.id && s.operations[x.id] && !x.id.startsWith(`response:${epoch}:`)) { s.operations[x.id]!.status = 'rejected'; s.operations[x.id]!.effect = 'none'; }
+        if (l.current && x.id === responseKey(epoch, l.current.ref) && l.phase !== 'active' && l.phase !== 'idle') {
+          if (x.refused && l.interrupting) { const p = s.operations[x.id]!; p.effect = 'none'; l.waiting = l.current; l.current = null; l.phase = 'idle'; l.deadline = null; }
+          else { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
+        } else if (!x.refused) work.push({ kind: 'Gap', reason: 'provider-operation-unknown' });
+        break;
+      case 'cancel': cancelling(); if (l.responseId) cancel(l.responseId); break;
+      case 'clear': {
+        if (l.interrupting && l.interruptionId !== x.id) throw new VoiceAdmissionError('Interruption already in progress.');
+        if (!l.interrupting) l.plan = captureInterruptPlan(s, epoch, x.id);
+        l.interruptionId = x.id; l.interrupting = true; l.interruptedGenerations = [...l.plan!.retirementIds]; cancelling();
+        if (l.responseId) cancel(l.responseId);
+        if (mode === 'sideband') { work.push({ kind: 'Write', id: null, positive: false, frame: { type: 'output_audio_buffer.clear' } }); retirePlayback(s, event.time.host, l.interruptedGenerations); l.interrupting = false; }
+        value = l.plan as unknown as VoiceJson; break;
+      }
+      case 'truncate':
+        if (mode !== 'relay') throw new VoiceAdmissionError('WebRTC has no exact sample cutoff.');
+        if (!l.interrupting || !l.plan?.targets.some(t => t.item === x.item && t.contentIndex === x.index)) throw new VoiceAdmissionError('Truncate is outside the confirmed interrupt plan.');
+        send(`truncate:${epoch}:${x.item}:${x.index}`, { item: x.item, contentIndex: x.index, milliseconds: x.ms }, { type: 'conversation.item.truncate', item_id: x.item, content_index: x.index, audio_end_ms: x.ms }); break;
+      case 'finish':
+        if (!l.interrupting || l.interruptionId !== x.id) break;
+        if (!complete()) { work.push({ kind: 'WaitFinish', id: x.id }); break; }
+        retirePlayback(s, event.time.host, l.interruptedGenerations); l.interruptedGenerations = []; l.interrupting = false; l.plan = null; notices.push({ kind: 'voice.playback', data: { speaking: s.speaking, listening: s.listening } }); request('promote'); break;
+      case 'function-output': {
+        const id = deliveryKey(epoch, x.callId); const prior = s.operations[id]; const payload = { operationId: x.operationId, result: x.result };
+        send(id, payload, { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: x.callId, output: JSON.stringify(x.result) } });
+        if (!prior) s.operations[`followup:${epoch}:${x.callId}`] = { ...op(`followup:${epoch}:${x.callId}`, { operationId: x.operationId }), result: { ref: `tool-result-${x.callId}`, origin: 'tool-result' } }; break;
+      }
+      case 'no-execution': {
+        const id = callKey(epoch, x.callId); if (s.operations[id] || s.operations[deliveryKey(epoch, x.callId)]) { work.push({ kind: 'Gap', reason: 'tool-delivery-unknown' }); break; }
+        s.operations[id] = { ...op(id, { reason: x.reason }), effect: 'none', result: { disposition: 'no-execution', reason: x.reason } };
+        send(deliveryKey(epoch, x.callId), { reason: x.reason }, { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: x.callId, output: JSON.stringify({ status: 'not-executed', reason: x.reason }) } }); break;
+      }
+      case 'reconcile-output': ack(deliveryKey(epoch, x.callId), { callId: x.callId }); { const p = s.operations[`followup:${epoch}:${x.callId}`]; if (p && p.effect === 'unknown') p.effect = 'none'; } request('promote'); break;
+      case 'reconcile': {
+        if (l.current?.ref !== x.ref || !['unknown', 'preparing', 'creating', 'cancelling'].includes(l.phase)) throw new VoiceAdmissionError('No matching unknown response.');
+        const p = s.operations[responseKey(epoch, x.ref)]!;
+        if (x.outcome === 'active') { l.responseId = x.responseId; l.phase = 'active'; p.status = 'accepted'; p.effect = 'complete'; p.result = { responseId: x.responseId, status: 'active', origin: l.current!.origin }; }
+        else { p.status = x.outcome === 'settled' ? 'accepted' : 'rejected'; p.effect = x.outcome === 'settled' ? 'complete' : 'none'; l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; }
+        request('promote'); break;
+      }
+      case 'complete':
+        value = false;
+        if (l.phase !== 'idle' || l.waiting || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length || s.connection !== 'ready' || !s.media) break;
+        send(`completion-context:${epoch}:${x.taskRef}:${x.revision}`, { text: x.text }, hostContextItem(`result-${x.taskRef}-${x.revision}`, x.text), true);
+        if (x.narrate) { enqueue({ ref: `completion-${x.taskRef}-${x.revision}`, origin: 'completion' }); request('promote'); } value = true; break;
+      case 'tick':
+        if (l.deadline !== null && providerReached(now, l.deadline) && ['preparing', 'creating', 'cancelling'].includes(l.phase)) { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
+        if (l.inputDeadline !== null && providerReached(now, l.inputDeadline)) work.push({ kind: 'Fatal', reason: 'input-commit-unconfirmed-replace-epoch' });
+        if (Object.values(l.deletions).some(d => providerReached(now, d))) work.push({ kind: 'Fatal', reason: 'input-delete-unconfirmed-replace-epoch' });
+        for (const p of Object.values(s.operations)) if (p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown') { const c = p.result as unknown as PendingCall; if (providerReached(now, c.expiresAt)) { request('no-execution', { callId: c.event.call_id, reason: 'eligibility-unknown' }); ack(p.id, { callId: c.event.call_id, eligibility: 'unknown' }); work.push({ kind: 'Gap', reason: 'tool-eligibility-unknown' }); } }
+        request('promote'); break;
+      case 'provider': {
+        const e = realtimeEvent(x.frame);
+        switch (e.type) {
+          case 'input_audio_buffer.speech_started': case 'input_audio_buffer.speech_stopped': l.userSpeaking = e.type.endsWith('started'); if (l.userSpeaking) { l.inputPending = true; l.inputDeadline = null; } else if (l.inputPending) l.inputDeadline = addProviderDuration(now, durationMs(2000)); break;
+          case 'input_audio_buffer.committed': work.push({ kind: 'Policy', item: e.item_id }); break;
+          case 'conversation.item.input_audio_transcription.completed': case 'conversation.item.input_audio_transcription.failed': {
+            const item = e.item_id; const text = e.type === 'conversation.item.input_audio_transcription.completed' ? e.transcript : '[audio input: transcription failed]';
+            if (s.operations[`delete:${epoch}:${item}`]) break;
+            if (!Object.hasOwn(s.acceptedTurns, item)) { if (Object.keys(l.asr).length >= 16) throw new Error('Pending ASR full.'); l.asr[item] = text; }
+            else { s.acceptedTurns[item] = text; notices.push({ kind: 'voice.transcript.revised', data: { item, text } }); } break;
+          }
+          case 'conversation.item.deleted': delete l.deletions[e.item_id]; ack(`delete:${epoch}:${e.item_id}`, { item: e.item_id }); request('promote'); break;
+          case 'response.created': {
+            const r = e.response;
+            if (l.responseId === r.id) break;
+            if (!l.current || r.metadata?.input_ref !== l.current.ref || !['creating', 'cancelling', 'unknown'].includes(l.phase)) { cancel(r.id); break; }
+            ack(responseKey(epoch, l.current.ref), { responseId: r.id, status: 'active', origin: l.current!.origin }); l.responseId = r.id; l.invoked = true;
+            if (l.interrupting || l.phase === 'cancelling') { cancelling(); cancel(r.id); } else { l.phase = 'active'; l.deadline = null; } break;
+          }
+          case 'response.output_audio.delta': case 'response.output_audio_transcript.delta':
+            if (l.phase === 'active' && !l.interrupting && e.response_id === l.responseId) work.push({ kind: 'Media', frame: e }); break;
+          case 'response.output_item.done': {
+            if (e.item?.type !== 'function_call') break;
+            const id = `eligibility:${epoch}:${e.item.call_id as string}`; const payload = { ...e.item, response_id: e.response_id }; const p = s.operations[id];
+            if (p && p.payload !== canonical(payload)) throw new VoiceAdmissionError('Changed tool call.');
+            if (!p) { if (Object.values(s.operations).filter(p => p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown').length >= 16) throw new Error('Pending tool limit.'); s.operations[id] = { ...op(id, payload), result: { event: payload, expiresAt: addProviderDuration(now, durationMs(2000)), incarnation } }; } break;
+          }
+          case 'response.done': {
+            const r = e.response; const active = l.phase === 'active' && l.responseId === r.id && !l.interrupting;
+            if (l.responseId === r.id && l.current) ack(responseKey(epoch, l.current.ref), { responseId: r.id, status: r.status!, origin: l.current!.origin });
+            for (const p of Object.values(s.operations)) if (p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown') {
+              const c = p.result as unknown as PendingCall; if (c.event.response_id !== r.id) continue;
+              const eligible = active && c.incarnation === incarnation && !providerReached(now, c.expiresAt) && c.event.status === 'completed' && r.status === 'completed' && r.output?.some((i) => i.type === 'function_call' && i.call_id === c.event.call_id && i.status === 'completed');
+              ack(p.id, { callId: c.event.call_id, responseId: r.id, eligibility: eligible ? 'completed' : 'unknown' });
+              if (eligible && c.event.name === 'run_agent') work.push({ kind: 'Tool', call: { ...c.event, epoch, responseId: r.id, callId: c.event.call_id, name: 'run_agent', status: 'completed' }, responseRef: responseKey(epoch, l.current!.ref) });
+              else { work.push({ kind: 'Gap', reason: 'tool-not-executed' }); request('no-execution', { callId: c.event.call_id, reason: c.incarnation !== incarnation || providerReached(now, c.expiresAt) ? 'eligibility-unknown' : 'ineligible-response' }); }
+            }
+            if (l.responseId === r.id && l.current) { l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; } request('promote'); break;
+          }
+          case 'conversation.item.created': case 'conversation.item.added': if (e.item?.type === 'function_call_output') request('reconcile-output', { callId: e.item.call_id as string }); break;
+          case 'conversation.item.truncated': ack(`truncate:${epoch}:${e.item_id}:${e.content_index}`, { truncated: true }); work.push({ kind: 'FinishReady' }); break;
+          case 'error': work.push({ kind: 'Gap', reason: 'provider-error' }); if (e.error?.code !== 'input_audio_buffer_commit_empty' && ['creating', 'cancelling'].includes(l.phase)) l.phase = 'unknown'; break;
+        }
+        break;
+      }
+    }
+  }
+  s.lastHostTime = latestHostTimestamp(hostTimestamp(s.lastHostTime), event.time.host); s.version++; s.providerState = snapshotOf(l, s);
+  const result: DurableResult = { snapshot: readRealtimeSnapshot(s.providerState, epoch), work, value };
+  // One bounded read-back receipt per epoch. Media stays in the queued owned input.
+  const receiptId = `realtime-receipt:${epoch}`;
+  s.operations[receiptId] = { ...op(receiptId, { sequence: event.sequence, incarnation }), status: 'accepted', effect: 'complete',
+    result: { transition: { ...result, work: work.filter(item => item.kind !== 'Media') }, acceptedMedia: work.some(item => item.kind === 'Media') } as unknown as VoiceJson };
+  return { state: s, events: notices, value: result };
+}

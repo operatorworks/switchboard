@@ -1,3 +1,4 @@
+import { reduceEngine } from './engine.js';
 import type { VoiceReadState } from '../contracts.js';
 import { elapsedReached, estimateProviderTime } from '../clock.js';
 import type { CapabilityRegistration, EffectId, RealtimeEffect, RealtimeEvent, RealtimeReduction, RealtimeState } from './state.js';
@@ -9,13 +10,24 @@ function currentOwner(state: RealtimeState, current: VoiceReadState): boolean {
     && 'schema' in provider && provider.schema === 2 && 'epoch' in provider && provider.epoch === state.epoch;
 }
 function live(state: RealtimeState, entry: CapabilityRegistration, event: RealtimeEvent): boolean {
-  return !state.closed && state.reconciliation.kind === 'clear' && entry.binding.epoch === state.epoch && entry.binding.fence === state.fence
+  return !state.closed && !state.engine.interruption && state.reconciliation.kind === 'clear' && entry.binding.epoch === state.epoch && entry.binding.fence === state.fence
     && entry.binding.incarnation === state.incarnation && !elapsedReached(event.time.elapsed, entry.expiresAt);
 }
 /** Contract transitions; lifecycle transitions are added by the reducer/queue work package. */
 export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): RealtimeReduction {
   if (event.epoch !== previous.epoch || event.fence !== previous.fence) return { state: previous, effects: [] };
   let state: RealtimeState = { ...previous, preparedProofs: previous.preparedProofs.filter(proof => !elapsedReached(event.time.elapsed, proof.expiresAt)), providerTime: estimateProviderTime(previous.providerTime, { utc: event.time.provider, elapsed: event.time.elapsed }) };
+  event = { ...event, time: { ...event.time, provider: state.providerTime!.utc } };
+  const engine = reduceEngine(state, event);
+  if (engine) {
+    state = engine.state; const effects = [...engine.effects];
+    while (!state.pending && state.backlog.length) {
+      const [next, ...rest] = state.backlog;
+      const reduced = reduceRealtime({ ...state, backlog: rest }, { ...next!, time: event.time });
+      state = reduced.state; effects.push(...reduced.effects);
+    }
+    return { state, effects };
+  }
   const result = (): RealtimeReduction => ({ state, effects: [] });
   switch (event.kind) {
     case 'GrantRequested': case 'ContextRequested': case 'ToolClaimRequested': {
@@ -36,12 +48,12 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
     case 'JournalCommitted': case 'JournalFailed': {
       if (state.pending?.effectId !== event.effectId) return result();
       const fault = event.kind === 'JournalFailed' && event.reason !== 'admission-refused';
-      state = { ...state, pending: null, ...(fault ? { closed: true, capabilities: [], preparedProofs: [],
+      state = { ...state, pending: null, ...(event.kind === 'JournalFailed' && fault ? { capabilities: [], preparedProofs: [],
         reconciliation: { kind: 'required' as const, reason: `journal-${event.reason}`, responseRef: null, priorPhase: state.phase.kind } } : {}) };
       const effects: RealtimeEffect[] = [event.kind === 'JournalCommitted'
         ? { kind: 'Resolve', requestId: event.requestId, value: event.value }
         : { kind: 'Reject', requestId: event.requestId, reason: event.reason, error: event.error }];
-      if (fault) effects.push({ kind: 'AuthorityFault', reason: event.reason === 'lease-lost' ? 'lease-lost' : 'storage' });
+      if (event.kind === 'JournalFailed' && fault) effects.push({ kind: 'AuthorityFault', reason: event.reason === 'lease-lost' ? 'lease-lost' : 'storage' });
       // Drain only decisions. The interpreter launches the next persistence effect later.
       while (!state.pending && state.backlog.length) {
         const [next, ...rest] = state.backlog;
@@ -52,7 +64,7 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
     }
     case 'PreparationCompleted': {
       const entry = state.capabilities.find(entry => entry.object === event.object);
-      if (!entry || entry.kind !== 'preparation' || !live(state, entry, event) || state.phase.kind !== 'preparing' || state.phase.attempt.attemptId !== entry.binding.id) return { state, effects: [{ kind: 'Reject', requestId: 'preparation', reason: 'Preparation proof expired.' }] };
+      if (!entry || entry.kind !== 'preparation' || state.closed || event.time.elapsed >= entry.expiresAt || state.phase.kind !== 'preparing' || state.phase.attempt.attemptId !== entry.binding.id) return { state, effects: [{ kind: 'Reject', requestId: 'preparation', reason: 'Preparation proof expired.' }] };
       state = { ...state, preparedProofs: [...state.preparedProofs.filter(proof => proof.responseRef !== entry.responseRef).slice(-31), { responseRef: entry.responseRef, expiresAt: entry.expiresAt }] };
       return result();
     }
