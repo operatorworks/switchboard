@@ -10,13 +10,15 @@ function currentOwner(state: RealtimeState, current: VoiceReadState): boolean {
     && 'schema' in provider && provider.schema === 2 && 'epoch' in provider && provider.epoch === state.epoch;
 }
 function live(state: RealtimeState, entry: CapabilityRegistration, event: RealtimeEvent): boolean {
-  return !state.closed && !state.engine.interruption && state.reconciliation.kind === 'clear' && entry.binding.epoch === state.epoch && entry.binding.fence === state.fence
+  return !state.closed && state.phase.kind !== 'interrupting' && state.reconciliation.kind === 'clear' && entry.binding.epoch === state.epoch && entry.binding.fence === state.fence
     && entry.binding.incarnation === state.incarnation && !elapsedReached(event.time.elapsed, entry.expiresAt);
 }
 /** Contract transitions; lifecycle transitions are added by the reducer/queue work package. */
 export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): RealtimeReduction {
   if (event.epoch !== previous.epoch || event.fence !== previous.fence) return { state: previous, effects: [] };
   let state: RealtimeState = { ...previous, preparedProofs: previous.preparedProofs.filter(proof => !elapsedReached(event.time.elapsed, proof.expiresAt)), providerTime: estimateProviderTime(previous.providerTime, { utc: event.time.provider, elapsed: event.time.elapsed }) };
+  const expired = state.capabilities.filter(entry => elapsedReached(event.time.elapsed, entry.expiresAt));
+  if (expired.length) state = { ...state, safetyGeneration: state.safetyGeneration + 1, capabilities: state.capabilities.filter(entry => !expired.includes(entry)) };
   event = { ...event, time: { ...event.time, provider: state.providerTime!.utc } };
   const engine = reduceEngine(state, event);
   if (engine) {
@@ -42,17 +44,25 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
         state = { ...state, backlog: [...state.backlog, event] }; return result();
       }
       const effectId = event.requestId as EffectId;
-      state = { ...state, pending: { effectId, safetyGeneration: state.safetyGeneration } };
+      state = { ...state, pending: { effectId, safetyGeneration: state.safetyGeneration, event } };
       return { state, effects: [{ kind: 'Persist', authority: entry!, effectId, safetyGeneration: state.safetyGeneration, event }] };
     }
     case 'JournalCommitted': case 'JournalFailed': {
       if (state.pending?.effectId !== event.effectId) return result();
-      const fault = event.kind === 'JournalFailed' && event.reason !== 'admission-refused';
+      const pendingEvent = state.pending.event;
+      const retry = event.kind === 'JournalFailed' && event.reason === 'stale-admission' ? state.pending.event : undefined;
+      const fault = event.kind === 'JournalFailed' && event.reason !== 'admission-refused' && !retry;
       state = { ...state, pending: null, ...(event.kind === 'JournalFailed' && fault ? { capabilities: [], preparedProofs: [],
         reconciliation: { kind: 'required' as const, reason: `journal-${event.reason}`, responseRef: null, priorPhase: state.phase.kind } } : {}) };
-      const effects: RealtimeEffect[] = [event.kind === 'JournalCommitted'
+      if (retry) state = { ...state, backlog: [...state.backlog, retry] };
+      const context = event.kind === 'JournalCommitted' && event.value === true && pendingEvent?.kind === 'ContextRequested' ? pendingEvent : null;
+      const effects: RealtimeEffect[] = retry || context ? [] : [event.kind === 'JournalCommitted'
         ? { kind: 'Resolve', requestId: event.requestId, value: event.value }
         : { kind: 'Reject', requestId: event.requestId, reason: event.reason, error: event.error }];
+      if (context) {
+        const reduced = reduceRealtime(state, { ...context, kind: 'ContextWriteRequested', scope: context.object });
+        state = reduced.state; effects.push(...reduced.effects);
+      }
       if (event.kind === 'JournalFailed' && fault) effects.push({ kind: 'AuthorityFault', reason: event.reason === 'lease-lost' ? 'lease-lost' : 'storage' });
       // Drain only decisions. The interpreter launches the next persistence effect later.
       while (!state.pending && state.backlog.length) {

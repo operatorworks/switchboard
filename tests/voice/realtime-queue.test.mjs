@@ -129,3 +129,93 @@ test('transition inputs and retryable durable candidates are immutable and deter
   const first = reduceDurable(initial, e, 'instance', 'relay'); const second = reduceDurable(initial, e, 'instance', 'relay');
   assert.deepEqual(first, second); assert.equal(initial.providerState, null); assert.notEqual(first.state, initial);
 });
+
+for (const frame of [audio(), caption()]) test(`lost ${frame.type} journal notification publishes its accepted descriptor once`, async () => {
+  const seen = []; const f = await active({ onAudio: () => seen.push('media'), onCaption: () => seen.push('media') });
+  f.store.failNext('after-commit'); await f.r.receive(frame); assert.deepEqual(seen, ['media']); assert.deepEqual(f.gaps, []);
+  await f.r.connection.close();
+});
+
+test('journal retries compute effects as data and preserve unrelated shared facts', async () => {
+  let reducing = false; let reductions = 0;
+  const f = makeRealtimeFixture({ onAudio: () => assert.equal(reducing, false), stopRenderer: () => assert.equal(reducing, false) });
+  const original = f.store.journal.transactGuarded;
+  f.store.journal.transactGuarded = (fence, reduce, guard) => original(fence, current => {
+    reducing = true;
+    try { const first = reduce(structuredClone(current)); const second = reduce(structuredClone(current)); assert.deepEqual(first, second); reductions += 2; return second; }
+    finally { reducing = false; }
+  }, guard);
+  await f.commit('input'); await f.created('input'); await f.r.receive(audio());
+  assert(reductions >= 6); assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1);
+  await f.r.connection.close();
+});
+
+test('clear, scope expiry and ACK advancement survive a held scoped commit result', async () => {
+  let f; let bridge; const held = gate(); const entered = gate(); let scopeSeen;
+  f = makeRealtimeFixture({ prepareResponse: async (turn, responseRef, scope) => {
+    scopeSeen = scope; await bridge.grant({ requestRef: 'grant', turn, responseRef, epoch: 1, targets: ['agent'] }, scope);
+  } });
+  bridge = api.createVoiceToolBridge({ journal: f.store.journal, fence: 1, authorize: () => true, wait: p => p, execute: async () => ({ status: 'completed', effect: 'complete', result: null }) });
+  const original = f.store.journal.transactGuarded; let first = true;
+  f.store.journal.transactGuarded = async (fence, reduce, guard) => {
+    const result = await original(fence, reduce, guard);
+    if (first && (await f.store.journal.read()).operations['grant:grant']) { first = false; entered.release(); await held.promise; }
+    return result;
+  };
+  const pending = f.commit('input'); const failed = assert.rejects(pending); await entered.promise;
+  const clear = f.r.connection.clear('stop'); f.advance(2000); assert.throws(() => scopeSeen.assertActive());
+  await f.store.journal.transact(1, state => {
+    state.operations['host-ack'] = { id: 'host-ack', payload: '{}', status: 'accepted', effect: 'complete', delivery: 'delivered', result: { highWater: 480 } };
+    state.pendingTasks.push('host-task'); return { state, events: [], value: null };
+  });
+  held.release(); await failed; await clear;
+  const current = await f.store.journal.read(); assert.equal(current.operations['host-ack'].result.highWater, 480); assert.deepEqual(current.pendingTasks, ['host-task']);
+  assert.equal(current.providerState.phase, 'interrupting'); assert.equal(f.sent.length, 0); await f.r.connection.close();
+});
+
+test('local close cancels policy and preparation resources and ignores their late results', async () => {
+  for (const stage of ['policy', 'preparation']) {
+    const held = gate(); const callbacks = new Set(); let closes = 0;
+    const f = makeRealtimeFixture({ schedule: (_ms, cb) => { callbacks.add(cb); return () => callbacks.delete(cb); },
+      ...(stage === 'policy' ? { admitInput: () => held.promise } : { prepareResponse: () => held.promise }),
+      transport: { bufferedAmount: 0, send() { assert.fail('closed work must never write'); }, close() { closes++; } } });
+    const pending = f.commit('input'); const rejected = assert.rejects(pending); await flush(); assert(callbacks.size > 0);
+    await f.r.connection.close(); await rejected; assert.equal(callbacks.size, 0); assert.equal(closes, 1);
+    held.release('accepted'); await flush(); await f.r.connection.close(); assert.equal(callbacks.size, 0); assert.equal(closes, 1);
+  }
+});
+
+test('stale writer and request timers cannot expire a newer admission stage', () => {
+  let state = machineState();
+  state = { ...state, engine: { ...state.engine, requests: { root: { timerToken: 'new', tolerant: false, count: 1, value: null, error: null, bytes: 0 } },
+    writes: [{ scope: null, id: 'write', operation: null, requestId: 'root', frame: { type: 'session.update' }, generation: 0, positive: true, status: 'invoked', expiresAt: 2000 }] } };
+  const old = reduceRealtime(freeze(state), event(10, { kind: 'WriterExpired', id: 'write', stage: 'entry' }));
+  assert.equal(old.state.engine.writes.length, 1); assert.deepEqual(old.effects, []);
+  const request = reduceRealtime(old.state, event(11, { kind: 'RequestExpired', requestId: 'root', token: 'old' }));
+  assert.equal(request.state.engine.requests.root.count, 1); assert.deepEqual(request.effects, []);
+});
+
+test('public interrupt enters adapter clear directly and fences media while its journal request is held', async () => {
+  const { makeSessionFixture } = await import('./fixtures/session.mjs');
+  const kit = await import('@operatorworks/switchboard/testkit');
+  const rt = await import('@operatorworks/switchboard/voice/openai-realtime');
+  const f = makeSessionFixture(api, kit); const held = gate(); const entered = gate(); let inFence = false; let clearIngress = false; let callbacks = 0;
+  const clock = { now: () => 1000, utc: () => 1000 };
+  const r = rt.createRealtimeConnection({ hostClock: api.createVoiceHostClock(clock), clock, journal: f.store.journal, fence: 1, epoch: 1,
+    transport: { bufferedAmount: 0, send() {}, close() {} }, mode: 'relay', maxAudioBytes: 24000,
+    settings: { model: 'gpt-realtime-2.1', voice: 'marin', maxOutputTokens: 256 }, admitInput: async () => 'accepted',
+    onAudio: () => { assert.equal(clearIngress, false); callbacks++; }, onCaption() {}, onTool: async () => {}, onGap() {}, stopRenderer() {} });
+  Object.assign(f.provider, r.connection);
+  await f.session.open(); await f.session.attachMedia({ rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, renderRate: 24000 });
+  await r.receive({ type: 'input_audio_buffer.committed', item_id: 'input' }); await r.receive({ type: 'response.created', response: { id: 'r', metadata: { input_ref: 'input' } } });
+  const originalFence = f.store.journal.withFence;
+  f.store.journal.withFence = (fence, write) => originalFence(fence, current => { inFence = true; try { return write(current); } finally { inFence = false; } });
+  const clear = f.provider.clear;
+  f.provider.clear = id => { assert.equal(inFence, false); clearIngress = true; return clear(id); };
+  const original = f.store.journal.transactGuarded; let first = true;
+  f.store.journal.transactGuarded = async (...args) => { if (clearIngress && first) { first = false; entered.release(); await held.promise; } return original(...args); };
+  const version = (await f.store.journal.read()).controlVersion;
+  const command = f.session.command({ kind: 'interrupt-speech', operationId: 'stop', fence: 1, version }); await entered.promise;
+  const media = r.receive(audio()); held.release(); await media; assert.equal((await command).status, 'accepted'); assert.equal(callbacks, 0);
+  await f.session.close();
+});

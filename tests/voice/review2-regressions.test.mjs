@@ -49,10 +49,11 @@ for (const failure of ['prepare', 'send']) test(`interrupt settles independently
   assert(f.gaps.includes(failure === 'prepare' ? 'response-prepare-failed' : 'response-create-unknown'));
 });
 test('truncation arriving during finishInterrupt releases the wait and cancels its timer', async () => {
-  const f = await interruptFixture(); assert.equal(f.timer.timers.size, 1);
+  const f = await interruptFixture(); assert.equal(f.timer.timers.size, 1); const finishTimer = [...f.timer.timers][0];
   await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 });
-  assert.equal((await f.command).status, 'accepted'); assert.equal(f.timer.timers.size, 0);
+  assert.equal((await f.command).status, 'accepted'); assert.equal(f.timer.timers.has(finishTimer), false); assert.equal(f.timer.timers.size, 1, 'the next response owns a distinct provider acknowledgement timer');
   assert.equal((await f.store.journal.read()).providerState.interruptPlan !== null, false); assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
+  await f.r.receive({ type: 'response.created', response: { id: 'next', metadata: { input_ref: 'b' } } }); assert.equal(f.timer.timers.size, 0);
 });
 test('preparation leaves a full creation acknowledgement window', async () => {
   let release; const held = new Promise(r => { release = r; }); const f = realtime({ prepareResponse: () => held });

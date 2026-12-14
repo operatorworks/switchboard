@@ -1,11 +1,11 @@
 import { VoiceAuthorityRefusedError } from '../authority.js';
 import { canonical, VoiceAdmissionError, VoiceJournalNotificationLostError, VoiceLeaseLostError } from '../validation.js';
 import { elapsedTimestamp, providerDeadlineUtc } from '../clock.js';
-import { scheduleVoiceTimer, withVoiceDeadline } from '../recovery.js';
+import { scheduleVoiceTimer } from '../recovery.js';
 import type { VoiceJson, VoicePreparationScope } from '../contracts.js';
 import type { RealtimeEvent, RealtimeEffect, RealtimeState } from './state.js';
 import type { AdapterRequest, AdapterWork, DurableResult } from './engine-state.js';
-import { freshEngine } from './engine-state.js';
+import { BusyNotInvokedError, freshEngine } from './engine-state.js';
 import { reduceRealtime } from './machine.js';
 import { reduceDurable } from './durable.js';
 import { createRealtimeAuthority } from './authority-runtime.js';
@@ -24,7 +24,8 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
   const queue: RealtimeEvent[] = []; const effects: RealtimeEffect[] = [];
   const requests = new Map<string, { resolve(value: VoiceJson): void; reject(error: unknown): void }>();
   const timers = new Map<string, () => void>();
-  const scopes = new Map<string, VoicePreparationScope>();
+  const writerPayloads = new Map<string, string>();
+  const mediaPayloads = new Map<string, VoiceJson>();
   const schedule = options.clock.schedule ?? scheduleVoiceTimer;
   const sample = () => ({ host: options.hostClock.now(), elapsed: elapsedTimestamp(options.clock.now()), provider: providerDeadlineUtc(options.clock.utc()) });
   function dispatch(input: RealtimeInput): boolean {
@@ -47,7 +48,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
     return allowed;
   }
   function decide(input: RealtimeInput): boolean {
-    if (draining) return false; // BusyNotInvoked: caller retries admission only.
+    if (draining) throw new BusyNotInvokedError('Reentrant boundary is not invoked.');
     return dispatch(input);
   }
   function defer() {
@@ -70,7 +71,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
     }) as Promise<T>;
   }
   const authority = createRealtimeAuthority({ ...options, incarnation, sessionId: () => state.engine.sessionId,
-    port: { dispatch: decide, submit, state: () => state } });
+    port: { dispatch: decide, submit } });
   function cancel(id: string) { timers.get(id)?.(); timers.delete(id); }
   function timer(id: string, callback: () => void) { cancel(id); timers.set(id, schedule(2000, callback)); }
   function settled(requestId: string, error?: unknown) { dispatch({ kind: 'AdapterSettled', requestId, ...(error ? { error: error instanceof Error ? error.message : 'Effect failed.' } : {}) }); }
@@ -98,53 +99,60 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
       dispatch({ kind: 'JournalCommitted', requestId: event.requestId, effectId: effect.effectId, safetyGeneration: effect.safetyGeneration, current: await options.journal.read(), value: value as VoiceJson });
     } catch (error) {
       dispatch({ kind: 'JournalFailed', requestId: event.requestId, effectId: effect.effectId, error,
-        reason: error instanceof StaleAdmissionError ? 'stale-admission' : error instanceof VoiceAdmissionError ? 'admission-refused' : error instanceof VoiceLeaseLostError ? 'lease-lost' : 'storage' });
+        reason: error instanceof StaleAdmissionError || error instanceof BusyNotInvokedError ? 'stale-admission' : error instanceof VoiceAdmissionError ? 'admission-refused' : error instanceof VoiceLeaseLostError ? 'lease-lost' : 'storage' });
     }
   }
   function writer(id: string, frame: VoiceJson) {
-    const serialized = JSON.stringify(frame);
+    writerPayloads.set(id, JSON.stringify(frame));
     // withFence releases its lock on synchronous return; completion is observed separately.
     void options.journal.withFence(options.fence, current => {
       if (!current) throw new Error('Realtime requires current-state fenced writer context.');
-      if (options.transport.bufferedAmount > 256000 || !decide({ kind: 'WriterEntryRequested', id, current })) {
-        cancel(`writer:${id}`); dispatch({ kind: 'WriterSettled', id, outcome: 'refused' }); dispatch({ kind: 'WriterAdvanced', id }); return;
+      if (!decide({ kind: 'WriterEntryRequested', id, current, bufferedAmount: options.transport.bufferedAmount })) {
+        cancel(`writer:${id}`); writerPayloads.delete(id); dispatch({ kind: 'WriterSettled', id, outcome: 'refused' }); dispatch({ kind: 'WriterAdvanced', id }); return;
       }
-      if (!decide({ kind: 'WriterInvoking', id })) { cancel(`writer:${id}`); dispatch({ kind: 'WriterSettled', id, outcome: 'refused' }); dispatch({ kind: 'WriterAdvanced', id }); return; }
+      const serialized = writerPayloads.get(id);
+      if (serialized === undefined || !decide({ kind: 'WriterInvoking', id })) { cancel(`writer:${id}`); writerPayloads.delete(id); dispatch({ kind: 'WriterSettled', id, outcome: 'refused' }); dispatch({ kind: 'WriterAdvanced', id }); return; }
+      writerPayloads.delete(id);
       let completion: void | Promise<void>;
       try { completion = options.transport.send(serialized); }
       catch (error) { dispatch({ kind: 'WriterSettled', id, outcome: 'failed', reason: error instanceof Error ? error.message : 'Transport invocation unknown.' }); dispatch({ kind: 'WriterAdvanced', id }); return; }
       dispatch({ kind: 'WriterAdvanced', id });
-      Promise.resolve(completion).then(() => { cancel(`writer:${id}`); dispatch({ kind: 'WriterSettled', id, outcome: 'completed' }); }, error => { cancel(`writer:${id}`); dispatch({ kind: 'WriterSettled', id, outcome: 'failed', reason: error instanceof Error ? error.message : 'Transport completion unknown.' }); });
-    }).catch(error => { cancel(`writer:${id}`); dispatch({ kind: 'WriterSettled', id, outcome: 'refused', reason: error instanceof Error ? error.message : 'Writer refused.' }); });
+      Promise.resolve(completion).then(() => { cancel(`writer:${id}`); writerPayloads.delete(id); dispatch({ kind: 'WriterSettled', id, outcome: 'completed' }); }, error => { cancel(`writer:${id}`); writerPayloads.delete(id); dispatch({ kind: 'WriterSettled', id, outcome: 'failed', reason: error instanceof Error ? error.message : 'Transport completion unknown.' }); });
+    }).catch(error => { if (error instanceof BusyNotInvokedError) { dispatch({ kind: 'WriterEntryDeferred', id }); return; } cancel(`writer:${id}`); writerPayloads.delete(id); dispatch({ kind: 'WriterSettled', id, outcome: 'refused', reason: error instanceof Error ? error.message : 'Writer refused.' }); });
   }
   function publish(effect: Extract<RealtimeEffect, { kind: 'PublishMedia' }>) {
+    const { id, requestId } = effect; mediaPayloads.set(id, effect.frame);
     void options.journal.withFence(options.fence, current => {
-      if (!decide({ kind: 'PublishAdmission', id: effect.id, current })) return;
-      const e = realtimeEvent(effect.frame);
+      if (!decide({ kind: 'PublishAdmission', id, current })) return;
+      const frame = mediaPayloads.get(id); if (!frame) return;
+      const e = realtimeEvent(frame);
       if (e.type !== 'response.output_audio.delta' && e.type !== 'response.output_audio_transcript.delta') return;
       if (e.type === 'response.output_audio.delta') options.onAudio(e.item_id, e.content_index, new Uint8Array(Buffer.from(e.delta, 'base64')), e.response_id);
       else options.onCaption(e.item_id, e.delta, e.response_id);
-    }).catch(() => {}).finally(() => dispatch({ kind: 'PublishCompleted', id: effect.id, requestId: effect.requestId }));
+    }).then(() => { mediaPayloads.delete(id); dispatch({ kind: 'PublishCompleted', id, requestId }); }, error => { mediaPayloads.delete(id); dispatch({ kind: error instanceof BusyNotInvokedError ? 'PublicationDeferred' : 'PublishCompleted', id, requestId }); });
   }
   function runWork(requestId: string, work: AdapterWork, generation: number) {
     switch (work.kind) {
       case 'Request': follow(requestId, work.action); return;
       case 'Policy':
-        void withVoiceDeadline(Promise.resolve().then(() => options.admitInput(work.item)), 2000, schedule).then(decision => follow(requestId, { kind: 'policy', input: { item: work.item, decision } }), () => follow(requestId, { kind: 'policy', input: { item: work.item, decision: 'overflow' } })); return;
+        if (!decide({ kind: 'WorkAdmissionRequested', requestId, generation, work })) { dispatch({ kind: 'PolicyFinished', requestId, item: work.item, decision: 'overflow' }); return; }
+        timer(`policy:${requestId}:${work.item}`, () => dispatch({ kind: 'PolicyFinished', requestId, item: work.item, decision: 'overflow' }));
+        Promise.resolve().then(() => options.admitInput(work.item)).then(decision => dispatch({ kind: 'PolicyFinished', requestId, item: work.item, decision }), () => dispatch({ kind: 'PolicyFinished', requestId, item: work.item, decision: 'overflow' })); return;
       case 'SessionUpdate': dispatch({ kind: 'AdapterWork', requestId, work: { kind: 'Write', id: null, positive: true, frame: realtimeSessionUpdate(options.settings) } }); settled(requestId); return;
       case 'Preparation': {
         const ref = `response:${options.epoch}:${work.response.ref}`;
         const done = (scope: object | null, success: boolean) => dispatch({ kind: 'PreparationFinished', requestId, scope, success });
-        if (generation !== state.safetyGeneration || state.closed) { done(null, true); return; }
+        if (!decide({ kind: 'WorkAdmissionRequested', requestId, generation, work })) { done(null, true); return; }
         if (work.response.origin !== 'input' || !options.prepareResponse || authority.isPrepared(ref)) { done(null, true); return; }
-        const scope = authority.prepare(ref); scopes.set(requestId, scope);
+        const scope = authority.prepare(ref);
         timer(`prepare:${requestId}`, () => done(scope, false));
         Promise.resolve().then(() => options.prepareResponse!(work.response.ref, ref, scope)).then(() => done(scope, true), () => done(scope, false)); return;
       }
       case 'Tool': {
-        if (generation !== state.safetyGeneration || state.closed) { follow(requestId, { kind: 'no-execution', input: { callId: work.call.callId, reason: 'eligibility-unknown' } }); return; }
+        if (!decide({ kind: 'WorkAdmissionRequested', requestId, generation, work })) { dispatch({ kind: 'ToolFinished', requestId, callId: work.call.callId, failed: true }); return; }
         const eligibility = authority.tool(work.call, work.responseRef);
-        void withVoiceDeadline(Promise.resolve().then(() => options.onTool({ ...work.call, eligibility })), 2000, schedule).then(() => { authority.release(eligibility); dispatch({ kind: 'ToolFinished', requestId, callId: work.call.callId, failed: false }); }, () => { authority.release(eligibility); dispatch({ kind: 'ToolFinished', requestId, callId: work.call.callId, failed: true }); }); return;
+        timer(`tool:${requestId}:${work.call.callId}`, () => dispatch({ kind: 'ToolFinished', requestId, callId: work.call.callId, failed: true }));
+        Promise.resolve().then(() => options.onTool({ ...work.call, eligibility })).then(() => dispatch({ kind: 'ToolFinished', requestId, callId: work.call.callId, failed: false }), () => dispatch({ kind: 'ToolFinished', requestId, callId: work.call.callId, failed: true })); return;
       }
       default: settled(requestId);
     }
@@ -155,14 +163,19 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
       case 'RunWork': runWork(effect.requestId, effect.work, effect.generation); break;
       case 'EnterWriter': writer(effect.id, effect.frame); break;
       case 'PublishMedia': publish(effect); break;
-      case 'CancelPreparation': cancel(`prepare:${effect.requestId}`); scopes.delete(effect.requestId); break;
-      case 'WriterTimer': timer(`writer:${effect.id}`, () => dispatch({ kind: 'WriterSettled', id: effect.id, outcome: 'failed', reason: 'Writer deadline exceeded.' })); break;
-      case 'RequestTimer': timer(effect.requestId, () => dispatch({ kind: 'RequestExpired', requestId: effect.requestId })); break;
+      case 'ProviderTimer': cancel('provider-ack'); timers.set('provider-ack', schedule(effect.delay, () => dispatch({ kind: 'ProviderExpired', token: effect.token }))); break;
+      case 'CancelProviderTimer': cancel('provider-ack'); break;
+      case 'CancelWriter': cancel(`writer:${effect.id}`); writerPayloads.delete(effect.id); break;
+      case 'CancelTool': cancel(`tool:${effect.requestId}:${effect.callId}`); break;
+      case 'CancelPolicy': cancel(`policy:${effect.requestId}:${effect.item}`); break;
+      case 'CancelPreparation': cancel(`prepare:${effect.requestId}`); break;
+      case 'WriterTimer': timer(`writer:${effect.id}`, () => { writerPayloads.delete(effect.id); dispatch({ kind: 'WriterExpired', id: effect.id, stage: effect.stage }); }); break;
+      case 'RequestTimer': timer(effect.requestId, () => dispatch({ kind: 'RequestExpired', requestId: effect.requestId, token: effect.token })); break;
       case 'CancelRequestTimer': cancel(effect.requestId); break;
       case 'StopRenderer': options.stopRenderer(); break;
       case 'Gap': options.onGap(effect.reason); break;
       case 'AuthorityFault': options.onGap(`journal-${effect.reason}-requires-reconciliation`); dispatch({ kind: 'LocalClose', requestId: 'fault' }); break;
-      case 'Cleanup': for (const stop of timers.values()) stop(); timers.clear(); scopes.clear(); void Promise.resolve(options.transport.close()).catch(() => {}); break;
+      case 'Cleanup': for (const stop of timers.values()) stop(); timers.clear(); writerPayloads.clear(); mediaPayloads.clear(); void Promise.resolve(options.transport.close()).catch(() => {}); break;
       case 'Resolve': case 'Reject': {
         const r = requests.get(effect.requestId); if (!r) break; requests.delete(effect.requestId);
         if (effect.kind === 'Resolve') r.resolve(effect.value); else r.reject(effect.error ?? new VoiceAuthorityRefusedError(effect.reason)); break;
@@ -171,10 +184,6 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
   }
   return { request, dispatch, authority,
     close: () => submit<void>({ kind: 'LocalClose', requestId: `close:${++sequence}` }),
-    context: async (scope: VoicePreparationScope, requestRef: string, context: string) => {
-      const fresh = await authority.context(scope, requestRef, context); if (!fresh) return;
-      // The committed context operation is rechecked at physical entry by the reducer.
-      await submit({ kind: 'ContextWriteRequested', requestId: `context-send:${++sequence}`, scope, requestRef, context });
-    },
+    context: (scope: VoicePreparationScope, requestRef: string, context: string): Promise<void> => authority.context(scope, requestRef, context),
   };
 }

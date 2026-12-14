@@ -1,20 +1,20 @@
+import { BusyNotInvokedError } from './engine-state.js';
 import type { VoiceReadState, VoiceJson } from '../contracts.js';
 import type { PreparationRoute, ToolRoute, VoiceAuthorityBinding, VoiceGrantInput, VoiceToolEligibility } from '../authority.js';
 import { preparationAuthority, toolAuthority, VoiceAuthorityRefusedError } from '../authority.js';
 import type { VoiceClock, VoiceJournal, VoicePreparationScope, VoiceState } from '../contracts.js';
-import type { VoiceHostClock } from '../clock.js';
 import { addElapsedDuration, durationMs, elapsedTimestamp } from '../clock.js';
 import { reduceVoiceCall, reduceVoiceGrant, reduceVoiceGrantContext } from '../records.js';
 import type { VoiceCallAdmission, VoiceCallFields, VoiceDelegationFields } from '../records.js';
 import { VoiceAdmissionError, VoiceLeaseLostError, VoiceJournalNotificationLostError, canonical } from '../validation.js';
-import type { AttemptId, CapabilityRegistration, RealtimeEffect, RealtimeEvent, RealtimeState } from './state.js';
+import type { AttemptId, CapabilityRegistration, RealtimeEffect, RealtimeEvent } from './state.js';
 
 type Input = RealtimeEvent extends infer E ? E extends RealtimeEvent ? Omit<E, 'sequence' | 'time' | 'epoch' | 'fence'> : never : never;
-/** Synchronous contract queue. Dispatch is decide-only: it never runs effects or callbacks. */
+/** Capability factories use the session queue; this shell owns no protocol state. */
 export function createRealtimeAuthority(options: {
   journal: VoiceJournal; fence: number; epoch: number; incarnation: string; sessionId(): string;
-  clock: VoiceClock; hostClock: VoiceHostClock;
-  port: { dispatch(input: Input): boolean; submit<T>(input: Input & { requestId: string }): Promise<T>; state(): RealtimeState };
+  clock: VoiceClock;
+  port: { dispatch(input: Input): boolean; submit<T>(input: Input & { requestId: string }): Promise<T>; };
 }) {
   let sequence = 0;
   const dispatch = options.port.dispatch;
@@ -28,7 +28,6 @@ export function createRealtimeAuthority(options: {
   function binding(id: string): VoiceAuthorityBinding {
     return Object.freeze({ journal: options.journal, fence: options.fence, epoch: options.epoch, sessionId: options.sessionId(), incarnation: options.incarnation, id });
   }
-  const release = (object: object) => dispatch({ kind: 'CapabilityReleased', object });
   function register(object: object, b: VoiceAuthorityBinding, fields: Pick<CapabilityRegistration, 'kind' | 'responseRef' | 'callId' | 'responseId' | 'expiresAt'>): void {
     dispatch({ kind: 'CapabilityMinted', registration: Object.freeze({ ...fields, id: b.id, object, binding: b, status: 'live', taskId: null }) });
   }
@@ -83,15 +82,12 @@ export function createRealtimeAuthority(options: {
         current: await options.journal.read(), value: value as VoiceJson });
     } catch (error) {
       dispatch({ kind: 'JournalFailed', requestId: event.requestId, effectId: effect.effectId,
-        reason: error instanceof VoiceAdmissionError ? 'admission-refused' : error instanceof VoiceLeaseLostError ? 'lease-lost' : 'storage', error });
+        reason: error instanceof BusyNotInvokedError ? 'stale-admission' : error instanceof VoiceAdmissionError ? 'admission-refused' : error instanceof VoiceLeaseLostError ? 'lease-lost' : 'storage', error });
     }
   }
   return {
     persist,
-    prepared(object: object) { dispatch({ kind: 'PreparationCompleted', object }); },
     isPrepared(responseRef: string) { return dispatch({ kind: 'PreparationProofRequested', responseRef, requestId: `proof:${++sequence}` }); },
-    now() { dispatch({ kind: 'ClockSampled' }); return options.port.state().providerTime!.utc; },
-    close() { dispatch({ kind: 'AuthorityClosed' }); }, release,
     prepare(responseRef: string): VoicePreparationScope {
       const b = binding(`attempt:${options.incarnation}:${++sequence}`);
       const expiresAt = addElapsedDuration(elapsedTimestamp(options.clock.now()), durationMs(2000));
@@ -124,10 +120,9 @@ export function createRealtimeAuthority(options: {
       // Only this private mint can introduce the public opaque type.
       return object as unknown as VoiceToolEligibility;
     },
-    async context(scope: VoicePreparationScope, requestRef: string, context: string): Promise<boolean> {
+    async context(scope: VoicePreparationScope, requestRef: string, context: string): Promise<void> {
       boundary(scope, 'scope');
-      return submit<boolean>({ kind: 'ContextRequested', requestId: `context:${options.incarnation}:${++sequence}`, object: scope, requestRef, context });
+      return submit<void>({ kind: 'ContextRequested', requestId: `context:${options.incarnation}:${++sequence}`, object: scope, requestRef, context });
     },
-    check(scope: VoicePreparationScope, current: VoiceReadState, kind: 'commit' | 'writer') { boundary(scope, kind, current); },
   };
 }

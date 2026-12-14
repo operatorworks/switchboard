@@ -124,7 +124,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
             if (!latest || latest.providerItem !== target.item || latest.contentIndex !== target.contentIndex) throw new VoiceAdmissionError('Interrupt target identity changed.');
             return providerCutoff(latest);
           });
-          await effect(() => provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs)));
+          await provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs));
         }
         await provider!.finishInterrupt?.(command.operationId);
       } else if (command.kind === 'request-task-cancel') result = boundedJson(await effect(() => options.requestTaskCancel!(command.taskRef)));

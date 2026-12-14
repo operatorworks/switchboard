@@ -21,6 +21,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   const s = structuredClone(current);
   if (s.fence !== event.fence || s.providerEpoch !== event.epoch) throw new VoiceAdmissionError('Stale Realtime epoch/fence.');
   const snapshot = s.providerState === null ? freshRealtimeSnapshot(event.epoch, incarnation) : readRealtimeSnapshot(s.providerState, event.epoch);
+  if (event.expectedRevision !== undefined && snapshot.revision !== event.expectedRevision) throw new VoiceAdmissionError('Realtime provider revision changed; reconciliation required.');
   const l = fromSnapshot(snapshot); const a = event.action; const x = a.input as unknown as ActionFields;
   const work: AdapterWork[] = []; let value: VoiceJson = null;
   const notices: { kind: string; data: VoiceJson }[] = [];
@@ -91,7 +92,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         if (x.refused && x.id && s.operations[x.id] && !x.id.startsWith(`response:${epoch}:`)) { s.operations[x.id]!.status = 'rejected'; s.operations[x.id]!.effect = 'none'; }
         if (l.current && x.id === responseKey(epoch, l.current.ref) && l.phase !== 'active' && l.phase !== 'idle') {
           if (x.refused && l.interrupting) { const p = s.operations[x.id]!; p.effect = 'none'; l.waiting = l.current; l.current = null; l.phase = 'idle'; l.deadline = null; }
-          else { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
+          else { if (x.refused) { const p = s.operations[x.id]!; p.status = 'rejected'; p.effect = 'none'; } l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
         } else if (!x.refused) work.push({ kind: 'Gap', reason: 'provider-operation-unknown' });
         break;
       case 'cancel': cancelling(); if (l.responseId) cancel(l.responseId); break;
