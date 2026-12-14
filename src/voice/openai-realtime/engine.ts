@@ -201,6 +201,11 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       const r = event.value as unknown as DurableResult;
       engine({ initialized: true, snapshot: r.snapshot, sessionId: event.current.descriptor.sessionId, interruptIds: Object.keys(event.current.operations).filter(id => id.startsWith(`interrupt:${state.epoch}:`)).map(id => id.slice(`interrupt:${state.epoch}:`.length)) });
       if (state.closed) { settle(request.requestId); return finish(); }
+      if (request.action.kind === 'clear') for (const w of [...state.engine.writes]) {
+        if (!w.positive || w.scope || w.status === 'invoked' || w.generation === state.safetyGeneration) continue;
+        const refused = reduceEngine(state, { ...event, kind: 'WriterSettled', id: w.id, outcome: 'refused' })!;
+        state = refused.state; effects.push(...refused.effects);
+      }
       const deadline = r.snapshot.reconciliation.kind === 'clear' ? r.snapshot.providerDeadline : null;
       if (deadline === null) { engine({ providerTimer: null }); effects.push({ kind: 'CancelProviderTimer' }); }
       else if (state.engine.providerTimer?.deadline !== deadline) {
@@ -247,7 +252,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
         const receipt = event.current.operations[w.operation]; committed = !!receipt && receipt.status !== 'rejected' && receipt.effect !== 'none';
         if ((w.frame as { type: string }).type === 'response.create' && owner(event.current)) {
           const snapshot = readRealtimeSnapshot(event.current.providerState, state.epoch);
-          committed &&= snapshot.phase === 'creating' && !snapshot.protocol.cancelRequested && snapshot.reconciliation.kind === 'clear' && !!snapshot.response && w.operation === `response:${state.epoch}:${snapshot.response.response.ref}` && !snapshot.response.invoked;
+          committed &&= snapshot.phase === 'creating' && !snapshot.protocol.cancelRequested && snapshot.reconciliation.kind === 'clear' && !!snapshot.response && w.operation === (event.current.operations[`response:${state.epoch}:${snapshot.response.response.ref}`]?.result as { createId?: string } | null)?.createId && !snapshot.response.invoked;
         }
       }
       const allowed = event.bufferedAmount <= 256000 && !!w && committed && w.status === 'waiting' && owner(event.current) && !state.closed && event.time.elapsed < w.expiresAt
@@ -256,7 +261,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       effects.push({ kind: 'Decision', allowed }); return finish();
     }
     case 'WriterInvoking': {
-      const w = state.engine.writes.find(w => w.id === event.id); const allowed = !!w && w.status === 'permitted';
+      const w = state.engine.writes.find(w => w.id === event.id); const allowed = !!w && w.status === 'permitted' && !state.closed && event.time.elapsed < w.expiresAt && (!w.positive || w.generation === state.safetyGeneration && !interrupted() && state.reconciliation.kind === 'clear');
       if (allowed) {
         engine({ writes: state.engine.writes.map(v => v === w ? { ...v, status: 'invoked' } : v) });
         effects.push({ kind: 'WriterTimer', id: w.id, stage: 'completion' });

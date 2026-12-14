@@ -40,6 +40,8 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
     const id = responseKey(epoch, ref.ref); if (s.operations[id]) return;
     s.operations[id] = { ...op(id, ref), effect: 'none', result: { phase: 'queued', origin: ref.origin } }; l.waiting = ref;
   };
+  const queuedResponse = () => Object.values(s.operations).find(p => p.id.startsWith(`response:${epoch}:`) && p.effect === 'none' && p.status === 'intent' && (p.result as { phase?: string } | null)?.phase === 'queued');
+  const createId = () => l.current ? (s.operations[responseKey(epoch, l.current.ref)]?.result as { createId?: string } | null)?.createId ?? null : null;
   const cancel = (id: string) => send(`cancel:${epoch}:${id}`, { id }, { type: 'response.cancel', response_id: id });
   const cancelling = () => { if (l.current && l.phase !== 'unknown') { l.phase = 'cancelling'; l.deadline = addProviderDuration(now, durationMs(2000)); setResponseStatus(s.operations[responseKey(epoch, l.current.ref)], 'cancelling'); } };
   const interruptKey = (id: string) => `interrupt:${epoch}:${id}`;
@@ -90,11 +92,13 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
       }
       case 'promote': {
         if (l.phase !== 'idle' || l.interrupting || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length) break;
+        if (!l.waiting && queuedResponse()) l.waiting = JSON.parse(queuedResponse()!.payload) as ResponseRef;
         if (!l.waiting) { const pending = Object.values(s.operations).find(p => p.id.startsWith(`followup:${epoch}:`) && p.effect === 'none');
           if (pending) { pending.effect = 'complete'; enqueue(pending.result as unknown as ResponseRef); } }
         if (!l.waiting) break;
         const ref = l.waiting; const p = s.operations[responseKey(epoch, ref.ref)]; if (!p || p.effect !== 'none') throw new Error('Unknown response cannot be resent.');
         p.effect = 'unknown'; p.result = { phase: 'preparing', origin: ref.origin }; l.waiting = null; l.current = ref; l.responseId = null; l.invoked = false; l.phase = 'preparing'; l.deadline = null;
+        if (queuedResponse()) l.waiting = JSON.parse(queuedResponse()!.payload) as ResponseRef;
         work.push({ kind: 'Preparation', response: ref }); break;
       }
       case 'prepared': {
@@ -105,19 +109,28 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
           l.phase = 'idle'; l.current = null; l.deadline = null; work.push({ kind: 'Fail', reason: 'Response preparation failed before provider write.' }, { kind: 'Gap', reason: 'response-prepare-failed' }); break;
         }
         if (l.interrupting) { const p = s.operations[responseKey(epoch, x.ref)]!; p.effect = 'none'; p.result = { phase: 'queued', origin: l.current!.origin }; l.waiting = l.current; l.current = null; l.phase = 'idle'; break; }
-        l.phase = 'creating'; l.deadline = null; s.operations[responseKey(epoch, x.ref)]!.result = { phase: 'creating', origin: l.current!.origin };
-        work.push({ kind: 'Write', id: responseKey(epoch, x.ref), positive: true, frame: { event_id: clientEventId(responseKey(epoch, x.ref)), type: 'response.create', response: { metadata: { input_ref: x.ref, origin: l.current!.origin } } } }); break;
+        l.phase = 'creating'; l.deadline = null;
+        const id = `create-attempt:${epoch}:${x.ref}:${snapshot.revision}`;
+        s.operations[id] = op(id, { ref: x.ref, origin: l.current.origin });
+        s.operations[responseKey(epoch, x.ref)]!.result = { phase: 'creating', origin: l.current.origin, createId: id };
+        work.push({ kind: 'Write', id, positive: true, frame: { event_id: clientEventId(id), type: 'response.create', response: { metadata: { input_ref: x.ref, origin: l.current.origin } } } }); break;
       }
       case 'invoked':
-        if (l.current && x.id === responseKey(epoch, l.current.ref) && !['idle', 'active'].includes(l.phase)) { l.invoked = true; l.deadline = addProviderDuration(x.admittedAt, durationMs(2000)); }
+        if (l.current && x.id === createId() && !['idle', 'active'].includes(l.phase)) { l.invoked = true; l.deadline = addProviderDuration(x.admittedAt, durationMs(2000)); }
         break;
-      case 'write-failed':
-        if (x.refused && x.id && s.operations[x.id] && !x.id.startsWith(`response:${epoch}:`)) { s.operations[x.id]!.status = 'rejected'; s.operations[x.id]!.effect = 'none'; }
-        if (l.current && x.id === responseKey(epoch, l.current.ref) && l.phase !== 'active' && l.phase !== 'idle') {
-          if (x.refused && l.interrupting) { const p = s.operations[x.id]!; p.effect = 'none'; l.waiting = l.current; l.current = null; l.phase = 'idle'; l.deadline = null; }
-          else { if (x.refused) { const p = s.operations[x.id]!; p.status = 'rejected'; p.effect = 'none'; } l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
-        } else if (!x.refused) work.push({ kind: 'Gap', reason: 'provider-operation-unknown' });
+      case 'write-failed': {
+        const matching = createId() !== null && x.id === createId();
+        if (x.refused && x.id && s.operations[x.id]) { s.operations[x.id]!.status = 'rejected'; s.operations[x.id]!.effect = 'none'; }
+        if (l.current && matching && l.phase !== 'active' && l.phase !== 'idle') {
+          const p = s.operations[responseKey(epoch, l.current.ref)]!;
+          if (x.refused) {
+            p.effect = 'none'; p.result = { phase: l.interrupting ? 'queued' : 'preparation-failed', origin: l.current.origin };
+            if (l.interrupting) l.waiting = l.current; else p.status = 'rejected';
+            l.current = null; l.phase = 'idle'; l.deadline = null;
+          } else { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
+        } else if (!x.refused && !x.id?.startsWith(`create-attempt:${epoch}:`)) work.push({ kind: 'Gap', reason: 'provider-operation-unknown' });
         break;
+      }
       case 'cancel': cancelling(); if (l.responseId) cancel(l.responseId); break;
       case 'clear': {
         const key = interruptKey(x.id); const prior = s.operations[key];
@@ -149,8 +162,8 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         // Unconsumed create authority is positive evidence of no provider effect.
         if (l.current && l.phase !== 'preparing' && !l.invoked && !l.responseId && l.phase !== 'unknown') {
           const p = s.operations[responseKey(epoch, l.current.ref)]!;
-          const attempt = `create-attempt:${epoch}:${l.current.ref}:${snapshot.revision}`;
-          s.operations[attempt] = { ...p, id: attempt, status: 'rejected', effect: 'none' };
+          const attempt = createId();
+          if (attempt && s.operations[attempt]) { s.operations[attempt]!.status = 'rejected'; s.operations[attempt]!.effect = 'none'; }
           p.effect = 'none'; p.result = { phase: 'queued', origin: l.current.origin };
           l.waiting = l.current; l.current = null; l.phase = 'idle'; l.deadline = null;
         }
@@ -203,6 +216,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
             if (l.responseId === r.id) break;
             if (!l.current || r.metadata?.input_ref !== l.current.ref || !['creating', 'cancelling', 'unknown'].includes(l.phase)) { cancel(r.id); break; }
             if (mode === 'sideband') { const id = `output-buffer:${epoch}`; s.operations[id] = { ...op(id, {}), status: 'accepted', effect: 'complete', result: { responseId: r.id, drained: false } }; }
+            if (createId()) ack(createId()!, { responseId: r.id, status: 'created' });
             ack(responseKey(epoch, l.current.ref), { responseId: r.id, status: 'active', origin: l.current!.origin }); l.responseId = r.id; l.invoked = true;
             if (l.interrupting || l.phase === 'cancelling') { cancelling(); cancel(r.id); } else { l.phase = 'active'; l.deadline = null; } break;
           }
@@ -219,7 +233,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
             if (l.responseId === r.id && l.current) ack(responseKey(epoch, l.current.ref), { responseId: r.id, status: r.status!, origin: l.current!.origin });
             for (const p of Object.values(s.operations)) if (p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown') {
               const c = p.result as unknown as PendingCall; if (c.event.response_id !== r.id) continue;
-              const eligible = active && c.incarnation === incarnation && !providerReached(now, c.expiresAt) && c.event.status === 'completed' && r.status === 'completed' && r.output?.some((i) => i.type === 'function_call' && i.call_id === c.event.call_id && i.status === 'completed');
+              const eligible = active && c.incarnation === incarnation && !providerReached(now, c.expiresAt) && c.event.status === 'completed' && r.status === 'completed' && r.output?.some((i) => i.type === 'function_call' && i.call_id === c.event.call_id && i.status === 'completed' && i.name === c.event.name && i.arguments === c.event.arguments);
               ack(p.id, { callId: c.event.call_id, responseId: r.id, eligibility: eligible ? 'completed' : 'unknown', arguments: c.event.arguments, expiresAt: c.expiresAt, incarnation, terminal: r.status! });
               if (eligible && c.event.name === 'run_agent') work.push({ kind: 'Tool', call: { ...c.event, epoch, responseId: r.id, callId: c.event.call_id, name: 'run_agent', status: 'completed' }, responseRef: responseKey(epoch, l.current!.ref) });
               else { work.push({ kind: 'Gap', reason: 'tool-not-executed' }); request('no-execution', { callId: c.event.call_id, reason: c.incarnation !== incarnation || providerReached(now, c.expiresAt) ? 'eligibility-unknown' : 'ineligible-response' }); }
@@ -244,7 +258,8 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
             if (!named || named.effect === 'complete') break;
             if (named.id.startsWith(`cancel:${epoch}:`) && Object.values(s.operations).some(p => p.id.startsWith(`response:${epoch}:`) && (p.result as { responseId?: string } | null)?.responseId === named.id.slice(`cancel:${epoch}:`.length) && ['completed', 'cancelled', 'failed', 'incomplete'].includes((p.result as { status: string }).status))) break;
             named.status = 'outcome-unknown'; named.effect = 'unknown';
-            if (l.current && named.id === responseKey(epoch, l.current.ref) || named.id.startsWith(`cancel:${epoch}:`)) l.phase = 'unknown';
+            if (l.current && named.id === createId()) { const p = s.operations[responseKey(epoch, l.current.ref)]!; p.status = 'outcome-unknown'; p.effect = 'unknown'; }
+            if (l.current && (named.id === createId() || named.id === responseKey(epoch, l.current.ref)) || named.id.startsWith(`cancel:${epoch}:`)) l.phase = 'unknown';
             work.push({ kind: 'Gap', reason: 'provider-operation-unknown' }); break;
           }
         }

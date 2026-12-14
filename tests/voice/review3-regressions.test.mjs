@@ -80,7 +80,7 @@ test('interrupt preserves prepared grants without repeating host preparation', a
   assert.equal(preparations, 1); assert.equal((await f.store.journal.read()).operations['grant:grant'].result.revoked, false);
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1);
 });
-test('expired creation writer entry cannot send after reconciliation starts another response', async () => {
+test('expired uninvoked creation is rejected with no effect and cannot send after another response starts', async () => {
   const timer = timers(); const f = makeRealtimeFixture({ schedule: timer.schedule });
   let release; const held = new Promise(r => { release = r; }); let first = true;
   const original = f.store.journal.withFence;
@@ -88,7 +88,8 @@ test('expired creation writer entry cannot send after reconciliation starts anot
   f.sent.length = 0;
   f.store.journal.withFence = async (...args) => { if (first) { first = false; await held; } return original(...args); };
   const work = f.commit('a'); const failed = assert.rejects(work); await flush(); timer.first(); await failed;
-  await f.r.reconcileResponse({ ref: 'a', outcome: 'not-created' }); await f.commit('b');
+  const receipt = (await f.store.journal.read()).operations['response:1:a']; assert.equal(receipt.status, 'rejected'); assert.equal(receipt.effect, 'none');
+  await f.commit('b');
   release(); await flush();
   assert.deepEqual(f.sent.filter(e => e.type === 'response.create').map(e => e.response.metadata.input_ref), ['b']);
 });

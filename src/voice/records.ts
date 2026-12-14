@@ -85,7 +85,7 @@ export function reduceVoiceCall(s: VoiceState, call: VoiceCallFields, args: Voic
   }
   if (s.providerEpoch !== call.epoch) throw new VoiceAdmissionError('Stale provider call.');
   const permit = s.operations[`eligibility:${call.epoch}:${call.callId}`]; const evidence = permit?.result;
-  if (!permit || permit.status !== 'accepted' || permit.effect !== 'complete' || !object(evidence) || evidence.eligibility !== 'completed' || evidence.callId !== call.callId || evidence.responseId !== call.responseId) throw new VoiceAdmissionError('No durable terminal tool permit.');
+  if (!permit || permit.status !== 'accepted' || permit.effect !== 'complete' || !object(evidence) || evidence.eligibility !== 'completed' || evidence.callId !== call.callId || evidence.responseId !== call.responseId || evidence.arguments !== call.arguments || evidence.terminal !== 'completed' || (s.providerState as { incarnation?: string } | null)?.incarnation !== evidence.incarnation) throw new VoiceAdmissionError('No durable terminal tool permit.');
   const grant = grantOf(s.operations[`grant:${args.requestRef}`]);
   if (!grant || grant.revoked || grant.epoch !== call.epoch || responseIdOf(s.operations[grant.responseRef]) !== call.responseId || !grant.targets.includes(args.agentId)) throw new VoiceAdmissionError('No eligible delegation grant.');
   if (grant.payload !== null && grant.payload !== payload) throw new VoiceAdmissionError('Delegation payload changed.');

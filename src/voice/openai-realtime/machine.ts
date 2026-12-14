@@ -106,6 +106,10 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
       } else if (entry?.kind === 'tool') {
         allowed &&= event.boundary === 'commit' || event.boundary === 'claim' ? entry.status === 'live' : event.boundary === 'native' && entry.status === 'claimed' && entry.taskId === event.taskId;
       }
+      if (allowed && entry?.kind === 'tool' && event.current) {
+        const permit = event.current.operations[`eligibility:${state.epoch}:${entry.callId}`]?.result as { incarnation?: string; expiresAt?: number; terminal?: string } | null;
+        allowed = permit?.incarnation === state.incarnation && permit.terminal === 'completed' && typeof permit.expiresAt === 'number' && event.time.provider < permit.expiresAt;
+      }
       if (allowed && entry?.kind === 'tool' && event.boundary === 'native') {
         const call = event.current?.operations[`call:${state.epoch}:${entry.callId}`]?.result;
         allowed = !!event.taskId && event.current?.operations[event.taskId]?.status === 'intent' && !!call && typeof call === 'object'
