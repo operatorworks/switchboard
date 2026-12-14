@@ -221,3 +221,31 @@ reporting completion only; they cannot defer scope or lease admission. Expiry
 before transport admission records no provider effect and emits no ambiguous-write
 gap. Cleanup failure preserves an already observed TTS HTTP status. These results
 are controlled regressions, without another live provider qualification run.
+
+## Realtime redesign integration gate (2026-12-14)
+
+The reducer and ordered-queue implementation passed the full serialized local
+gate on Node 24.22.3 and npm 11.19.1: lint, type checks, 1,177 source tests,
+build, package verification, guarded Codex tests, AG-UI verification and compiler
+controls. Package verification repeated 332 installed voice scenarios. There were
+no failed or skipped offline tests. The guarded run passed 38 named tests and
+20 inert controls. Compiler controls do not establish native compatibility or
+confinement.
+
+Source and installed voice runs each passed seeds 1–64 with 128 choices per seed
+(8,192 choices), 72 boundary permutations, and the independent statechart's
+86,112 states and 343,640 edges. Its fair-success analysis found no stranded
+interrupt; all four mutations produced counterexamples. The regression manifest
+covers 174 source obligations through 242 bindings to 183 named scenarios.
+
+Both bounded live workloads were invoked once, sequentially, using the configured
+login shell and operator CI environment. Cascade skipped because
+`DEEPGRAM_API_KEY` was absent. Realtime skipped because `OPENAI_API_KEY` and
+`DEEPGRAM_API_KEY` were absent. Neither made a provider request. Exit zero with a
+skip is not a live pass: final redesign integration remains blocked pending
+provider credentials in that authorized environment and successful bounded live
+runs. Earlier live observations above do not qualify the redesigned adapter.
+
+Sideband delivery, physical rendering and acoustic timing remain outside these
+relay workloads. No raw audio, transcripts, frames or credential values are
+retained as qualification evidence.
