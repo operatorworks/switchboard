@@ -1,0 +1,30 @@
+{
+  "seat": "grok",
+  "requested_model": "grok-4.7",
+  "status": "complete",
+  "started_at": "2026-12-14T01:45:11.767161+00:00",
+  "prompt_sha256": "990b6dfc7be8ae91919d59f9ea7a45ec1c7619c585bd40ee035a63ddee37db6d",
+  "reported_model": "grok-4.7",
+  "repository": "<checkout>",
+  "command": [
+    "<local-path>",
+    "--prompt-file",
+    "<checkout>/.agents/plans/realtime-adapter-redesign/research/proposals/pass-1/grok/request.txt",
+    "--output-format",
+    "json",
+    "--model",
+    "grok-4.7",
+    "--reasoning-effort",
+    "high",
+    "--permission-mode",
+    "bypassPermissions",
+    "--sandbox",
+    "disabled"
+  ],
+  "exit_code": 0,
+  "usage_models": [
+    "grok-4.7"
+  ],
+  "duration_seconds": 1010.4,
+  "repository_unchanged": true
+}

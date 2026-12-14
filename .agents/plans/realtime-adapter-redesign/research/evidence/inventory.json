@@ -1,0 +1,11 @@
+{
+  "TRIAGE.md": "session-evidence/TRIAGE.md",
+  "TRIAGE2.md": "session-evidence/TRIAGE2.md",
+  "TRIAGE3.md": "session-evidence/TRIAGE3.md",
+  "round4-opus.json": "session-evidence/gauntlet/review4/pass-1/results/fixes/opus-sol-1/opus/review.json",
+  "round4-sol.json": "session-evidence/gauntlet/review4/pass-1/results/fixes/opus-sol-1/sol/review.json",
+  "round4-agy.json": "session-evidence/gauntlet/review4/pass-1/results/fixes/agy-1/review.json",
+  "prior-README.md": "docs/reviews/live-voice/README.md",
+  "prior-roots.json": "docs/reviews/live-voice/roots.json",
+  "prior-findings.json": "docs/reviews/live-voice/findings.json"
+}
