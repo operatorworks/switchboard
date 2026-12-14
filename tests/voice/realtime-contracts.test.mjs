@@ -73,9 +73,9 @@ test('one immutable interrupt plan deduplicates targets and requires every plann
   await f.r.connection.truncate('item', 0, 0);
   await assert.rejects(f.r.connection.truncate('item', 0, 1), /changed/);
   let finished = false; const finish = f.r.connection.finishInterrupt('stop').then(() => { finished = true; });
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await flush(); assert.equal(finished, false);
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 0 }); await flush(); assert.equal(finished, false);
   await f.r.connection.truncate('other-item', 0, 0);
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'other-item', content_index: 0 }); await finish;
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'other-item', content_index: 0, audio_end_ms: 0 }); await finish;
   assert.equal(f.sent.filter(e => e.type === 'conversation.item.truncate').length, 2);
   assert(Object.values((await f.store.journal.read()).generations).every(g => g.retiredAt !== null));
 });
@@ -100,6 +100,7 @@ test('session uses returned target membership, latest ACK and captured retiremen
       });
       if (returnsPlan) return Object.freeze({ interruptionId: id, providerEpoch: 1, retirementIds: ['g'], targets: [{ generationIds: ['g'], item: 'item', contentIndex: 0 }] });
     };
+    if (returnsPlan) f.provider.finishInterrupt = async () => { await f.store.journal.transact(1, state => { state.generations.g.retiredAt = 1000; return { state, events: [], value: null }; }); };
     const state = await f.store.journal.read();
     const result = await f.session.command({ kind: 'interrupt-speech', operationId: 'stop', fence: 1, version: state.controlVersion });
     assert.equal(result.status, 'accepted'); assert.deepEqual(f.truncations, [['item', 0, 1000]]);
@@ -111,6 +112,7 @@ test('offline epoch advancement invalidates grants and prepares the retained inp
   let preparations = 0; let bridge;
   const f = makeRealtimeFixture({ prepareResponse: async () => { preparations++; } }); await f.commit('input');
   bridge = bridgeFor(f.store.journal); await bridge.grant(grant); await f.commit('waiting');
+  await f.store.journal.transact(1, state => { state.providerEpoch = 2; return { state, events: [], value: null }; });
   await rt.replaceRealtimeEpoch(f.store.journal, 1, { epoch: 2, oldConversationRetired: true });
   const current = await f.store.journal.read(); assert.equal(current.providerEpoch, 2); assert.equal(current.providerState.schema, 2);
   assert.equal(current.operations['grant:grant'].result.revoked, true); assert.equal(current.providerState.waiting.ref, 'waiting');

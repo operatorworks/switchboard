@@ -17,10 +17,11 @@ export type AdapterWork =
   | { readonly kind: 'Tool'; readonly call: VoiceCallFields; readonly responseRef: string }
   | { readonly kind: 'Gap' | 'Fatal' | 'Fail'; readonly reason: string }
   | { readonly kind: 'WaitFinish'; readonly id: string }
-  | { readonly kind: 'FinishReady' | 'SessionUpdate' };
+  | { readonly kind: 'FinishReady' | 'SessionUpdate' | 'Promotion' };
 export interface DurableResult { readonly snapshot: RealtimeSnapshot; readonly work: readonly AdapterWork[]; readonly value: VoiceJson; }
 export interface WriteRecord { readonly scope: object | null; readonly id: string; readonly operation: string | null; readonly requestId: string; readonly frame: VoiceJson; readonly generation: number; readonly positive: boolean; readonly status: 'waiting' | 'permitted' | 'invoked'; readonly expiresAt: number; }
 export interface EngineState {
+  readonly interruptIds: readonly string[];
   readonly providerTimer: { readonly token: string; readonly deadline: ProviderDeadlineUtc } | null; readonly sessionId: string; readonly tools: number; readonly promotions: readonly Extract<RealtimeEvent, { kind: 'AdapterRequested' }>[]; readonly initialized: boolean; readonly snapshot: RealtimeSnapshot | null;
   readonly requests: Readonly<Record<string, { readonly timerToken: string | null; readonly tolerant: boolean; readonly count: number; readonly value: VoiceJson; readonly error: string | null; readonly bytes: number }>>;
   readonly transaction: Extract<RealtimeEvent, { kind: 'AdapterRequested' }> | null;
@@ -68,4 +69,4 @@ export type EngineEffect =
   | { readonly kind: 'CancelRequestTimer'; readonly requestId: string }
   | { readonly kind: 'Cleanup' }
   | { readonly kind: 'Decision'; readonly allowed: boolean };
-export function freshEngine(): EngineState { return { providerTimer: null, sessionId: '', tools: 0, promotions: [], initialized: false, snapshot: null, requests: {}, transaction: null, writes: [], writer: null, publisher: null, media: [], finishes: [], preparing: [], toolLaunches: [], policies: [] }; }
+export function freshEngine(): EngineState { return { interruptIds: [], providerTimer: null, sessionId: '', tools: 0, promotions: [], initialized: false, snapshot: null, requests: {}, transaction: null, writes: [], writer: null, publisher: null, media: [], finishes: [], preparing: [], toolLaunches: [], policies: [] }; }

@@ -33,7 +33,7 @@ async function interruptFixture(extra = {}) {
 }
 test('late truncation recovery retires interrupted playback and restores capture', async () => {
   const f = await interruptFixture(); f.timer.fire(); assert.equal((await f.command).status, 'outcome-unknown');
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await f.r.connection.finishInterrupt('stop');
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 0 }); await f.r.connection.finishInterrupt('stop');
   const s = await f.store.journal.read(); assert.notEqual(s.generations.g.retiredAt, null); assert.equal(s.speaking, false); assert.equal(s.listening, true);
   assert.equal(await f.session.capture(new Uint8Array(2), { fence: 1, ...media }), true);
   const events = (await f.store.journal.replay(0, 256)).envelopes;
@@ -44,13 +44,13 @@ test('late truncation recovery retires interrupted playback and restores capture
 for (const failure of ['prepare', 'send']) test(`interrupt settles independently of next response ${failure} failure`, async () => {
   const f = await interruptFixture({ prepareResponse: async id => { if (id === 'b' && failure === 'prepare') throw new Error('synthetic'); } });
   if (failure === 'send') f.transport.send = async raw => { if (JSON.parse(raw).type === 'response.create') throw new Error('synthetic'); };
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 });
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 0 });
   assert.equal((await f.command).status, 'accepted'); assert.notEqual((await f.store.journal.read()).generations.g.retiredAt, null);
   assert(f.gaps.includes(failure === 'prepare' ? 'response-prepare-failed' : 'response-create-unknown'));
 });
 test('truncation arriving during finishInterrupt releases the wait and cancels its timer', async () => {
   const f = await interruptFixture(); assert.equal(f.timer.timers.size, 1); const finishTimer = [...f.timer.timers][0];
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 });
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 0 });
   assert.equal((await f.command).status, 'accepted'); assert.equal(f.timer.timers.has(finishTimer), false); assert.equal(f.timer.timers.size, 1, 'the next response owns a distinct provider acknowledgement timer');
   assert.equal((await f.store.journal.read()).providerState.interruptPlan !== null, false); assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
   await f.r.receive({ type: 'response.created', response: { id: 'next', metadata: { input_ref: 'b' } } }); assert.equal(f.timer.timers.size, 0);

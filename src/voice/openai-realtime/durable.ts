@@ -1,4 +1,5 @@
-import type { VoiceJson, VoiceOperation, VoiceState } from '../contracts.js';
+import { createHash } from 'node:crypto';
+import type { VoiceInterruptPlan, VoiceJson, VoiceOperation, VoiceState } from '../contracts.js';
 import { addProviderDuration, durationMs, latestHostTimestamp, hostTimestamp, providerReached } from '../clock.js';
 import { canonical, VoiceAdmissionError } from '../validation.js';
 import { retirePlayback } from '../playback.js';
@@ -7,6 +8,7 @@ import { captureInterruptPlan } from './interrupt-plan.js';
 import { freshRealtimeSnapshot, readRealtimeSnapshot } from './state.js';
 import type { ProviderDeadlineUtc } from '../clock.js';
 import type { ResponseRef } from './state.js';
+export function clientEventId(id: string): string { return `client-${createHash('sha256').update(id).digest('hex')}`; }
 interface ActionFields { item: string; decision: string; ref: string; success: boolean; id: string; admittedAt: ProviderDeadlineUtc; refused: boolean; index: number; ms: number; callId: string; operationId: string; result: VoiceJson; reason: string; outcome: string; responseId: string; taskRef: string; revision: number; text: string; narrate: boolean; audio: string; frame: VoiceJson; }
 interface PendingCall { event: { response_id: string; call_id: string; status: string; name: string; arguments: string }; expiresAt: ProviderDeadlineUtc; incarnation: string; }
 import type { AdapterRequest, AdapterWork, DurableResult } from './engine-state.js';
@@ -31,7 +33,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   const send = (id: string, payload: VoiceJson, frame: VoiceJson, positive = false) => {
     const prior = s.operations[id];
     if (prior) { if (prior.payload !== canonical(payload)) throw new VoiceAdmissionError('Provider operation changed.'); return; }
-    s.operations[id] = op(id, payload); work.push({ kind: 'Write', id, frame, positive });
+    s.operations[id] = op(id, payload); work.push({ kind: 'Write', id, frame: { ...(frame as object), event_id: clientEventId(id) }, positive });
   };
   const ack = (id: string, result: VoiceJson) => { const p = s.operations[id]; if (p) { p.status = 'accepted'; p.effect = 'complete'; p.delivery = 'delivered'; p.result = result; } };
   const enqueue = (ref: { ref: string; origin: 'input' | 'tool-result' | 'completion' }) => {
@@ -40,10 +42,31 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   };
   const cancel = (id: string) => send(`cancel:${epoch}:${id}`, { id }, { type: 'response.cancel', response_id: id });
   const cancelling = () => { if (l.current && l.phase !== 'unknown') { l.phase = 'cancelling'; l.deadline = addProviderDuration(now, durationMs(2000)); setResponseStatus(s.operations[responseKey(epoch, l.current.ref)], 'cancelling'); } };
-  const complete = () => !!l.plan && l.plan.targets.every(t => s.operations[`truncate:${epoch}:${t.item}:${t.contentIndex}`]?.effect === 'complete');
+  const interruptKey = (id: string) => `interrupt:${epoch}:${id}`;
+  type InterruptEvidence = { plan: VoiceInterruptPlan; finishRequested: boolean; completed: boolean; buffer: string | null };
+  const evidence = () => l.interruptionId ? s.operations[interruptKey(l.interruptionId)]?.result as unknown as InterruptEvidence | undefined : undefined;
+  const buffer = () => s.operations[`output-buffer:${epoch}`]?.result as { responseId: string; drained: boolean } | undefined;
+  const complete = () => !!l.plan && (mode !== 'relay' || l.plan.targets.every(t => s.operations[`truncate:${epoch}:${t.item}:${t.contentIndex}`]?.effect === 'complete'))
+    && (!l.current || !l.invoked && !l.responseId && l.phase !== 'unknown')
+    && (!evidence()?.buffer || s.operations[`buffer-clear:${epoch}:${evidence()!.buffer}`]?.effect === 'complete');
+  const release = () => {
+    if (!l.interrupting || !evidence()?.finishRequested || !complete()) return;
+    const fact = evidence()!; fact.completed = true;
+    retirePlayback(s, event.time.host, l.interruptedGenerations);
+    l.interruptedGenerations = []; l.interrupting = false; l.plan = null;
+    notices.push({ kind: 'voice.playback', data: { speaking: s.speaking, listening: s.listening } });
+    work.push({ kind: 'FinishReady' }, { kind: 'Promotion' });
+  };
   if (a.kind === 'initialize') {
     const recovered = l.incarnation !== incarnation && l.current !== null;
-    if (recovered) { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
+    if (recovered) { l.phase = 'unknown'; l.deadline = null; work.push({ kind: 'Gap', reason: 'response-create-unknown' });
+      const receipt = s.operations[responseKey(epoch, l.current!.ref)]; if (receipt && receipt.effect === 'unknown') receipt.status = 'outcome-unknown';
+      for (const p of Object.values(s.operations)) if (p.id.startsWith('grant:')) { const g = grantOf(p); if (g?.epoch === epoch && g.operation === null) g.revoked = true; }
+    }
+    for (const p of Object.values(s.operations)) if (p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown') {
+      const c = p.result as unknown as PendingCall;
+      if (c.incarnation !== incarnation) { ack(p.id, { callId: c.event.call_id, eligibility: 'unknown' }); request('no-execution', { callId: c.event.call_id, reason: 'eligibility-unknown' }); work.push({ kind: 'Gap', reason: 'tool-eligibility-unknown' }); }
+    }
     l.incarnation = incarnation;
   } else {
     if (l.incarnation !== incarnation) throw new VoiceAdmissionError('Stale Realtime incarnation.');
@@ -83,7 +106,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         }
         if (l.interrupting) { const p = s.operations[responseKey(epoch, x.ref)]!; p.effect = 'none'; p.result = { phase: 'queued', origin: l.current!.origin }; l.waiting = l.current; l.current = null; l.phase = 'idle'; break; }
         l.phase = 'creating'; l.deadline = null; s.operations[responseKey(epoch, x.ref)]!.result = { phase: 'creating', origin: l.current!.origin };
-        work.push({ kind: 'Write', id: responseKey(epoch, x.ref), positive: true, frame: { type: 'response.create', response: { metadata: { input_ref: x.ref, origin: l.current!.origin } } } }); break;
+        work.push({ kind: 'Write', id: responseKey(epoch, x.ref), positive: true, frame: { event_id: clientEventId(responseKey(epoch, x.ref)), type: 'response.create', response: { metadata: { input_ref: x.ref, origin: l.current!.origin } } } }); break;
       }
       case 'invoked':
         if (l.current && x.id === responseKey(epoch, l.current.ref) && !['idle', 'active'].includes(l.phase)) { l.invoked = true; l.deadline = addProviderDuration(x.admittedAt, durationMs(2000)); }
@@ -97,11 +120,23 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         break;
       case 'cancel': cancelling(); if (l.responseId) cancel(l.responseId); break;
       case 'clear': {
-        if (l.interrupting && l.interruptionId !== x.id) throw new VoiceAdmissionError('Interruption already in progress.');
-        if (!l.interrupting) l.plan = captureInterruptPlan(s, epoch, x.id);
-        l.interruptionId = x.id; l.interrupting = true; l.interruptedGenerations = [...l.plan!.retirementIds]; cancelling();
+        const key = interruptKey(x.id); const prior = s.operations[key];
+        if (prior) { value = (prior.result as unknown as InterruptEvidence).plan as unknown as VoiceJson; break; }
+        if (Object.keys(s.operations).filter(id => id.startsWith('interrupt:')).length >= 256) throw new VoiceAdmissionError('Interrupt evidence budget exhausted; retire logical session.');
+        const captured = captureInterruptPlan(s, epoch, x.id); const previous = l.plan;
+        const targets = [...(previous?.targets ?? [])].map(t => ({ ...t, generationIds: [...t.generationIds] }));
+        for (const t of captured.targets) {
+          const existing = targets.find(p => p.item === t.item && p.contentIndex === t.contentIndex);
+          if (existing) existing.generationIds = [...new Set([...existing.generationIds, ...t.generationIds])];
+          else targets.push({ ...t, generationIds: [...t.generationIds] });
+        }
+        l.plan = { ...captured, retirementIds: [...new Set([...(previous?.retirementIds ?? []), ...captured.retirementIds])], targets };
+        const owner = evidence()?.buffer ?? (mode === 'sideband' && buffer() && !buffer()!.drained ? buffer()!.responseId : null);
+        s.operations[key] = { ...op(key, { id: x.id }), status: 'accepted', effect: 'complete', result: { plan: l.plan, finishRequested: false, completed: false, buffer: owner } as unknown as VoiceJson };
+        l.interruptionId = x.id; l.interrupting = true; l.interruptedGenerations = [...l.plan.retirementIds];
+        if (l.phase !== 'preparing' && (l.invoked || l.responseId)) cancelling();
         if (l.responseId) cancel(l.responseId);
-        if (mode === 'sideband') { work.push({ kind: 'Write', id: null, positive: false, frame: { type: 'output_audio_buffer.clear' } }); retirePlayback(s, event.time.host, l.interruptedGenerations); l.interrupting = false; }
+        if (owner) send(`buffer-clear:${epoch}:${owner}`, { responseId: owner }, { type: 'output_audio_buffer.clear' });
         value = l.plan as unknown as VoiceJson; break;
       }
       case 'truncate':
@@ -110,8 +145,18 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         send(`truncate:${epoch}:${x.item}:${x.index}`, { item: x.item, contentIndex: x.index, milliseconds: x.ms }, { type: 'conversation.item.truncate', item_id: x.item, content_index: x.index, audio_end_ms: x.ms }); break;
       case 'finish':
         if (!l.interrupting || l.interruptionId !== x.id) break;
-        if (!complete()) { work.push({ kind: 'WaitFinish', id: x.id }); break; }
-        retirePlayback(s, event.time.host, l.interruptedGenerations); l.interruptedGenerations = []; l.interrupting = false; l.plan = null; notices.push({ kind: 'voice.playback', data: { speaking: s.speaking, listening: s.listening } }); request('promote'); break;
+        if (evidence()) evidence()!.finishRequested = true;
+        // Unconsumed create authority is positive evidence of no provider effect.
+        if (l.current && l.phase !== 'preparing' && !l.invoked && !l.responseId && l.phase !== 'unknown') {
+          const p = s.operations[responseKey(epoch, l.current.ref)]!;
+          const attempt = `create-attempt:${epoch}:${l.current.ref}:${snapshot.revision}`;
+          s.operations[attempt] = { ...p, id: attempt, status: 'rejected', effect: 'none' };
+          p.effect = 'none'; p.result = { phase: 'queued', origin: l.current.origin };
+          l.waiting = l.current; l.current = null; l.phase = 'idle'; l.deadline = null;
+        }
+        release();
+        if (l.interrupting) work.push({ kind: 'WaitFinish', id: x.id });
+        break;
       case 'function-output': {
         const id = deliveryKey(epoch, x.callId); const prior = s.operations[id]; const payload = { operationId: x.operationId, result: x.result };
         send(id, payload, { type: 'conversation.item.create', item: { type: 'function_call_output', call_id: x.callId, output: JSON.stringify(x.result) } });
@@ -139,7 +184,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         if (l.deadline !== null && providerReached(now, l.deadline) && ['preparing', 'creating', 'cancelling'].includes(l.phase)) { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
         if (l.inputDeadline !== null && providerReached(now, l.inputDeadline)) work.push({ kind: 'Fatal', reason: 'input-commit-unconfirmed-replace-epoch' });
         if (Object.values(l.deletions).some(d => providerReached(now, d))) work.push({ kind: 'Fatal', reason: 'input-delete-unconfirmed-replace-epoch' });
-        for (const p of Object.values(s.operations)) if (p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown') { const c = p.result as unknown as PendingCall; if (providerReached(now, c.expiresAt)) { request('no-execution', { callId: c.event.call_id, reason: 'eligibility-unknown' }); ack(p.id, { callId: c.event.call_id, eligibility: 'unknown' }); work.push({ kind: 'Gap', reason: 'tool-eligibility-unknown' }); } }
+        for (const p of Object.values(s.operations)) if (p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown') { const c = p.result as unknown as PendingCall; if (providerReached(now, c.expiresAt)) { ack(p.id, { callId: c.event.call_id, eligibility: 'unknown' }); request('no-execution', { callId: c.event.call_id, reason: 'eligibility-unknown' }); work.push({ kind: 'Gap', reason: 'tool-eligibility-unknown' }); } }
         request('promote'); break;
       case 'provider': {
         const e = realtimeEvent(x.frame);
@@ -157,6 +202,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
             const r = e.response;
             if (l.responseId === r.id) break;
             if (!l.current || r.metadata?.input_ref !== l.current.ref || !['creating', 'cancelling', 'unknown'].includes(l.phase)) { cancel(r.id); break; }
+            if (mode === 'sideband') { const id = `output-buffer:${epoch}`; s.operations[id] = { ...op(id, {}), status: 'accepted', effect: 'complete', result: { responseId: r.id, drained: false } }; }
             ack(responseKey(epoch, l.current.ref), { responseId: r.id, status: 'active', origin: l.current!.origin }); l.responseId = r.id; l.invoked = true;
             if (l.interrupting || l.phase === 'cancelling') { cancelling(); cancel(r.id); } else { l.phase = 'active'; l.deadline = null; } break;
           }
@@ -174,20 +220,39 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
             for (const p of Object.values(s.operations)) if (p.id.startsWith(`eligibility:${epoch}:`) && p.effect === 'unknown') {
               const c = p.result as unknown as PendingCall; if (c.event.response_id !== r.id) continue;
               const eligible = active && c.incarnation === incarnation && !providerReached(now, c.expiresAt) && c.event.status === 'completed' && r.status === 'completed' && r.output?.some((i) => i.type === 'function_call' && i.call_id === c.event.call_id && i.status === 'completed');
-              ack(p.id, { callId: c.event.call_id, responseId: r.id, eligibility: eligible ? 'completed' : 'unknown' });
+              ack(p.id, { callId: c.event.call_id, responseId: r.id, eligibility: eligible ? 'completed' : 'unknown', arguments: c.event.arguments, expiresAt: c.expiresAt, incarnation, terminal: r.status! });
               if (eligible && c.event.name === 'run_agent') work.push({ kind: 'Tool', call: { ...c.event, epoch, responseId: r.id, callId: c.event.call_id, name: 'run_agent', status: 'completed' }, responseRef: responseKey(epoch, l.current!.ref) });
               else { work.push({ kind: 'Gap', reason: 'tool-not-executed' }); request('no-execution', { callId: c.event.call_id, reason: c.incarnation !== incarnation || providerReached(now, c.expiresAt) ? 'eligibility-unknown' : 'ineligible-response' }); }
             }
-            if (l.responseId === r.id && l.current) { l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; } request('promote'); break;
+            if (l.responseId === r.id && l.current) { l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; } work.push({ kind: 'Promotion' }); break;
           }
           case 'conversation.item.created': case 'conversation.item.added': if (e.item?.type === 'function_call_output') request('reconcile-output', { callId: e.item.call_id as string }); break;
-          case 'conversation.item.truncated': ack(`truncate:${epoch}:${e.item_id}:${e.content_index}`, { truncated: true }); work.push({ kind: 'FinishReady' }); break;
-          case 'error': work.push({ kind: 'Gap', reason: 'provider-error' }); if (e.error?.code !== 'input_audio_buffer_commit_empty' && ['creating', 'cancelling'].includes(l.phase)) l.phase = 'unknown'; break;
+          case 'conversation.item.truncated': {
+            const id = `truncate:${epoch}:${e.item_id}:${e.content_index}`; const p = s.operations[id];
+            if (p && JSON.parse(p.payload).milliseconds === e.audio_end_ms) ack(id, { truncated: true }); break;
+          }
+          case 'output_audio_buffer.started': case 'output_audio_buffer.stopped': {
+            if (e.response_id !== buffer()?.responseId && !(e.type.endsWith('started') && e.response_id === l.responseId)) break;
+            const id = `output-buffer:${epoch}`;
+            s.operations[id] = { ...op(id, {}), status: 'accepted', effect: 'complete', result: { responseId: e.response_id, drained: e.type.endsWith('stopped') } }; break;
+          }
+          case 'output_audio_buffer.cleared': ack(`buffer-clear:${epoch}:${e.response_id}`, { cleared: true }); break;
+          case 'error': {
+            if (e.error.code === 'input_audio_buffer_commit_empty') break;
+            work.push({ kind: 'Gap', reason: 'provider-error' });
+            const named = Object.values(s.operations).find(p => clientEventId(p.id) === e.error.event_id);
+            if (!named || named.effect === 'complete') break;
+            if (named.id.startsWith(`cancel:${epoch}:`) && Object.values(s.operations).some(p => p.id.startsWith(`response:${epoch}:`) && (p.result as { responseId?: string } | null)?.responseId === named.id.slice(`cancel:${epoch}:`.length) && ['completed', 'cancelled', 'failed', 'incomplete'].includes((p.result as { status: string }).status))) break;
+            named.status = 'outcome-unknown'; named.effect = 'unknown';
+            if (l.current && named.id === responseKey(epoch, l.current.ref) || named.id.startsWith(`cancel:${epoch}:`)) l.phase = 'unknown';
+            work.push({ kind: 'Gap', reason: 'provider-operation-unknown' }); break;
+          }
         }
         break;
       }
     }
   }
+  release();
   s.lastHostTime = latestHostTimestamp(hostTimestamp(s.lastHostTime), event.time.host); s.version++; s.providerState = snapshotOf(l, s);
   const result: DurableResult = { snapshot: readRealtimeSnapshot(s.providerState, epoch), work, value };
   // One bounded read-back receipt per epoch. Media stays in the queued owned input.

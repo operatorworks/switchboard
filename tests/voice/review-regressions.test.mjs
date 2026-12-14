@@ -147,7 +147,7 @@ test('response promotion waits for interruption truncation evidence', async () =
   await addPlayback(f.store.journal);
   await f.r.connection.clear('stop'); await f.r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } });
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1); await f.r.connection.truncate('item', 0, 100);
-  await assert.rejects(f.r.connection.finishInterrupt('stop')); await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await f.r.connection.finishInterrupt('stop');
+  await assert.rejects(f.r.connection.finishInterrupt('stop')); await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 100 }); await f.r.connection.finishInterrupt('stop');
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
 });
 test('stalled provider write cannot retain unbounded incoming events', async () => {

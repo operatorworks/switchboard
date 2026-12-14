@@ -216,6 +216,6 @@ test('public interrupt enters adapter clear directly and fences media while its 
   f.store.journal.transactGuarded = async (...args) => { if (clearIngress && first) { first = false; entered.release(); await held.promise; } return original(...args); };
   const version = (await f.store.journal.read()).controlVersion;
   const command = f.session.command({ kind: 'interrupt-speech', operationId: 'stop', fence: 1, version }); await entered.promise;
-  const media = r.receive(audio()); held.release(); await media; assert.equal((await command).status, 'accepted'); assert.equal(callbacks, 0);
+  const media = r.receive(audio()); held.release(); await media; await r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } }); assert.equal((await command).status, 'accepted'); assert.equal(callbacks, 0);
   await f.session.close();
 });

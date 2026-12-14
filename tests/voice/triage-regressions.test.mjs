@@ -78,7 +78,7 @@ test('public interruption waits for real truncation evidence without blocking re
   const interrupt = f.session.command({ kind: 'interrupt-speech', operationId: 'stop', fence: 1, version });
   await flush(); assert(f.sent.some(e => e.type === 'conversation.item.truncate'));
   await f.r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } });
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 });
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 0 });
   assert.equal((await interrupt).status, 'accepted'); const s = await f.store.journal.read();
   assert.notEqual(s.generations.g.retiredAt, null); assert.equal(s.speaking, false); assert.equal(s.providerState.interruptPlan !== null, false);
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);

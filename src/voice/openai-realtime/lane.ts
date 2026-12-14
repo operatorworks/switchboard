@@ -18,7 +18,7 @@ export function freshLane(epoch: number, waiting: ResponseRef | null = null): La
 export function fromSnapshot(snapshot: RealtimeSnapshot): Lane {
   const current = snapshot.response?.response ?? null;
   return { incarnation: snapshot.incarnation, epoch: snapshot.epoch, revision: snapshot.revision,
-    phase: snapshot.reconciliation.kind === 'required' ? 'unknown' : snapshot.protocol.cancelRequested ? 'cancelling'
+    phase: snapshot.reconciliation.kind === 'required' ? 'unknown' : snapshot.protocol.preparationPending ? 'preparing' : snapshot.protocol.cancelRequested ? 'cancelling'
       : snapshot.phase === 'interrupting' ? current ? 'cancelling' : 'idle' : snapshot.phase,
     current: current ? { ...current } : null, responseId: snapshot.response?.responseId ?? null, invoked: snapshot.response?.invoked ?? false, waiting: snapshot.waiting ? { ...snapshot.waiting } : null,
     deadline: snapshot.providerDeadline, plan: snapshot.interruptPlan, interruptionId: snapshot.interruptPlan?.interruptionId ?? null,
@@ -38,5 +38,5 @@ export function snapshotOf(lane: Lane, state?: VoiceState): VoiceJson {
     reconciliation: lane.phase === 'unknown' ? { kind: 'required', reason: 'provider-outcome-unknown', responseRef: lane.current?.ref ?? null, priorPhase: phase } : { kind: 'clear' },
     providerDeadline: lane.deadline, interruptPlan: lane.interrupting ? lane.plan : null,
     protocol: { asr: lane.asr, userSpeaking: lane.userSpeaking, inputPending: lane.inputPending, inputDeadline: lane.inputDeadline,
-      deletions: lane.deletions, cancelRequested: lane.phase === 'cancelling' } });
+      deletions: lane.deletions, cancelRequested: lane.phase === 'cancelling', preparationPending: lane.phase === 'preparing' } });
 }

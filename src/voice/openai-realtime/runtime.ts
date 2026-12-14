@@ -134,6 +134,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
   function runWork(requestId: string, work: AdapterWork, generation: number) {
     switch (work.kind) {
       case 'Request': follow(requestId, work.action); return;
+      case 'Promotion': void request({ kind: 'promote', input: {} }).then(() => settled(requestId), () => settled(requestId)); return;
       case 'Policy':
         if (!decide({ kind: 'WorkAdmissionRequested', requestId, generation, work })) { dispatch({ kind: 'PolicyFinished', requestId, item: work.item, decision: 'overflow' }); return; }
         timer(`policy:${requestId}:${work.item}`, () => dispatch({ kind: 'PolicyFinished', requestId, item: work.item, decision: 'overflow' }));

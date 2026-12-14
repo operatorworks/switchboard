@@ -96,7 +96,7 @@ export interface RealtimeSnapshot {
   readonly protocol: {
     readonly asr: Readonly<Record<string, string>>; readonly userSpeaking: boolean; readonly inputPending: boolean;
     readonly inputDeadline: ProviderDeadlineUtc | null; readonly deletions: Readonly<Record<string, ProviderDeadlineUtc>>;
-    readonly cancelRequested: boolean;
+    readonly cancelRequested: boolean; readonly preparationPending: boolean;
   };
 }
 
@@ -142,7 +142,7 @@ export function readInterruptPlan(value: unknown, epoch: number): VoiceInterrupt
 }
 export function freshRealtimeSnapshot(epoch: number, incarnation: string): RealtimeSnapshot {
   integer(epoch, 1); identifier(incarnation);
-  return { schema: 2, epoch, revision: 0, incarnation, phase: 'idle', response: null, waiting: null, reconciliation: { kind: 'clear' }, providerDeadline: null, interruptPlan: null, protocol: { asr: {}, userSpeaking: false, inputPending: false, inputDeadline: null, deletions: {}, cancelRequested: false } };
+  return { schema: 2, epoch, revision: 0, incarnation, phase: 'idle', response: null, waiting: null, reconciliation: { kind: 'clear' }, providerDeadline: null, interruptPlan: null, protocol: { asr: {}, userSpeaking: false, inputPending: false, inputDeadline: null, deletions: {}, cancelRequested: false, preparationPending: false } };
 }
 /** This decoder restores only historical facts; it cannot mint process authority. */
 export function readRealtimeSnapshot(raw: unknown, epoch: number): RealtimeSnapshot {
@@ -154,7 +154,7 @@ export function readRealtimeSnapshot(raw: unknown, epoch: number): RealtimeSnaps
   const plan = item.interruptPlan === null ? null : readInterruptPlan(item.interruptPlan, epoch);
   if (kind === 'interrupting' && !plan) throw new TypeError('Missing durable interrupt plan.');
   const protocol = record(item.protocol);
-  for (const key of ['userSpeaking', 'inputPending', 'cancelRequested']) if (typeof protocol[key] !== 'boolean') throw new TypeError('Invalid protocol evidence.');
+  for (const key of ['userSpeaking', 'inputPending', 'cancelRequested', 'preparationPending']) if (typeof protocol[key] !== 'boolean') throw new TypeError('Invalid protocol evidence.');
   const asr = record(protocol.asr); const deletions = record(protocol.deletions);
   if (Object.keys(asr).length > 16 || Object.keys(deletions).length > 256) throw new TypeError('Protocol evidence exceeds bounds.');
   const checkedAsr: Record<string, string> = {}; const checkedDeletions: Record<string, ProviderDeadlineUtc> = {};
@@ -167,7 +167,7 @@ export function readRealtimeSnapshot(raw: unknown, epoch: number): RealtimeSnaps
     waiting: item.waiting === null ? null : responseRef(item.waiting), reconciliation: reconciliation(item.reconciliation),
     providerDeadline: item.providerDeadline === null ? null : providerDeadlineUtc(item.providerDeadline as number), interruptPlan: plan, protocol: { asr: checkedAsr, userSpeaking: protocol.userSpeaking as boolean,
       inputPending: protocol.inputPending as boolean, inputDeadline: protocol.inputDeadline === null ? null : providerDeadlineUtc(protocol.inputDeadline as number),
-      deletions: checkedDeletions, cancelRequested: protocol.cancelRequested as boolean } };
+      deletions: checkedDeletions, cancelRequested: protocol.cancelRequested as boolean, preparationPending: protocol.preparationPending as boolean } };
 }
 /** Whitelist the durable representation; volatile references and process clocks never enter JSON. */
 export function writeRealtimeSnapshot(snapshot: RealtimeSnapshot): VoiceJson {

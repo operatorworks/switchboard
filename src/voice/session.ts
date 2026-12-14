@@ -107,6 +107,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     let result: import('./contracts.js').VoiceJson = null;
     let status: VoiceOperation['status'] = 'accepted';
     let retirementIds: readonly string[] = admission.retirementIds ?? [];
+    let providerRetired = false;
     try {
       if (command.kind === 'mute') { captureStamp++; await change('voice.media', s => { s.muted = command.muted;  }); }
       else if (command.kind === 'commit-input') await effect(() => provider!.commitInput());
@@ -114,7 +115,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
         captureStamp++; options.stopRenderer(); const plan = await provider!.clear(command.operationId);
         if (plan) {
           if (plan.interruptionId !== command.operationId || plan.providerEpoch !== (await journal.read()).providerEpoch) throw new VoiceAdmissionError('Mismatched interrupt plan.');
-          retirementIds = plan.retirementIds;
+          retirementIds = plan.retirementIds; providerRetired = true;
         }
         const targets = plan?.targets ?? admission.playback.map(g => ({ generationIds: [g.id], item: g.providerItem!, contentIndex: g.contentIndex }));
         if (provider!.capabilities.truncate.available) for (const target of targets) {
@@ -132,7 +133,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     } catch { status = 'outcome-unknown'; }
     return transact(s => {
         const op = s.operations[`control:${command.operationId}`]!;
-        if (status === 'accepted' && command.kind === 'interrupt-speech') { retirePlayback(s, utcNow(), retirementIds); refreshVoicePlayback(s); }
+        if (status === 'accepted' && command.kind === 'interrupt-speech' && !providerRetired) { retirePlayback(s, utcNow(), retirementIds); refreshVoicePlayback(s); }
         op.status = status; op.effect = status === 'accepted' ? 'complete' : 'unknown'; op.result = result; s.version++;
         return { state: s, events: [{ kind: 'voice.operation', data: { id: op.id, status: op.status, controlVersion: s.controlVersion } }], value: op };
       });

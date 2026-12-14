@@ -29,7 +29,7 @@ function realtime(extra = {}) {
 }
 test('cancel before response creation settles its original lane and promotes the waiting input', async () => {
   const f = realtime(); await f.commit('a'); await f.r.connection.clear('stop'); await f.commit('b');
-  await f.created('a', 'response-a'); await f.r.connection.finishInterrupt('stop'); await f.done('response-a', 'cancelled');
+  await f.created('a', 'response-a'); const finish = f.r.connection.finishInterrupt('stop'); await f.done('response-a', 'cancelled'); await finish;
   assert.equal(f.t.sent.filter(e => e.type === 'response.create').length, 2);
   assert.equal(f.t.sent.filter(e => e.type === 'response.cancel').length, 1);
   assert.equal((await f.store.journal.read()).operations['response:1:a'].result.status, 'cancelled');

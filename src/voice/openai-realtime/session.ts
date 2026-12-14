@@ -74,18 +74,20 @@ export async function replaceRealtimeEpoch(journal: VoiceJournal, fence: number,
   integer(proof.epoch, 1);
   if (proof.oldConversationRetired !== true) throw new Error('Authoritative retirement proof required.');
   await journal.transact(fence, s => {
-    if (proof.epoch === s.providerEpoch + 1) s.providerEpoch = proof.epoch;
-    else if (s.providerEpoch !== proof.epoch) throw new Error('Stale replacement epoch.');
+    if (s.providerEpoch !== proof.epoch) throw new Error('Stale replacement epoch.');
     const raw = s.providerState;
     const old = raw === null ? null : fromSnapshot(readRealtimeSnapshot(raw, (raw as { epoch: number }).epoch));
+    if (old && old.epoch > proof.epoch) throw new Error('Replacement requires a strictly newer epoch.');
     if (!old || old.epoch === proof.epoch) return { state: s, events: [], value: null };
-    if (old.current) { const op = s.operations[`response:${old.epoch}:${old.current.ref}`]; if (op) op.status = 'outcome-unknown'; }
+    if (old.current) { const op = s.operations[`response:${old.epoch}:${old.current.ref}`]; if (op && !['completed', 'cancelled', 'failed', 'incomplete'].includes((op.result as { status?: string } | null)?.status ?? '')) op.status = 'outcome-unknown'; }
     const waiting = old.waiting;
     if (waiting) {
       const id = `response:${proof.epoch}:${waiting.ref}`;
       s.operations[id] = { id, payload: canonical(waiting as unknown as VoiceJson), status: 'intent', effect: 'none', delivery: 'unknown', result: { phase: 'queued', origin: waiting.origin } };
     }
     revokeUnusedGrants(s, old.epoch);
+    const retired = `epoch-retired:${old.epoch}`;
+    s.operations[retired] = { id: retired, payload: canonical({ epoch: old.epoch }), status: 'accepted', effect: 'complete', delivery: 'unknown', result: { epoch: proof.epoch } };
     for (const op of Object.values(s.operations)) {
       if (op.id.startsWith(`followup:${old.epoch}:`) && op.effect === 'none') { const id = op.id.replace(`followup:${old.epoch}:`, `followup:${proof.epoch}:`); s.operations[id] = { ...op, id }; op.effect = 'complete'; }
     }

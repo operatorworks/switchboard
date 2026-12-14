@@ -62,7 +62,7 @@ export function reduceVoiceGrant(s: VoiceState, g: VoiceGrantInput, scoped: bool
   if (Object.values(s.operations).some(o => {
     if (!o.id.startsWith('grant:')) return false;
     const prior = grantOf(o)!;
-    return prior.turn === g.turn && (prior.operation !== null || !prior.revoked && prior.epoch === g.epoch);
+    return prior.turn === g.turn && (!(prior.revoked && prior.operation === null && prior.epoch < s.providerEpoch && s.operations[`epoch-retired:${prior.epoch}`]?.effect === 'complete'));
   })) throw new VoiceAdmissionError('Delegation limit for input.');
   const value: VoiceGrant = { turn: g.turn, responseRef: g.responseRef, epoch: g.epoch, targets: [...g.targets], operation: null, payload: null, revoked: false };
   s.operations[id] = { id, payload, result: value, status: 'accepted', effect: 'none', delivery: 'unknown' }; s.version++;

@@ -62,7 +62,7 @@ test('old interrupt completion cannot retire the next playback before its trunca
   const finish = f.r.connection.finishInterrupt('second'); await flush();
   assert.equal((await f.store.journal.read()).providerState.interruptPlan !== null, true);
   await f.r.connection.truncate('item', 0, 0);
-  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await finish;
+  await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 0 }); await finish;
   assert.notEqual((await f.store.journal.read()).generations.g.retiredAt, null);
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1);
 });

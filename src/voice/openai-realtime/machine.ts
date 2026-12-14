@@ -10,7 +10,7 @@ function currentOwner(state: RealtimeState, current: VoiceReadState): boolean {
     && 'schema' in provider && provider.schema === 2 && 'epoch' in provider && provider.epoch === state.epoch;
 }
 function live(state: RealtimeState, entry: CapabilityRegistration, event: RealtimeEvent): boolean {
-  return !state.closed && state.phase.kind !== 'interrupting' && state.reconciliation.kind === 'clear' && entry.binding.epoch === state.epoch && entry.binding.fence === state.fence
+  return !state.closed && (entry.kind === 'preparation' || state.phase.kind !== 'interrupting') && state.reconciliation.kind === 'clear' && entry.binding.epoch === state.epoch && entry.binding.fence === state.fence
     && entry.binding.incarnation === state.incarnation && !elapsedReached(event.time.elapsed, entry.expiresAt);
 }
 /** Contract transitions; lifecycle transitions are added by the reducer/queue work package. */
@@ -37,7 +37,7 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
       let allowed = !!entry && live(state, entry, event) && entry.status === 'live';
       if (entry && event.kind !== 'ContextRequested') allowed &&= event.binding.journal === entry.binding.journal && event.binding.fence === entry.binding.fence;
       if (event.kind === 'ToolClaimRequested') allowed &&= entry?.kind === 'tool' && entry.callId === event.call.callId && entry.responseId === event.call.responseId;
-      else allowed &&= entry?.kind === 'preparation' && state.phase.kind === 'preparing' && state.phase.attempt.attemptId === entry.binding.id;
+      else allowed &&= entry?.kind === 'preparation' && (state.phase.kind === 'preparing' ? state.phase.attempt.attemptId : state.phase.kind === 'interrupting' ? state.phase.interruption.preparation?.attemptId : null) === entry.binding.id;
       if (!allowed) return { state, effects: [{ kind: 'Reject', requestId: event.requestId, reason: 'Live voice authority expired or refused.' }] };
       if (state.pending) {
         if (state.backlog.length >= 32) return { state, effects: [{ kind: 'Reject', requestId: event.requestId, reason: 'Voice authority request queue full.' }] };
@@ -81,7 +81,7 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
     case 'PreparationProofRequested':
       return { state, effects: [{ kind: 'Resolve', requestId: event.requestId, value: state.preparedProofs.some(proof => proof.responseRef === event.responseRef) }] };
     case 'PreparationStarted':
-      state = { ...state, phase: { kind: 'preparing', attempt: event.attempt } }; return result();
+      state = { ...state, phase: state.phase.kind === 'interrupting' ? { kind: 'interrupting', interruption: { ...state.phase.interruption, preparation: event.attempt } } : { kind: 'preparing', attempt: event.attempt } }; return result();
     case 'AuthorityClosed':
       state = { ...state, closed: true, capabilities: [], preparedProofs: [] }; return result();
     case 'CapabilityReleased':
@@ -90,8 +90,7 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
       const entry = event.registration;
       if (state.capabilities.length >= 32 || !Object.isFrozen(entry.object) || !live(state, entry, event)
         || state.capabilities.some(prior => prior.id === entry.id || prior.object === entry.object)
-        || entry.kind === 'preparation' && (state.phase.kind !== 'preparing' || state.phase.attempt.attemptId !== entry.binding.id
-          || state.phase.attempt.expiresAt !== entry.expiresAt || state.phase.attempt.response.ref !== entry.responseRef)) {
+        || entry.kind === 'preparation' && ((state.phase.kind === 'preparing' ? state.phase.attempt : state.phase.kind === 'interrupting' ? state.phase.interruption.preparation : null)?.attemptId !== entry.binding.id)) {
         return { state, effects: [{ kind: 'Reject', requestId: entry.id, reason: 'Capability registration refused.' }] };
       }
       state = { ...state, capabilities: [...state.capabilities, entry] }; return result();
@@ -103,7 +102,7 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
       if (entry && event.current) allowed &&= currentOwner(state, event.current) && event.current.descriptor.sessionId === entry.binding.sessionId;
       if (event.boundary !== 'scope' && event.boundary !== 'claim' && !event.current) allowed = false;
       if (entry?.kind === 'preparation') {
-        allowed &&= entry.status === 'live' && state.phase.kind === 'preparing' && state.phase.attempt.attemptId === entry.binding.id;
+        allowed &&= entry.status === 'live' && (state.phase.kind === 'preparing' ? state.phase.attempt.attemptId : state.phase.kind === 'interrupting' ? state.phase.interruption.preparation?.attemptId : null) === entry.binding.id;
       } else if (entry?.kind === 'tool') {
         allowed &&= event.boundary === 'commit' || event.boundary === 'claim' ? entry.status === 'live' : event.boundary === 'native' && entry.status === 'claimed' && entry.taskId === event.taskId;
       }

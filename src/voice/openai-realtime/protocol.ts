@@ -24,7 +24,8 @@ export type RealtimeProviderEvent =
   | { type: 'response.output_audio.delta' | 'response.output_audio_transcript.delta'; response_id: string; item_id: string; content_index: number; delta: string }
   | { type: 'response.output_item.done'; response_id: string; item: Item }
   | { type: 'conversation.item.added' | 'conversation.item.created'; item: Item }
-  | { type: 'conversation.item.truncated'; item_id: string; content_index: number }
+  | { type: 'conversation.item.truncated'; item_id: string; content_index: number; audio_end_ms: number }
+  | { type: 'output_audio_buffer.started' | 'output_audio_buffer.stopped' | 'output_audio_buffer.cleared'; response_id: string }
   | { type: 'error'; error: { code?: string; event_id?: string } }
   | { type: 'unknown'; providerType: string };
 function object(value: unknown): Record<string, unknown> {
@@ -76,7 +77,8 @@ export function realtimeEvent(raw: unknown): RealtimeProviderEvent {
     }
     case 'response.output_item.done': return { type, response_id: identifier(e.response_id as string), item: item(e.item) };
     case 'conversation.item.added': case 'conversation.item.created': return { type, item: item(e.item) };
-    case 'conversation.item.truncated': return { type, item_id: identifier(e.item_id as string), content_index: integer(e.content_index as number) };
+    case 'conversation.item.truncated': return { type, item_id: identifier(e.item_id as string), content_index: integer(e.content_index as number), audio_end_ms: integer(e.audio_end_ms as number) };
+    case 'output_audio_buffer.started': case 'output_audio_buffer.stopped': case 'output_audio_buffer.cleared': return { type, response_id: identifier(e.response_id as string) };
     case 'error': {
       const input = object(e.error); const error: { code?: string; event_id?: string } = {};
       if (input.code !== undefined) error.code = text(input.code, 256);
