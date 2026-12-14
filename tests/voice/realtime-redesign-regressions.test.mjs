@@ -122,6 +122,11 @@ test('traceability inventory has every round-4, triage, refinement and original-
   for (const [prefix, count] of [['round4-', 13], ['TRIAGE.md#', 22], ['TRIAGE2.md#', 8], ['TRIAGE3.md#', 9], ['prior-roots.json#', 109], ['refinement#', 13]]) {
     assert.equal(regressionMap.filter(row => row.source.startsWith(prefix)).length, count, prefix);
   }
+  const roots = ["ack-idempotency", "ack-predicates", "ack-reducer", "ack-rejection", "admission-fault-barrier", "ambiguous-tool-output", "asr-reordering", "attach-deadline", "attachment-conflict", "aura-coalescing", "aura-flush-settlement", "aura-groups", "aura-write-deadline", "blocked-epoch", "bound-sink-only", "browser-capture-epoch", "browser-generations", "call-disposition", "call-id-binding", "capture-bounds", "capture-entry-stamp", "capture-receipt-gate", "capture-source", "capture-window-overlap", "closed-tick", "completion-origin", "control-version", "delete-promotion", "durable-tool-eligibility", "echo-fixture", "effect-observation-order", "empty-pi-text", "empty-queues", "envelope-budget", "explicit-aura-epoch", "failed-reconcile", "fenced-write-entry", "function-output-continuation", "generation-registers-rejected", "grant-response-ref", "grant-turn-binding", "input-priority", "inspection-eligibility", "interrupt-barrier", "interrupt-cutoff", "interrupt-retirement", "issued-progress", "lane-constructor", "last-quantum-echo", "late-drain-certainty", "latest-cutoff", "listening-state", "loss-close-failure", "loss-epoch", "native-outcomes", "nova-cap-tail", "nova-finalize-timeout", "nova-range", "observation-preservation", "operation-namespaces", "overflow-delete", "parser-blocks", "parser-fence-length", "parser-line-boundary", "pi-abort-finalization", "pi-emission-path", "pi-failure-boundary", "pi-malformed-stream", "pi-text-bound", "policy-defaults", "provider-cleanup", "provider-event-bound", "public-test-imports", "realtime-admission", "realtime-epoch-replacement", "reconnect-grace", "recovered-audio-fence", "recovery-policy", "renderer-oracle", "renderer-rate", "replay-privacy", "required-budgets", "response-ack-deadline", "response-receipts", "response-recovery", "retired-acks", "retired-reservations", "revision-restart-rejected", "semantic-receipts", "settlement-notification", "short-burst-ack", "single-interrupt", "snapshot-peer-doc", "speech-clear-race", "store-failure-owner", "stt-finalize-race", "stt-resume", "stt-write-unknown", "stt-writer", "tool-expiry", "tool-followup", "truncate-current-only", "tts-setup-independent", "typed-ledger", "voice-matrix", "voice-single-terminal", "waiting-asr", "webrtc-mute", "webrtc-output-owner"];
+  const expected = [...roots.map(root => `prior-roots.json#${root}`), ...['refinement#'].flatMap(prefix => regressionMap.filter(r => r.source.startsWith(prefix)).map(r => r.source))];
+  for (const [file, count] of [['round4-opus.json', 1], ['round4-sol.json', 7], ['round4-agy.json', 5]]) for (let i = 0; i < count; i++) expected.push(`${file}#${i}`);
+  for (const [file, count] of [['TRIAGE.md', 22], ['TRIAGE2.md', 8], ['TRIAGE3.md', 9]]) for (let i = 1; i <= count; i++) expected.push(`${file}#${i}`);
+  assert.deepEqual(regressionMap.map(row => row.source).sort(), expected.sort());
   for (const row of regressionMap) { assert(row.cases.length > 0); assert(!row.cases.some(c => /^(?:GAP|SKIP)$/.test(c.test))); }
   // Checkout-only inventory compares the independently maintained source plan;
   // installed mode uses the complete copied manifest and executes the same bodies.
@@ -196,4 +201,51 @@ test('retirement ordering and eviction match the session host clock across wall 
   s.advance(30001); const ack = { rendererId: 'sink', rendererLease: 1, mediaEpoch: 1, renderRate: 24000, generation: 'g65', offset: 24, status: 'drained', evidence: 'sample-rendered', clockDomain: 'sink', timestamp: 0 };
   await assert.rejects(session.store.journal.mergePlayedAck(1, ack, hostClock.now()));
   await f.r.connection.close(); await neutral.session.close();
+});
+
+test('consumed task inspection survives epoch retirement without admitting a second task', async () => {
+  const { completeTool } = await import('./fixtures/tool.mjs'); const rt = await import('@operatorworks/switchboard/voice/openai-realtime');
+  let result; let executions = 0; let bridge;
+  const f = makeRealtimeFixture({ onTool: async call => { result = await bridge.invoke(call); } });
+  bridge = api.createVoiceToolBridge({ journal: f.store.journal, fence: 1, authorize: () => true, wait: p => p,
+    execute: async () => { executions++; return { status: 'completed', effect: 'complete', result: null }; } });
+  await f.commit('input'); await bridge.grant({ requestRef: 'grant', turn: 'input', responseRef: 'response:1:input', epoch: 1, targets: ['agent'] }); await f.created('input');
+  const args = { requestRef: 'grant', agentId: 'agent', request: 'work' };
+  const call = { epoch: 1, responseId: 'r', callId: 'call', name: 'run_agent', status: 'completed', arguments: JSON.stringify(args) }; await completeTool(f.r, call);
+  await f.store.journal.transact(1, state => { state.providerEpoch = 2; return { state, events: [], value: null }; });
+  await rt.replaceRealtimeEpoch(f.store.journal, 1, { epoch: 2, oldConversationRetired: true });
+  const inspected = await bridge.invoke({ ...call, callId: 'inspect-retired', arguments: JSON.stringify({ ...args, operationRef: result.id }) });
+  assert.equal(inspected.id, result.id); assert.equal(executions, 1);
+  await assert.rejects(bridge.grant({ requestRef: 'second', turn: 'input', responseRef: 'response:2:input', epoch: 2, targets: ['agent'] }));
+  await assert.rejects(bridge.invoke({ ...call, callId: 'second-call' })); assert.equal(executions, 1); await f.r.connection.close();
+});
+
+test('semantic control receipt survives a higher owner fence without repeating its effect', async () => {
+  const f = makeSessionFixture(api, kit); await f.session.open();
+  const command = { kind: 'commit-input', operationId: 'input', fence: 1, version: (await f.store.journal.read()).controlVersion };
+  const first = await f.session.command(command); assert.equal(first.status, 'accepted'); assert.equal(f.writes(), 1);
+  await f.store.acquire(); const state = await f.store.journal.read();
+  const restored = api.createVoiceSession({ descriptor: state.descriptor, fence: 2, journal: f.store.journal,
+    strategy: { kind: 'cascade', model: 'synthetic', voice: 'synthetic', connect: async () => f.provider },
+    captureRate: 16000, budgets: state.settings.budgets, aecQualified: false, clock: { now: () => 1000, utc: () => 1000 }, stopRenderer() {}, reconcile: async () => true });
+  assert.deepEqual(await restored.command({ ...command, fence: 2, version: 999 }), first); assert.equal(f.writes(), 1);
+  await assert.rejects(f.session.command(command)); await restored.close();
+});
+
+test('late factories and stalled attach cannot pass persisted deadlines and failed resume stays blocked', async () => {
+  for (const stage of ['factory', 'attach']) {
+    const s = new RealtimeScheduler(1); const held = deferred(); const entered = deferred(); let closed = 0;
+    const f = makeSessionFixture(api, kit, { clock: s.clock, connect: stage === 'factory' ? async () => { entered.release(); await held.promise; } : undefined });
+    f.provider.close = async () => { closed++; };
+    if (stage === 'attach') f.provider.attach = async () => { entered.release(); await held.promise; };
+    const pending = f.session.open(); const rejected = assert.rejects(pending); await entered.promise; s.advance(2100); await s.releaseAll(); await rejected;
+    held.release(); await s.checkpoint(); assert.equal(closed, 1); assert.notEqual((await f.store.journal.read()).connection, 'ready');
+    await f.session.close(); assert.equal(s.timers.size, 0);
+  }
+  let fail = false; const f = makeSessionFixture(api, kit, { connect: async () => { if (fail) throw new Error('synthetic factory failure'); } });
+  await f.session.open(); f.store.failNext('before-commit'); await assert.rejects(f.session.command({ kind: 'mute', muted: true, operationId: 'mute', fence: 1, version: (await f.store.journal.read()).controlVersion }));
+  fail = true; await assert.rejects(f.session.resume('manual'));
+  assert(['opening', 'reconnecting'].includes((await f.store.journal.read()).connection));
+  await assert.rejects(f.session.command({ kind: 'commit-input', operationId: 'missing', fence: 1, version: (await f.store.journal.read()).controlVersion })); assert.equal(f.writes(), 0);
+  await f.session.close();
 });

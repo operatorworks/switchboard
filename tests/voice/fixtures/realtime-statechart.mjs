@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+
+// Deliberately independent of machine.ts: bitsets name two renderer generations;
+// receipts, volatile scope identity and durable evidence have separate lifetimes.
+export const initial = (sideband = false) => ({ sideband, clearAck: false, current: false, phase: 'idle', unknown: false, waiting: false, response: 0, epoch: 0,
+  issued: 0, retired: 0, owner: -1, seen: 0, pending: false, targets: 0, acks: 0,
+  deadline: false, handle: 'none', permit: false, buffer: false, fenced: false, closed: false });
+export const actions = ['input', 'prepare', 'invoke', 'created', 'render', 'done', 'cancelled', 'clear0', 'clear1', 'plan',
+  'ack0', 'ack1', 'finish0', 'finish1', 'expire', 'timeout', 'clone', 'context', 'audio', 'buffer-cleared', 'buffer-drained', 'restart', 'replace', 'close'];
+export function step(s, action, mutation = '') {
+  if (s.closed) return null;
+  const n = { ...s }; const effects = [];
+  const finish = id => {
+    if (s.phase !== 'interrupting' || s.pending || s.current) return false;
+    if (s.owner !== id && mutation !== 'wrong-finish') return false;
+    if ((s.acks & s.targets) !== s.targets && !(mutation === 'first-truncate' && s.acks)) return false;
+    if (s.sideband && s.buffer && !s.clearAck) return false;
+    n.retired |= s.issued; n.phase = s.waiting ? 'preparing' : 'idle'; n.waiting = false;
+    n.owner = -1; n.targets = 0; n.acks = 0; n.buffer = false; n.unknown = false;
+    n.handle = n.phase === 'preparing' ? 'live' : 'none'; n.permit = n.phase === 'preparing';
+    effects.push('finish'); return true;
+  };
+  switch (action) {
+    case 'input':
+      if (s.unknown) return null;
+      if (s.phase === 'idle') { n.phase = 'preparing'; n.handle = 'live'; n.permit = true; n.deadline = false; }
+      else if (!s.waiting) n.waiting = true; else return null;
+      break;
+    case 'prepare': if (s.phase !== 'preparing' || s.deadline || s.handle !== 'live') return null; n.phase = 'creating'; n.handle = 'none'; n.permit = false; break;
+    case 'invoke': if (s.phase !== 'creating' || s.permit) return null; n.permit = true; break;
+    case 'created': if (s.phase !== 'creating') return null; n.phase = 'active'; n.current = true; n.deadline = false; n.buffer = s.sideband; n.fenced = false; break;
+    case 'render': if (s.phase !== 'active' || s.issued & (1 << s.response)) return null; n.issued |= 1 << s.response; break;
+    case 'done': if (s.phase !== 'active') return null; n.phase = 'idle'; n.response = 1 - s.response; n.current = false; n.deadline = false; n.permit = false; break;
+    case 'cancelled': if (s.phase !== 'interrupting' || !s.current) return null; n.current = false; break;
+    case 'clear0': case 'clear1': {
+      const id = Number(action.at(-1)); if (s.seen & (1 << id)) return null;
+      n.phase = 'interrupting'; n.pending = true; n.owner = id; n.seen |= 1 << id;
+      n.fenced = mutation !== 'clear-fence'; n.clearAck = s.phase === 'interrupting' && s.clearAck; n.handle = 'none'; n.permit = false; break;
+    }
+    case 'plan': if (!s.pending) return null; n.pending = false; n.targets |= s.sideband ? 0 : s.issued & ~s.retired; break;
+    case 'ack0': case 'ack1': {
+      const bit = 1 << Number(action.at(-1)); if (s.pending || !(s.targets & bit) || (s.acks & bit)) return null;
+      n.acks |= bit; break;
+    }
+    case 'finish0': case 'finish1': if (!finish(Number(action.at(-1)))) return null; break;
+    case 'buffer-cleared': if (!s.sideband || !s.buffer || s.phase !== 'interrupting' || s.clearAck) return null; n.clearAck = true; break;
+    case 'buffer-drained': if (!s.buffer || s.phase === 'interrupting') return null; n.buffer = false; break;
+    case 'expire': if (s.deadline || !['preparing', 'creating', 'interrupting'].includes(s.phase)) return null; n.deadline = true; n.handle = 'none'; n.permit = false; break;
+    case 'timeout': if (!['creating', 'interrupting'].includes(s.phase) || s.unknown) return null; n.unknown = true; break;
+    case 'clone': if (s.handle !== 'live') return null; n.handle = 'clone'; break;
+    case 'context':
+      if ((s.handle !== 'live' || s.deadline || s.phase !== 'preparing') && mutation !== 'stale-scope') return null;
+      effects.push('context'); break;
+    case 'audio': if ((!s.fenced && s.phase === 'active') || (mutation === 'clear-fence' && s.phase === 'interrupting' && !s.fenced)) effects.push('audio'); else return null; break;
+    case 'restart': if (s.unknown && s.handle === 'none' && !s.permit) return null; n.unknown = s.phase !== 'idle'; n.handle = 'none'; n.permit = false; break;
+    case 'replace': if (s.epoch) return null; return { state: { ...initial(s.sideband), epoch: 1, retired: s.retired | s.issued }, effects: ['replace'] };
+    case 'close': return { state: { ...s, closed: true, handle: 'none', permit: false, buffer: false, waiting: false }, effects: ['close'] };
+    default: throw new Error('unknown model action');
+  }
+  if (JSON.stringify(n) === JSON.stringify(s) && effects.length === 0) return null;
+  return { state: n, effects };
+}
+export function invariant(before, action, result) {
+  const s = result.state;
+  assert(!(s.retired & ~3)); assert(!(s.issued & ~3));
+  assert(!s.pending || s.phase === 'interrupting');
+  if (result.effects.includes('audio')) assert(before.phase === 'active' && !before.fenced, 'clear fencing');
+  if (result.effects.includes('context')) assert(before.handle === 'live' && !before.deadline && before.phase === 'preparing', 'scope admission');
+  if (result.effects.includes('finish')) {
+    assert.equal(before.owner, Number(action.at(-1)), 'interrupt identity');
+    assert.equal(before.acks & before.targets, before.targets, 'all truncations');
+    assert.equal(s.retired & before.issued, before.issued, 'captured retirement');
+  }
+  if (s.closed) assert(!s.permit && s.handle === 'none' && !s.buffer && !s.waiting);
+}
+export const key = s => JSON.stringify(s);

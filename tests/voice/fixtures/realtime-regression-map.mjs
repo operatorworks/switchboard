@@ -85,6 +85,10 @@ export const regressionMap = [
       {
         "file": "tests/voice/maintainability-regressions.test.mjs",
         "test": "repeated failed automatic factories preserve original grace, attempts and epoch"
+      },
+      {
+        "file": "tests/voice/realtime-redesign-regressions.test.mjs",
+        "test": "late factories and stalled attach cannot pass persisted deadlines and failed resume stays blocked"
       }
     ]
   },
@@ -393,6 +397,10 @@ export const regressionMap = [
       {
         "file": "tests/voice/review-regressions.test.mjs",
         "test": "provider close failures preserve durable reconnect state and stale provider events stay fenced"
+      },
+      {
+        "file": "tests/voice/realtime-redesign-regressions.test.mjs",
+        "test": "late factories and stalled attach cannot pass persisted deadlines and failed resume stays blocked"
       }
     ]
   },
@@ -470,6 +478,10 @@ export const regressionMap = [
       {
         "file": "tests/voice/providers.test.mjs",
         "test": "grant consumption is durable: duplicate new call IDs inspect, changed payload and no-grant reject"
+      },
+      {
+        "file": "tests/voice/realtime-redesign-regressions.test.mjs",
+        "test": "consumed task inspection survives epoch retirement without admitting a second task"
       }
     ]
   },
@@ -976,6 +988,10 @@ export const regressionMap = [
       {
         "file": "tests/voice/review-regressions.test.mjs",
         "test": "control versions ignore playback churn and operation IDs cannot impersonate bridge namespaces"
+      },
+      {
+        "file": "tests/voice/realtime-redesign-regressions.test.mjs",
+        "test": "semantic control receipt survives a higher owner fence without repeating its effect"
       }
     ]
   },
@@ -1473,6 +1489,14 @@ export const regressionMap = [
       {
         "file": "tests/voice/review2-regressions.test.mjs",
         "test": "truncation arriving during finishInterrupt releases the wait and cancels its timer"
+      },
+      {
+        "file": "tests/voice/review2-regressions.test.mjs",
+        "test": "interrupt settles independently of next response prepare failure"
+      },
+      {
+        "file": "tests/voice/review2-regressions.test.mjs",
+        "test": "interrupt settles independently of next response send failure"
       }
     ]
   },
@@ -1488,6 +1512,10 @@ export const regressionMap = [
       {
         "file": "tests/voice/review2-regressions.test.mjs",
         "test": "preparation expiry fences a write already waiting at the journal boundary"
+      },
+      {
+        "file": "tests/voice/realtime-lifecycle.test.mjs",
+        "test": "finish preserves one pending preparation and parks scoped context behind clear"
       }
     ]
   },
@@ -2056,6 +2084,10 @@ export const regressionMap = [
       {
         "file": "tests/voice/providers.test.mjs",
         "test": "grant consumption is durable: duplicate new call IDs inspect, changed payload and no-grant reject"
+      },
+      {
+        "file": "tests/voice/realtime-redesign-regressions.test.mjs",
+        "test": "consumed task inspection survives epoch retirement without admitting a second task"
       }
     ]
   },
@@ -2086,6 +2118,26 @@ export const regressionMap = [
       {
         "file": "tests/voice/realtime-lifecycle.test.mjs",
         "test": "replacement requires committed epoch advancement and retains unknown effects with old close held"
+      },
+      {
+        "file": "tests/voice/realtime-lifecycle.test.mjs",
+        "test": "real session transport-lost replaces the epoch at the same fence with old close held and failing"
+      },
+      {
+        "file": "tests/voice/realtime-lifecycle.test.mjs",
+        "test": "real session blocked-resume replaces the epoch at the same fence with old close held and failing"
+      },
+      {
+        "file": "tests/voice/realtime-lifecycle.test.mjs",
+        "test": "committed epoch invalidation fences held prepare through another wrapper"
+      },
+      {
+        "file": "tests/voice/realtime-lifecycle.test.mjs",
+        "test": "committed epoch invalidation fences held writer through another wrapper"
+      },
+      {
+        "file": "tests/voice/realtime-lifecycle.test.mjs",
+        "test": "committed epoch invalidation fences held commit through another wrapper"
       }
     ]
   },
