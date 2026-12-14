@@ -117,3 +117,24 @@ test('tool writer releases journal ownership before waiting for native completio
   await f.store.journal.transact(1, state => { state.controlVersion++; return { state, events: [], value: null }; });
   held.release(); await done; assert.equal(result.effect, 'complete');
 });
+
+test('elapsed expiry at native writer entry records known no-effect without executing', async () => {
+  let bridge; let executed = 0; let result;
+  const f = makeRealtimeFixture({ onTool: async input => {
+    const original = f.store.journal.withFence;
+    f.store.journal.withFence = (fence, write) => original(fence, current => { f.advance(2000); return write(current); });
+    result = await bridge.invoke(input);
+  } });
+  bridge = bridgeFor(f.store.journal, async () => { executed++; return { status: 'completed', effect: 'complete', result: null }; });
+  await ready(f, bridge); await completeTool(f.r, call);
+  assert.equal(executed, 0); assert.equal(result.status, 'rejected'); assert.equal(result.effect, 'none');
+  assert.deepEqual((await f.store.journal.read()).pendingTasks, []);
+});
+
+test('native callback admission-shaped failures remain unknown after physical entry', async () => {
+  let bridge; let result; let executed = 0;
+  const f = makeRealtimeFixture({ onTool: async input => { result = await bridge.invoke(input); } });
+  bridge = bridgeFor(f.store.journal, async () => { executed++; throw new VoiceAdmissionError('native outcome ambiguous'); });
+  await ready(f, bridge); await completeTool(f.r, call);
+  assert.equal(executed, 1); assert.equal(result.status, 'outcome-unknown'); assert.equal(result.effect, 'unknown');
+});

@@ -18,11 +18,15 @@ export const addElapsedDuration = (time: ElapsedTimestamp, duration: DurationMs)
 export const hostReached = (now: HostTimestamp, deadline: HostTimestamp): boolean => now >= deadline;
 export const providerReached = (now: ProviderDeadlineUtc, deadline: ProviderDeadlineUtc): boolean => now >= deadline;
 export const elapsedReached = (now: ElapsedTimestamp, deadline: ElapsedTimestamp): boolean => now >= deadline;
+export const hostBefore = (time: HostTimestamp, other: HostTimestamp): boolean => time < other;
+export const latestHostTimestamp = (time: HostTimestamp, other: HostTimestamp): HostTimestamp => hostTimestamp(Math.max(time, other));
+export const compareHostTimestamps = (time: HostTimestamp, other: HostTimestamp): number => time < other ? -1 : time > other ? 1 : 0;
+export const hostRetentionExpired = (now: HostTimestamp, retired: HostTimestamp, retention: DurationMs): boolean => now > addHostDuration(retired, retention);
 export interface VoiceHostClock { now(): HostTimestamp; }
 /** One session anchor. A transient provider wall-clock step is never retained here. */
 export function createVoiceHostClock(raw: VoiceClock): VoiceHostClock {
   const bootUtc = hostTimestamp(raw.utc()); const bootElapsed = elapsedTimestamp(raw.now());
-  return Object.freeze({ now: () => hostTimestamp(Math.max(raw.utc(), bootUtc + Math.max(0, raw.now() - bootElapsed))) });
+  return Object.freeze({ now: () => hostTimestamp(Math.max(hostTimestamp(raw.utc()), bootUtc + Math.max(0, elapsedTimestamp(raw.now()) - bootElapsed))) });
 }
 export interface ProviderTimeSample { utc: ProviderDeadlineUtc; elapsed: ElapsedTimestamp; }
 /** Pure conservative UTC estimate; process-local samples must never be hydrated. */

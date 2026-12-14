@@ -1,3 +1,4 @@
+import { hostTimestamp, durationMs, hostRetentionExpired, compareHostTimestamps, latestHostTimestamp } from './clock.js';
 import type { HostTimestamp } from './clock.js';
 import type { PlaybackGeneration, PlayedAck, VoiceState, VoiceCommit } from './contracts.js';
 import { voiceDefaults } from './contracts.js';
@@ -8,7 +9,7 @@ export function mergePlayedAck(state: VoiceState, ack: PlayedAck, now: HostTimes
   if (!Number.isFinite(ack.timestamp) || ack.timestamp < 0 || ack.evidence !== 'sample-rendered'
     || !['playing', 'stopped', 'drained'].includes(ack.status)) throw new TypeError('Invalid played ACK.');
   const g = state.generations[ack.generation];
-  if (!g || (g.retiredAt !== null && now - g.retiredAt > voiceDefaults.retiredMs)
+  if (!g || (g.retiredAt !== null && hostRetentionExpired(now, hostTimestamp(g.retiredAt), durationMs(voiceDefaults.retiredMs)))
     || g.rendererId !== ack.rendererId || g.rendererLease !== ack.rendererLease || g.mediaEpoch !== ack.mediaEpoch
     || g.renderRate !== ack.renderRate || ack.offset > g.issued || (ack.status === 'drained' && ack.offset !== g.issued)) {
     throw new Error('Played ACK identity or range rejected.');
@@ -26,7 +27,7 @@ export function retirePlayback(state: VoiceState, now: HostTimestamp, generation
   for (const g of Object.values(state.generations)) if (g.retiredAt === null && (!generationIds || generationIds.includes(g.id))) {
     g.missingTail = !g.uncertain && g.offset < g.issued; g.retiredAt = now; g.uncertain = g.offset < g.issued || g.uncertain;
   }
-  const retired = Object.values(state.generations).filter(g => g.retiredAt !== null).sort((a, b) => a.retiredAt! - b.retiredAt!);
+  const retired = Object.values(state.generations).filter(g => g.retiredAt !== null).sort((a, b) => compareHostTimestamps(hostTimestamp(a.retiredAt!), hostTimestamp(b.retiredAt!)));
   for (const g of retired) state.retiredEvidence[g.id] = { offset: g.offset, renderRate: g.renderRate, uncertain: g.uncertain || g.offset < g.issued };
   for (const g of retired.slice(0, Math.max(0, retired.length - voiceDefaults.retiredGenerations))) delete state.generations[g.id];
   refreshVoicePlayback(state);
@@ -43,7 +44,7 @@ export function providerCutoff(g: PlaybackGeneration): number {
 
 /** Pure ACK transaction shared by real host journals and controlled stores. */
 export function applyVoicePlayedAck(state: VoiceState, ack: PlayedAck, now: HostTimestamp): VoiceCommit<PlaybackGeneration> {
-  state.lastHostTime = Math.max(state.lastHostTime, now);
+  state.lastHostTime = latestHostTimestamp(hostTimestamp(state.lastHostTime), now);
   const prior = state.generations[ack.generation];
   const previous = prior?.offset ?? 0;
   const generation = mergePlayedAck(state, ack, now);

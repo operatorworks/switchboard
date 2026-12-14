@@ -1,4 +1,4 @@
-import { assertAuthorityBinding, eligibilityRoute, preparationRoute } from './authority.js';
+import { assertAuthorityBinding, eligibilityRoute, preparationRoute, VoiceAuthorityRefusedError } from './authority.js';
 import type { VoiceToolEligibility } from './authority.js';
 import type { VoiceJournal, VoiceJson, VoiceOperation, VoicePreparationScope } from './contracts.js';
 import { reduceVoiceGrant, reduceVoiceCall, revokeUnusedGrants } from './records.js';
@@ -69,12 +69,15 @@ export function createVoiceToolBridge(options: {
         return options.execute(id, args);
       }).then(async outcome => {
         return settle(id, outcome);
-      }).catch(async () => {
+      }).catch(async error => {
         const committed = (await journal.read()).operations[id];
         if (committed && committed.status !== 'intent') return committed.result;
-        await journal.transact(fence, s => { const operation = s.operations[id]!; if (operation.effect !== 'complete') operation.status = 'outcome-unknown'; s.version++;
-          return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: 'outcome-unknown' } }], value: null }; });
-        return { taskRef: id, status: 'unknown' };
+        await journal.transact(fence, s => { const operation = s.operations[id]!; if (operation.effect !== 'complete') {
+          operation.status = error instanceof VoiceAuthorityRefusedError ? 'rejected' : 'outcome-unknown';
+          if (error instanceof VoiceAuthorityRefusedError) { operation.effect = 'none'; s.pendingTasks = s.pendingTasks.filter(task => task !== id); s.backendWorking = s.pending.length > 0 || s.pendingTasks.length > 0; }
+        } s.version++;
+          return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: operation.status } }], value: null }; });
+        return { taskRef: id, status: error instanceof VoiceAuthorityRefusedError ? 'not-executed' : 'unknown' };
       });
       // A timeout completes the provider call once with a reference; work remains independently durable.
       void work.catch(() => {});

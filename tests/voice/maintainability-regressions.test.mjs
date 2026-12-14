@@ -54,8 +54,8 @@ test('Markdown fences require matching marker and opening run length', () => {
   const parser = api.createSpeechParser('m', 0, () => {}); const clauses = [...parser.push('````js\n```\nDo not speak this!\n~~~\n````\nSafe! '), ...parser.finish()]; assert.deepEqual(clauses.map(c => c.text), ['Safe!']);
 });
 test('late response ID and audio overflow share a bounded cancellation transition', async () => {
-  const f = makeRealtimeFixture(); await f.commit('a'); await f.r.connection.clear('stop'); await f.created('a'); f.advance(2001); await f.r.tick(); assert.equal((await f.store.journal.read()).providerState.phase, 'unknown');
-  const other = makeRealtimeFixture({ maxAudioBytes: 2 }); await other.commit('a'); await other.created('a'); await other.r.receive({ type: 'response.output_audio.delta', response_id: 'r', item_id: 'item', content_index: 0, delta: 'AAAAAA==' }); other.advance(2001); await other.r.tick(); assert.equal((await other.store.journal.read()).providerState.phase, 'unknown');
+  const f = makeRealtimeFixture(); await f.commit('a'); await f.r.connection.clear('stop'); await f.created('a'); f.advance(2001); await f.r.tick(); assert.equal((await f.store.journal.read()).providerState.reconciliation.kind, 'required');
+  const other = makeRealtimeFixture({ maxAudioBytes: 2 }); await other.commit('a'); await other.created('a'); await other.r.receive({ type: 'response.output_audio.delta', response_id: 'r', item_id: 'item', content_index: 0, delta: 'AAAAAA==' }); other.advance(2001); await other.r.tick(); assert.equal((await other.store.journal.read()).providerState.reconciliation.kind, 'required');
 });
 test('function-output acknowledgement enables exactly one continuation after an ambiguous write', async () => {
   const f = makeRealtimeFixture(); await f.commit('a'); await f.created('a'); await f.done(); const send = f.transport.send;
@@ -96,7 +96,7 @@ test('voice projection closes from mapped terminal events rather than re-reading
 test('user input takes priority over a tool follow-up parked during speech', async () => {
   const f = makeRealtimeFixture(); await f.commit('a'); await f.created('a'); await f.r.receive({ type: 'input_audio_buffer.speech_started' });
   await f.r.deliverFunctionOutput('call', 'task', { status: 'completed' }); await f.r.receive({ type: 'conversation.item.created', item: { type: 'function_call_output', call_id: 'call' } }); await f.done();
-  await f.r.receive({ type: 'input_audio_buffer.speech_stopped' }); await f.r.tick(); await f.commit('b'); const s = await f.store.journal.read(); assert(Object.hasOwn(s.acceptedTurns, 'b')); assert.equal(s.operations['delete:1:b'], undefined); assert.equal(s.providerState.current.ref, 'b');
+  await f.r.receive({ type: 'input_audio_buffer.speech_stopped' }); await f.r.tick(); await f.commit('b'); const s = await f.store.journal.read(); assert(Object.hasOwn(s.acceptedTurns, 'b')); assert.equal(s.operations['delete:1:b'], undefined); assert.equal(s.providerState.response.response.ref, 'b');
 });
 test('Aura early Flush reports omission if Clear wins while its write is pending', async () => {
   const hold = gate(); const entered = gate();

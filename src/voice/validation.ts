@@ -38,3 +38,6 @@ export function canonical(value: unknown): string {
 /** Expected admission rejection, distinct from a failed store or lost owner lease. */
 export class VoiceAdmissionError extends Error {}
 export class VoiceLeaseLostError extends Error {}
+
+/** The commit may have succeeded; resolve its existing receipt before classifying uncertainty. */
+export class VoiceJournalNotificationLostError extends Error {}

@@ -1,3 +1,4 @@
+import { addPlayback } from './fixtures/tool.mjs';
 import { completeTool } from './fixtures/tool.mjs';
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
@@ -88,7 +89,7 @@ test('Nova cap sends the partial cadence tail before Finalize and confirms an un
   assert.equal(turns.length, 1); assert.equal(turns[0].uncertain, true); stt.resumeCapture();
 });
 test('unacknowledged response creation expires into reconcilable unknown without replaying its write', async () => {
-  const f = realtime(); await f.commit('a'); f.advance(2001); await f.r.tick(); assert.equal((await f.store.journal.read()).providerState.phase, 'unknown');
+  const f = realtime(); await f.commit('a'); f.advance(2001); await f.r.tick(); assert.equal((await f.store.journal.read()).providerState.reconciliation.kind, 'required');
   await f.r.reconcileResponse({ ref: 'a', outcome: 'not-created' }); await f.commit('b'); assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
 });
 test('admission faults reject provider input behind deletion barrier; rejected ASR never becomes public', async () => {
@@ -143,6 +144,7 @@ test('ambiguous function-output send never produces a second no-execution result
 });
 test('response promotion waits for interruption truncation evidence', async () => {
   const f = realtime(); await f.commit('a'); await f.r.receive({ type: 'response.created', response: { id: 'r', metadata: { input_ref: 'a' } } }); await f.commit('b');
+  await addPlayback(f.store.journal);
   await f.r.connection.clear('stop'); await f.r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } });
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1); await f.r.connection.truncate('item', 0, 100);
   await assert.rejects(f.r.connection.finishInterrupt('stop')); await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await f.r.connection.finishInterrupt('stop');

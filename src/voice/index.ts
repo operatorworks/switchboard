@@ -15,7 +15,7 @@ export { voiceStageLatency, voiceTelemetry } from './telemetry.js';
 export type { VoiceStageTime } from './telemetry.js';
 export { boundedJson as copyVoiceJson, integer as voiceInteger } from './validation.js';
 export { applyVoicePlayedAck } from './playback.js';
-export { VoiceAdmissionError, VoiceLeaseLostError } from './validation.js';
+export { VoiceAdmissionError, VoiceLeaseLostError, VoiceJournalNotificationLostError } from './validation.js';
 export { scheduleVoiceTimer, withVoiceDeadline } from './recovery.js';
 export type { VoiceScheduler } from './recovery.js';
 

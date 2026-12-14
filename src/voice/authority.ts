@@ -1,5 +1,7 @@
+import { VoiceAdmissionError } from './validation.js';
+import type { VoiceReadState } from './contracts.js';
 import type { VoiceCallAdmission, VoiceCallFields, VoiceDelegationFields } from './records.js';
-import type { VoiceJournal, VoiceState } from './contracts.js';
+import type { VoiceJournal } from './contracts.js';
 /** Private routing symbols. Possession of a copied route is never live authority. */
 export const preparationAuthority = Symbol('voice preparation');
 export const toolAuthority = Symbol('voice tool eligibility');
@@ -17,7 +19,7 @@ export interface PreparationRoute {
 export interface ToolRoute {
   readonly binding: VoiceAuthorityBinding;
   claim(object: object, binding: { journal: VoiceJournal; fence: number }, call: VoiceCallFields, args: VoiceDelegationFields): Promise<VoiceCallAdmission>;
-  enter(object: object, current: Readonly<VoiceState>, taskId: string): void;
+  enter(object: object, current: VoiceReadState, taskId: string): void;
 }
 export function preparationRoute(object: object): PreparationRoute | undefined {
   return (object as { [preparationAuthority]?: PreparationRoute })[preparationAuthority];
@@ -30,3 +32,6 @@ export function eligibilityRoute(object: object): ToolRoute | undefined {
 export function assertAuthorityBinding(route: PreparationRoute | ToolRoute, journal: VoiceJournal, fence: number): void {
   if (route.binding.journal !== journal || route.binding.fence !== fence) throw new Error('Voice capability journal/fence binding mismatch.');
 }
+
+/** Internal proof that an authority boundary refused before physical invocation. */
+export class VoiceAuthorityRefusedError extends VoiceAdmissionError {}

@@ -34,3 +34,23 @@ declare const plan: VoiceInterruptPlan;
 declare const scope: VoicePreparationScope;
 declare const journal: VoiceJournal;
 void [badDeadline, badElapsed, context.hostClock.now(), plan.retirementIds, scope.attemptId, journal.transactGuarded];
+import type { VoiceStrategy, VoiceToolEligibility } from '@operatorworks/switchboard/voice';
+import { createRealtimeConnection } from '@operatorworks/switchboard/voice/openai-realtime';
+declare const strategy: VoiceStrategy;
+strategy.connect(context);
+// @ts-expect-error Every connect call must supply the session-owned context.
+strategy.connect();
+declare const standalone: Omit<Parameters<typeof createRealtimeConnection>[0], 'hostClock'>;
+// @ts-expect-error A standalone adapter cannot silently choose an independent host anchor.
+createRealtimeConnection(standalone);
+// @ts-expect-error Tool authority cannot be constructed structurally by a consumer.
+const forgedEligibility: VoiceToolEligibility = {};
+// @ts-expect-error Interrupt target membership is immutable.
+plan.targets.push({ generationIds: [], item: 'item', contentIndex: 0 });
+journal.withFence(1, current => {
+  // @ts-expect-error Fenced writers cannot change the current descriptor.
+  current.descriptor.ownerInstance = 'changed';
+  // @ts-expect-error Fenced writers cannot change the current operation ledger.
+  current.pendingTasks.push('task');
+});
+void forgedEligibility;

@@ -52,7 +52,7 @@ test('truncation arriving during finishInterrupt releases the wait and cancels i
   const f = await interruptFixture(); assert.equal(f.timer.timers.size, 1);
   await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 });
   assert.equal((await f.command).status, 'accepted'); assert.equal(f.timer.timers.size, 0);
-  assert.equal((await f.store.journal.read()).providerState.interrupting, false); assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
+  assert.equal((await f.store.journal.read()).providerState.interruptPlan !== null, false); assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
 });
 test('preparation leaves a full creation acknowledgement window', async () => {
   let release; const held = new Promise(r => { release = r; }); const f = realtime({ prepareResponse: () => held });

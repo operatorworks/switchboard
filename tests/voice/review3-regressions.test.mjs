@@ -17,7 +17,7 @@ test('restart during preparation exposes a bounded unknown response', async () =
   let time = 60000;
   const recovered = createRealtimeConnection({ hostClock: createVoiceHostClock({ now: () => time, utc: () => time }), transport: f.transport, settings, mode: 'relay', epoch: 1, journal: f.store.journal, fence: 1, clock: { now: () => time, utc: () => time }, maxAudioBytes: 1440000, admitInput: async () => 'accepted', onAudio() {}, onCaption() {}, onTool: async () => {}, onGap: gap => f.gaps.push(gap), stopRenderer() {} });
   await recovered.tick(); assert(f.gaps.includes('response-create-unknown'));
-  assert.equal((await f.store.journal.read()).providerState.phase, 'unknown');
+  assert.equal((await f.store.journal.read()).providerState.reconciliation.kind, 'required');
   // Finish the abandoned callback's local deadline only after inspecting recovered state.
   timer.first(); await failed; time++;
 });
@@ -49,7 +49,7 @@ test('interrupt during preparation preserves the accepted turn until completion'
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 0);
   await f.r.connection.finishInterrupt('stop');
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 1);
-  assert.equal((await f.store.journal.read()).providerState.current.ref, 'a');
+  assert.equal((await f.store.journal.read()).providerState.response.response.ref, 'a');
 });
 test('old interrupt completion cannot retire the next playback before its truncate', async () => {
   const timer = timers(); const f = makeRealtimeFixture({ schedule: timer.schedule });
@@ -60,7 +60,7 @@ test('old interrupt completion cannot retire the next playback before its trunca
   await f.r.connection.finishInterrupt('first');
   assert.equal((await f.store.journal.read()).generations.g.retiredAt, null); assert.equal(f.sent.length, 0);
   const finish = f.r.connection.finishInterrupt('second'); await flush();
-  assert.equal((await f.store.journal.read()).providerState.interrupting, true);
+  assert.equal((await f.store.journal.read()).providerState.interruptPlan !== null, true);
   await f.r.connection.truncate('item', 0, 0);
   await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 }); await finish;
   assert.notEqual((await f.store.journal.read()).generations.g.retiredAt, null);
@@ -114,7 +114,7 @@ test('failed post-preparation journal commit surfaces bounded reconciliation', a
   f = makeRealtimeFixture({ prepareResponse: async () => { f.store.failNext('before-commit'); } });
   await assert.rejects(f.commit('a'));
   assert(f.gaps.includes('response-create-unknown'));
-  assert.equal((await f.store.journal.read()).providerState.phase, 'unknown');
+  assert.equal((await f.store.journal.read()).providerState.reconciliation.kind, 'required');
   assert.equal(f.sent.length, 0);
 });
 test('interrupt at queued writer entry defers creation until that interrupt completes', async () => {

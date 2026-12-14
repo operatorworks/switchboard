@@ -1,6 +1,6 @@
 import type { VoiceCommit, VoiceJson, VoiceOperation, VoiceState } from './contracts.js';
 import type { VoiceGrantInput } from './authority.js';
-import { canonical, integer } from './validation.js';
+import { canonical, identifier, integer, VoiceAdmissionError } from './validation.js';
 export interface VoiceGrant extends Record<string, VoiceJson> {
   turn: string; responseRef: string; epoch: number; targets: string[];
   operation: string | null; payload: string | null; revoked: boolean;
@@ -45,24 +45,25 @@ export function setResponseStatus(op: VoiceOperation | undefined, status: string
 export function responseIdOf(op: VoiceOperation | undefined): string | null {
   if (!op) return null;
   const value = op.result;
-  return object(value) && typeof value.responseId === 'string' && typeof value.status === 'string' ? value.responseId : null;
+  if (!object(value) || typeof value.responseId !== 'string' || !['active', 'cancelling', 'completed', 'cancelled', 'failed', 'incomplete'].includes(value.status as string)) return null;
+  return identifier(value.responseId);
 }
 /** Shared pure reduction. Scoped callers supply authorization through guarded queue admission. */
 export function reduceVoiceGrant(s: VoiceState, g: VoiceGrantInput, scoped: boolean): VoiceCommit<null> {
-  if (!Object.hasOwn(s.acceptedTurns, g.turn) || g.responseRef !== responseKey(g.epoch, g.turn) || !s.operations[g.responseRef] || s.providerEpoch !== g.epoch) throw new Error('Delegation lacks accepted input.');
+  if (!Object.hasOwn(s.acceptedTurns, g.turn) || g.responseRef !== responseKey(g.epoch, g.turn) || !s.operations[g.responseRef] || s.providerEpoch !== g.epoch) throw new VoiceAdmissionError('Delegation lacks accepted input.');
   const response = s.operations[g.responseRef]!;
   const phase = (response.result as { phase?: string } | null)?.phase;
-  if (response.status === 'rejected' || phase === 'preparation-failed' || phase === 'preparing' && !scoped) throw new Error('Delegation preparation expired or missing.');
+  if (response.status === 'rejected' || phase === 'preparation-failed' || phase === 'preparing' && !scoped) throw new VoiceAdmissionError('Delegation preparation expired or missing.');
   const id = `grant:${g.requestRef}`; const payload = canonical(g);
   if (s.operations[id]) {
-    if (s.operations[id]!.payload !== payload) throw new Error('Grant changed.');
+    if (s.operations[id]!.payload !== payload) throw new VoiceAdmissionError('Grant changed.');
     return { state: s, events: [], value: null };
   }
   if (Object.values(s.operations).some(o => {
     if (!o.id.startsWith('grant:')) return false;
     const prior = grantOf(o)!;
     return prior.turn === g.turn && (prior.operation !== null || !prior.revoked && prior.epoch === g.epoch);
-  })) throw new Error('Delegation limit for input.');
+  })) throw new VoiceAdmissionError('Delegation limit for input.');
   const value: VoiceGrant = { turn: g.turn, responseRef: g.responseRef, epoch: g.epoch, targets: [...g.targets], operation: null, payload: null, revoked: false };
   s.operations[id] = { id, payload, result: value, status: 'accepted', effect: 'none', delivery: 'unknown' }; s.version++;
   return { state: s, events: [{ kind: 'voice.delegation', data: { requestRef: g.requestRef, turn: g.turn } }], value: null };
@@ -71,28 +72,45 @@ export interface VoiceCallFields { epoch: number; responseId: string; callId: st
 export interface VoiceDelegationFields { requestRef: string; agentId: string; request: string; operationRef?: string; }
 export interface VoiceCallAdmission { fresh: boolean; operation: VoiceOperation; }
 /** Pure call-key competition, shared by live claims and consumed-operation inspection. */
-export function reduceVoiceCall(s: VoiceState, call: VoiceCallFields, args: VoiceDelegationFields): VoiceCommit<VoiceCallAdmission> {
+export function reduceVoiceCall(s: VoiceState, call: VoiceCallFields, args: VoiceDelegationFields, claimId: string | null = null): VoiceCommit<VoiceCallAdmission> {
   const payload = canonical(args); const key = callKey(call.epoch, call.callId); const prior = s.operations[key];
-  if (callWasClosed(prior)) throw new Error('Provider call was closed before dispatch.');
-  if (prior && prior.payload !== payload) throw new Error('Provider call arguments changed.');
+  if (callWasClosed(prior)) throw new VoiceAdmissionError('Provider call was closed before dispatch.');
+  if (prior && prior.payload !== payload) throw new VoiceAdmissionError('Provider call arguments changed.');
   if (args.operationRef) {
     const existing = s.operations[args.operationRef]; const grant = grantOf(s.operations[`grant:${args.requestRef}`]);
     const { operationRef: _reference, ...original } = args;
-    if (!existing || grant?.operation !== args.operationRef || !grant.targets.includes(args.agentId) || existing.payload !== canonical(original)) throw new Error('Unknown or changed operation reference.');
+    if (!existing || grant?.operation !== args.operationRef || !grant.targets.includes(args.agentId) || existing.payload !== canonical(original)) throw new VoiceAdmissionError('Unknown or changed operation reference.');
     s.operations[key] ??= { id: key, payload, status: 'accepted', effect: 'none', delivery: 'unknown', result: { taskRef: existing.id } }; s.version++;
     return { state: s, events: [], value: { fresh: false, operation: existing } };
   }
-  if (s.providerEpoch !== call.epoch) throw new Error('Stale provider call.');
+  if (s.providerEpoch !== call.epoch) throw new VoiceAdmissionError('Stale provider call.');
   const permit = s.operations[`eligibility:${call.epoch}:${call.callId}`]; const evidence = permit?.result;
-  if (!permit || permit.effect !== 'complete' || !object(evidence) || evidence.eligibility !== 'completed' || evidence.responseId !== call.responseId) throw new Error('No durable terminal tool permit.');
+  if (!permit || permit.status !== 'accepted' || permit.effect !== 'complete' || !object(evidence) || evidence.eligibility !== 'completed' || evidence.callId !== call.callId || evidence.responseId !== call.responseId) throw new VoiceAdmissionError('No durable terminal tool permit.');
   const grant = grantOf(s.operations[`grant:${args.requestRef}`]);
-  if (!grant || grant.revoked || grant.epoch !== call.epoch || responseIdOf(s.operations[grant.responseRef]) !== call.responseId || !grant.targets.includes(args.agentId)) throw new Error('No eligible delegation grant.');
-  if (grant.payload !== null && grant.payload !== payload) throw new Error('Delegation payload changed.');
+  if (!grant || grant.revoked || grant.epoch !== call.epoch || responseIdOf(s.operations[grant.responseRef]) !== call.responseId || !grant.targets.includes(args.agentId)) throw new VoiceAdmissionError('No eligible delegation grant.');
+  if (grant.payload !== null && grant.payload !== payload) throw new VoiceAdmissionError('Delegation payload changed.');
   const id = grant.operation ?? `task:${args.requestRef}`;
-  if (grant.operation) return { state: s, events: [], value: { fresh: false, operation: s.operations[id]! } };
+  if (grant.operation) {
+    s.operations[key] = { id: key, payload, status: 'accepted', effect: 'none', delivery: 'unknown', result: { taskRef: id, claimId, fresh: false } }; s.version++;
+    return { state: s, events: [], value: { fresh: false, operation: s.operations[id]! } };
+  }
   grant.operation = id; grant.payload = payload; s.pendingTasks.push(id); s.backendWorking = true;
   const operation: VoiceOperation = { id, payload, status: 'intent', effect: 'unknown', delivery: 'unknown', result: { taskRef: id, status: 'unknown' } };
   s.operations[id] = operation;
-  s.operations[key] = { id: key, payload, status: 'accepted', effect: 'none', delivery: 'unknown', result: { taskRef: id } }; s.version++;
+  s.operations[key] = { id: key, payload, status: 'accepted', effect: 'none', delivery: 'unknown', result: { taskRef: id, claimId, fresh: true } }; s.version++;
   return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: 'intent' } }], value: { fresh: true, operation } };
+}
+export interface VoiceGrantContextInput { epoch: number; requestRef: string; responseRef: string; context: string; effectId: string; }
+/** Typed context intent; it never calls a scope or samples a clock. */
+export function reduceVoiceGrantContext(s: VoiceState, input: VoiceGrantContextInput): VoiceCommit<boolean> {
+  const grant = grantOf(s.operations[`grant:${input.requestRef}`]);
+  if (s.providerEpoch !== input.epoch || !grant || grant.revoked || grant.responseRef !== input.responseRef) throw new VoiceAdmissionError('Grant context lacks current preparation.');
+  const id = `context:${input.epoch}:${input.requestRef}`; const payload = canonical({ context: input.context });
+  const prior = s.operations[id];
+  if (prior) {
+    if (prior.payload !== payload) throw new VoiceAdmissionError('Provider operation changed.');
+    return { state: s, events: [], value: false };
+  }
+  s.operations[id] = { id, payload, status: 'intent', effect: 'unknown', delivery: 'unknown', result: { effectId: input.effectId } }; s.version++;
+  return { state: s, events: [{ kind: 'voice.operation', data: { id, status: 'intent' } }], value: true };
 }

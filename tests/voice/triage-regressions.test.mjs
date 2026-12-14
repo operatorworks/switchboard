@@ -1,3 +1,4 @@
+import { addPlayback } from './fixtures/tool.mjs';
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
@@ -79,7 +80,7 @@ test('public interruption waits for real truncation evidence without blocking re
   await f.r.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } });
   await f.r.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0 });
   assert.equal((await interrupt).status, 'accepted'); const s = await f.store.journal.read();
-  assert.notEqual(s.generations.g.retiredAt, null); assert.equal(s.speaking, false); assert.equal(s.providerState.interrupting, false);
+  assert.notEqual(s.generations.g.retiredAt, null); assert.equal(s.speaking, false); assert.equal(s.providerState.interruptPlan !== null, false);
   assert.equal(f.sent.filter(e => e.type === 'response.create').length, 2);
 });
 test('observed response terminal survives a failed no-execution output', async () => {
@@ -128,9 +129,10 @@ test('Aura output PCM remains owned when a transport reuses its Buffer', () => {
 });
 test('missing truncate acknowledgement times out with the interruption barrier retained', async () => {
   const timers = new Set(); const f = realtime({ clock: { now: () => 1000, utc: () => 1000, schedule: (_ms, cb) => { timers.add(cb); return () => timers.delete(cb); } } });
+  await addPlayback(f.store.journal);
   await f.r.connection.clear('stop'); await f.r.connection.truncate('item', 0, 0);
   const finish = f.r.connection.finishInterrupt('stop'); await flush();
   const rejected = assert.rejects(finish); for (const cb of [...timers]) cb(); await rejected;
-  assert.equal((await f.store.journal.read()).providerState.interrupting, true);
+  assert.equal((await f.store.journal.read()).providerState.interruptPlan !== null, true);
   assert.equal((await f.store.journal.read()).operations['truncate:1:item:0'].effect, 'unknown');
 });

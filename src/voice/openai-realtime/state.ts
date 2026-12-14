@@ -1,7 +1,9 @@
+import type { VoiceReadState } from '../contracts.js';
 import type { HostTimestamp, ElapsedTimestamp, ProviderDeadlineUtc, ProviderTimeSample } from '../clock.js';
 import type { VoiceInterruptPlan, VoiceJournal, VoiceJson, VoiceState } from '../contracts.js';
 import type { RealtimeProviderEvent } from './protocol.js';
-import type { VoiceAuthorityBinding } from '../authority.js';
+import type { VoiceCallFields, VoiceDelegationFields } from '../records.js';
+import type { VoiceAuthorityBinding, VoiceGrantInput } from '../authority.js';
 export type AttemptId = string & { readonly attempt: unique symbol };
 export type EffectId = string & { readonly effect: unique symbol };
 export type InterruptionId = string & { readonly interruption: unique symbol };
@@ -23,7 +25,8 @@ export type Reconciliation = { readonly kind: 'clear' } | { readonly kind: 'requ
 export type LanePhase =
   | { readonly kind: 'idle'; readonly waiting: ResponseRef | null }
   | { readonly kind: 'preparing'; readonly attempt: PreparationAttempt }
-  | { readonly kind: 'creating'; readonly response: ResponseRef; readonly effectId: EffectId; readonly admission: 'not-admitted' | 'admitted'; readonly deadline: ProviderDeadlineUtc | null }
+  | ({ readonly kind: 'creating'; readonly response: ResponseRef; readonly effectId: EffectId } & (
+      { readonly admission: 'not-admitted'; readonly deadline: null } | { readonly admission: 'admitted'; readonly deadline: ProviderDeadlineUtc }))
   | { readonly kind: 'active'; readonly response: ResponseRef; readonly responseId: string }
   | { readonly kind: 'interrupting'; readonly interruption: InterruptRecord };
 export interface CapabilityRegistration {
@@ -38,20 +41,26 @@ interface EventIdentity { readonly sequence: number; readonly time: SampledTime;
 export type RealtimeEvent = EventIdentity & (
   | { readonly kind: 'Hydrated'; readonly current: VoiceState }
   | { readonly kind: 'ProviderReceived'; readonly frame: RealtimeProviderEvent }
-  | { readonly kind: 'CommandRequested'; readonly requestId: string; readonly command: 'attach' | 'capture' | 'cancel' | 'clear' | 'truncate' | 'finish' | 'close' | 'replace' | 'context' | 'grant' | 'tool' | 'reconcile'; readonly input: VoiceJson }
+  | { readonly kind: 'CommandRequested'; readonly requestId: string; readonly command: 'attach' | 'capture' | 'commit-input' | 'cancel' | 'clear' | 'truncate' | 'finish' | 'close' | 'replace' | 'context' | 'grant' | 'tool' | 'reconcile' | 'complete' | 'function-output' | 'reconcile-function-output' | 'tick'; readonly input: VoiceJson }
+  | { readonly kind: 'GrantRequested'; readonly requestId: string; readonly object: object; readonly binding: { readonly journal: VoiceJournal; readonly fence: number }; readonly input: VoiceGrantInput }
+  | { readonly kind: 'ContextRequested'; readonly requestId: string; readonly object: object; readonly requestRef: string; readonly context: string }
+  | { readonly kind: 'ToolClaimRequested'; readonly requestId: string; readonly object: object; readonly binding: { readonly journal: VoiceJournal; readonly fence: number }; readonly call: VoiceCallFields; readonly arguments: VoiceDelegationFields }
+  | { readonly kind: 'PolicySettled'; readonly requestId: string; readonly itemId: string; readonly decision: 'accepted' | 'overflow' | 'duplicate' | 'failed' }
   | { readonly kind: 'Drained'; readonly bytes: number }
-  | { readonly kind: 'JournalCommitted'; readonly effectId: EffectId; readonly safetyGeneration: number; readonly current: VoiceState; readonly value: VoiceJson }
-  | { readonly kind: 'JournalFailed'; readonly effectId: EffectId; readonly reason: 'admission-refused' | 'lease-lost' | 'storage' | 'notification-lost' }
-  | { readonly kind: 'PreparationSettled'; readonly attemptId: AttemptId; readonly outcome: 'succeeded' | 'failed' }
+  | { readonly kind: 'JournalCommitted'; readonly requestId: string; readonly effectId: EffectId; readonly safetyGeneration: number; readonly current: VoiceState; readonly value: VoiceJson }
+  | { readonly kind: 'JournalFailed'; readonly requestId: string; readonly effectId: EffectId; readonly reason: 'admission-refused' | 'lease-lost' | 'storage' | 'notification-lost' }
+  | { readonly kind: 'PreparationSettled'; readonly requestId: string; readonly attemptId: AttemptId; readonly outcome: 'succeeded' | 'failed' }
   | { readonly kind: 'TimerExpired'; readonly id: string; readonly effectId: EffectId | null; readonly attemptId: AttemptId | null }
+  | { readonly kind: 'PreparationCompleted'; readonly object: object }
+  | { readonly kind: 'PreparationProofRequested'; readonly responseRef: string; readonly requestId: string }
   | { readonly kind: 'PreparationStarted'; readonly attempt: PreparationAttempt }
   | { readonly kind: 'CapabilityReleased'; readonly object: object }
   | { readonly kind: 'AuthorityClosed' }
   | { readonly kind: 'ClockSampled' }
   | { readonly kind: 'CapabilityMinted'; readonly registration: CapabilityRegistration }
-  | { readonly kind: 'BoundaryRequested'; readonly requestId: string; readonly boundary: 'scope' | 'claim' | 'commit' | 'writer' | 'publish' | 'native'; readonly object: object | null; readonly effectId: EffectId | null; readonly current: Readonly<VoiceState> | null; readonly binding: { readonly journal: VoiceJournal; readonly fence: number } | null; readonly taskId: string | null }
+  | { readonly kind: 'BoundaryRequested'; readonly requestId: string; readonly boundary: 'scope' | 'claim' | 'commit' | 'writer' | 'publish' | 'native'; readonly object: object | null; readonly effectId: EffectId | null; readonly current: VoiceReadState | null; readonly binding: { readonly journal: VoiceJournal; readonly fence: number } | null; readonly taskId: string | null }
   | { readonly kind: 'InvocationStarted'; readonly effectId: EffectId }
-  | { readonly kind: 'EffectSettled'; readonly effectId: EffectId; readonly outcome: 'completed' | 'failed' }
+  | { readonly kind: 'EffectSettled'; readonly requestId: string; readonly effectId: EffectId; readonly outcome: 'completed' | 'failed' }
   | { readonly kind: 'InvalidInput'; readonly reason: string }
 );
 export type RealtimeEffect =
@@ -69,6 +78,7 @@ export interface RealtimeState {
   readonly epoch: number; readonly fence: number; readonly incarnation: string;
   readonly providerTime: ProviderTimeSample | null; readonly closed: boolean;
   readonly capabilities: readonly CapabilityRegistration[];
+  readonly preparedProofs: readonly { readonly responseRef: string; readonly expiresAt: ElapsedTimestamp }[];
   readonly pending: { readonly effectId: EffectId; readonly safetyGeneration: number } | null;
   readonly backlog: readonly RealtimeEvent[]; readonly retainedBytes: number; readonly retainedCount: number; readonly audioBytes: number;
 }
@@ -79,6 +89,11 @@ export interface RealtimeSnapshot {
   readonly phase: LanePhase['kind']; readonly response: ResponseFacts | null; readonly waiting: ResponseRef | null;
   readonly reconciliation: Reconciliation; readonly providerDeadline: ProviderDeadlineUtc | null;
   readonly interruptPlan: VoiceInterruptPlan | null;
+  readonly protocol: {
+    readonly asr: Readonly<Record<string, string>>; readonly userSpeaking: boolean; readonly inputPending: boolean;
+    readonly inputDeadline: ProviderDeadlineUtc | null; readonly deletions: Readonly<Record<string, ProviderDeadlineUtc>>;
+    readonly cancelRequested: boolean;
+  };
 }
 
 import { providerDeadlineUtc } from '../clock.js';
@@ -107,7 +122,7 @@ function reconciliation(value: unknown): Reconciliation {
   if (item.kind !== 'required' || typeof item.reason !== 'string' || item.reason.length > 256) throw new TypeError('Invalid reconciliation evidence.');
   return { kind: 'required', reason: item.reason, responseRef: item.responseRef === null ? null : identifier(item.responseRef as string), priorPhase: phase(item.priorPhase) };
 }
-function interruptPlan(value: unknown, epoch: number): VoiceInterruptPlan {
+export function readInterruptPlan(value: unknown, epoch: number): VoiceInterruptPlan {
   const item = record(value);
   if (item.providerEpoch !== epoch || !Array.isArray(item.retirementIds) || item.retirementIds.length > 4096 || !Array.isArray(item.targets) || item.targets.length > 4096) throw new TypeError('Invalid interrupt plan.');
   const retirementIds = item.retirementIds.map(id => identifier(id as string));
@@ -123,7 +138,7 @@ function interruptPlan(value: unknown, epoch: number): VoiceInterruptPlan {
 }
 export function freshRealtimeSnapshot(epoch: number, incarnation: string): RealtimeSnapshot {
   integer(epoch, 1); identifier(incarnation);
-  return { schema: 2, epoch, revision: 0, incarnation, phase: 'idle', response: null, waiting: null, reconciliation: { kind: 'clear' }, providerDeadline: null, interruptPlan: null };
+  return { schema: 2, epoch, revision: 0, incarnation, phase: 'idle', response: null, waiting: null, reconciliation: { kind: 'clear' }, providerDeadline: null, interruptPlan: null, protocol: { asr: {}, userSpeaking: false, inputPending: false, inputDeadline: null, deletions: {}, cancelRequested: false } };
 }
 /** This decoder restores only historical facts; it cannot mint process authority. */
 export function readRealtimeSnapshot(raw: unknown, epoch: number): RealtimeSnapshot {
@@ -132,9 +147,25 @@ export function readRealtimeSnapshot(raw: unknown, epoch: number): RealtimeSnaps
   const response = item.response === null ? null : responseFacts(item.response);
   const kind = phase(item.phase);
   if ((kind === 'preparing' || kind === 'creating' || kind === 'active') && !response || kind === 'active' && !response?.responseId) throw new TypeError('Missing phase identity.');
-  const plan = item.interruptPlan === null ? null : interruptPlan(item.interruptPlan, epoch);
+  const plan = item.interruptPlan === null ? null : readInterruptPlan(item.interruptPlan, epoch);
   if (kind === 'interrupting' && !plan) throw new TypeError('Missing durable interrupt plan.');
+  const protocol = record(item.protocol);
+  for (const key of ['userSpeaking', 'inputPending', 'cancelRequested']) if (typeof protocol[key] !== 'boolean') throw new TypeError('Invalid protocol evidence.');
+  const asr = record(protocol.asr); const deletions = record(protocol.deletions);
+  if (Object.keys(asr).length > 16 || Object.keys(deletions).length > 256) throw new TypeError('Protocol evidence exceeds bounds.');
+  const checkedAsr: Record<string, string> = {}; const checkedDeletions: Record<string, ProviderDeadlineUtc> = {};
+  for (const [id, value] of Object.entries(asr)) {
+    identifier(id); if (typeof value !== 'string' || value.length > 100000) throw new TypeError('Invalid ASR evidence.'); checkedAsr[id] = value;
+  }
+  for (const [id, value] of Object.entries(deletions)) checkedDeletions[identifier(id)] = providerDeadlineUtc(value as number);
+  if (kind === 'idle' && response || kind !== 'interrupting' && plan) throw new TypeError('Contradictory phase evidence.');
   return { schema: 2, epoch, revision: integer(item.revision as number), incarnation: identifier(item.incarnation as string), phase: kind, response,
     waiting: item.waiting === null ? null : responseRef(item.waiting), reconciliation: reconciliation(item.reconciliation),
-    providerDeadline: item.providerDeadline === null ? null : providerDeadlineUtc(item.providerDeadline as number), interruptPlan: plan };
+    providerDeadline: item.providerDeadline === null ? null : providerDeadlineUtc(item.providerDeadline as number), interruptPlan: plan, protocol: { asr: checkedAsr, userSpeaking: protocol.userSpeaking as boolean,
+      inputPending: protocol.inputPending as boolean, inputDeadline: protocol.inputDeadline === null ? null : providerDeadlineUtc(protocol.inputDeadline as number),
+      deletions: checkedDeletions, cancelRequested: protocol.cancelRequested as boolean } };
+}
+/** Whitelist the durable representation; volatile references and process clocks never enter JSON. */
+export function writeRealtimeSnapshot(snapshot: RealtimeSnapshot): VoiceJson {
+  return boundedJson(readRealtimeSnapshot(snapshot, snapshot.epoch)) as unknown as VoiceJson;
 }

@@ -1,5 +1,6 @@
+import type { VoiceReadState } from '../voice/contracts.js';
 import type { PlayedAck, VoiceCommit, VoiceEnvelope, VoiceEvent, VoiceJournal, VoiceState } from '../voice/index.js';
-import { applyVoicePlayedAck, VoiceLeaseLostError, copyVoiceJson as boundedJson, voiceInteger as integer } from '../voice/index.js';
+import { applyVoicePlayedAck, VoiceLeaseLostError, VoiceJournalNotificationLostError, copyVoiceJson as boundedJson, voiceInteger as integer } from '../voice/index.js';
 /** Serializable fake atomic store. Not a durable database or lease service. */
 export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) {
   let state = boundedJson(initial, maxBytes);
@@ -11,16 +12,25 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
     return events.map(e => ({ sequence: ++s.sequence, sourceKey: 'operatorworks.voice@1', runId: s.descriptor.sessionId,
       event: { type: 'CUSTOM', name: e.kind, value: { namespace: 'operatorworks.voice', schemaVersion: '1', publicPayload: e.data } } }));
   }
-  function atomic<T>(fence: number, reduce: (s: VoiceState) => VoiceCommit<T>, ack = false, admit?: (current: Readonly<VoiceState>, candidate: Readonly<VoiceState>) => void): Promise<T> {
+  function readOnly(current: VoiceState): VoiceReadState {
+    const copy = boundedJson(current, maxBytes);
+    function freeze(value: unknown): void {
+      if (!value || typeof value !== 'object') return;
+      for (const child of Object.values(value)) freeze(child);
+      Object.freeze(value);
+    }
+    freeze(copy); return copy;
+  }
+  function atomic<T>(fence: number, reduce: (s: VoiceState) => VoiceCommit<T>, ack = false, admit?: (current: VoiceReadState, candidate: VoiceReadState) => void): Promise<T> {
     const run = tail.then(() => {
       if (state.fence !== fence) throw new VoiceLeaseLostError('Stale host lease.');
       if (fault === 'before-commit' || (ack && fault === 'ack')) { fault = null; throw new Error('Injected store failure.'); }
       const commit = reduce(boundedJson(state, maxBytes));
       const encoded = encode(commit.events, commit.state);
       const next = boundedJson({ state: commit.state, envelopes: [...envelopes, ...encoded] }, maxBytes);
-      admit?.(boundedJson(state, maxBytes), next.state);
+      admit?.(readOnly(state), readOnly(next.state));
       state = next.state; envelopes = next.envelopes;
-      if (fault === 'after-commit') { fault = null; throw new Error('Injected lost notification.'); }
+      if (fault === 'after-commit') { fault = null; throw new VoiceJournalNotificationLostError('Injected lost notification.'); }
       return boundedJson(commit.value === undefined ? null : commit.value, maxBytes) as T;
     });
     tail = run.catch(() => {}); return run;
@@ -29,7 +39,7 @@ export function createVoiceTestJournal(initial: VoiceState, maxBytes = 1000000) 
     withFence: async (fence, write) => {
       const entry = tail.then(() => {
         if (state.fence !== fence) throw new VoiceLeaseLostError('Stale host lease.');
-        return { result: write(boundedJson(state, maxBytes)) };
+        return { result: write(readOnly(state)) };
       });
       tail = entry.then(() => {}, () => {});
       return (await entry).result;

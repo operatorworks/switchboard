@@ -97,17 +97,20 @@ export interface VoiceCommit<T> { state: VoiceState; events: VoiceEvent[]; value
  * Use applyVoicePlayedAck inside the atomic ACK merge so derived state and evidence commit together.
  */
 export interface VoiceReplaySnapshot { schema: 1; sequence: number; materialized: VoiceJson; playback: Record<string, { offset: number; renderRate: number; uncertain: boolean }>; }
+/** Immutable boundary snapshot, including nested ledgers and playback records. */
+type VoiceReadonly<T> = T extends readonly (infer Item)[] ? readonly VoiceReadonly<Item>[] : T extends object ? { readonly [Key in keyof T]: VoiceReadonly<T[Key]> } : T;
+export type VoiceReadState = VoiceReadonly<VoiceState>;
 export interface VoiceJournal {
   read(): Promise<VoiceState>;
   /** Invoke write once under the live lease check, serialized with ownership changes.
    * Never retry it. Release the journal lock after invocation, before awaiting its result.
    * The writer must admit transport writes synchronously under this fence. */
-  withFence<T>(fence: number, write: (current: Readonly<VoiceState>) => T | Promise<T>): Promise<T>;
+  withFence<T>(fence: number, write: (current: VoiceReadState) => T | Promise<T>): Promise<T>;
   transact<T>(fence: number, reduce: (current: VoiceState) => VoiceCommit<T>): Promise<T>;
   /** Pure retries; admit runs once, synchronously, immediately before atomic commit.
    * A thrown admission error discards both candidate state and envelopes. */
   transactGuarded?<T>(fence: number, reduce: (current: VoiceState) => VoiceCommit<T>,
-    admit: (current: Readonly<VoiceState>, candidate: Readonly<VoiceState>) => void): Promise<T>;
+    admit: (current: VoiceReadState, candidate: VoiceReadState) => void): Promise<T>;
   replay(after: number, limit: number): Promise<{ snapshot: VoiceReplaySnapshot | null; envelopes: VoiceEnvelope[] }>;
   mergePlayedAck(fence: number, ack: PlayedAck, now: HostTimestamp): Promise<PlaybackGeneration>;
 }
