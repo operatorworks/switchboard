@@ -1,7 +1,7 @@
+import { assertAuthorityBinding, eligibilityRoute, preparationRoute } from './authority.js';
 import type { VoiceToolEligibility } from './authority.js';
 import type { VoiceJournal, VoiceJson, VoiceOperation, VoicePreparationScope } from './contracts.js';
-import { grantOf, activeResponseId, responseKey, callKey, callWasClosed, revokeUnusedGrants } from './records.js';
-import type { VoiceGrant } from './records.js';
+import { reduceVoiceGrant, reduceVoiceCall, revokeUnusedGrants } from './records.js';
 import { boundedJson, canonical, identifier, integer } from './validation.js';
 export interface AgentDelegation { requestRef: string; agentId: string; request: string; operationRef?: string; }
 export interface EligibleVoiceCall { epoch: number; responseId: string; callId: string; name: 'run_agent'; status: 'completed'; arguments: string; eligibility?: VoiceToolEligibility; }
@@ -38,57 +38,36 @@ export function createVoiceToolBridge(options: {
     async grant(input: { requestRef: string; turn: string; responseRef: string; epoch: number; targets: string[] }, scope?: VoicePreparationScope): Promise<void> {
       const g = boundedJson(input); identifier(g.requestRef); identifier(g.turn); identifier(g.responseRef); integer(g.epoch, 1);
       if (!g.targets.length || g.targets.length > 16 || g.targets.some(t => !options.authorize(identifier(t)))) throw new Error('Delegation target rejected.');
-      await journal.transact(fence, s => {
-        if (!Object.hasOwn(s.acceptedTurns, g.turn) || g.responseRef !== responseKey(g.epoch, g.turn) || !s.operations[g.responseRef] || s.providerEpoch !== g.epoch) throw new Error('Delegation lacks accepted input.');
-        const response = s.operations[g.responseRef]!;
-        if (scope) { scope.assertActive(); if (scope.responseRef !== g.responseRef) throw new Error('Mismatched preparation scope.'); }
-        const phase = (response.result as { phase?: string } | null)?.phase;
-        if (response.status === 'rejected' || phase === 'preparation-failed' || (phase === 'preparing' && !scope)) throw new Error('Delegation preparation expired or missing.');
-        const id = `grant:${g.requestRef}`; const payload = canonical(g);
-        if (s.operations[id]) { if (s.operations[id]!.payload !== payload) throw new Error('Grant changed.'); return { state: s, events: [], value: null }; }
-        if (Object.values(s.operations).some(o => o.id.startsWith('grant:') && grantOf(o)?.turn === g.turn)) throw new Error('Delegation limit for input.');
-        const value: VoiceGrant = { turn: g.turn, responseRef: g.responseRef, epoch: g.epoch, targets: g.targets, operation: null, payload: null, revoked: false };
-        s.operations[id] = { ...op(id, payload, value), status: 'accepted', effect: 'none' }; s.version++;
-        return { state: s, events: [{ kind: 'voice.delegation', data: { requestRef: g.requestRef, turn: g.turn } }], value: null };
-      });
+      if (scope) {
+        const route = preparationRoute(scope);
+        if (!route) throw new Error('Missing live preparation capability.');
+        assertAuthorityBinding(route, journal, fence);
+        if (scope.responseRef !== g.responseRef) throw new Error('Mismatched preparation scope.');
+        await route.grant(scope, { journal, fence }, g); return;
+      }
+      await journal.transact(fence, s => reduceVoiceGrant(s, g, false));
     },
     async invoke(raw: EligibleVoiceCall): Promise<VoiceOperation> {
-      const call = boundedJson(raw, 20000); integer(call.epoch, 1); identifier(call.callId); identifier(call.responseId);
+      // Live authority is deliberately excluded from bounded JSON and durable records.
+      const eligibility = raw.eligibility;
+      const call = boundedJson({ epoch: raw.epoch, responseId: raw.responseId, callId: raw.callId, name: raw.name, status: raw.status, arguments: raw.arguments }, 20000); integer(call.epoch, 1); identifier(call.callId); identifier(call.responseId);
       if (call.status !== 'completed' || call.name !== 'run_agent' || typeof call.arguments !== 'string') throw new Error('Tool eligibility not established.');
       const args = boundedJson(JSON.parse(call.arguments) as AgentDelegation, 16000);
       if (!args || typeof args !== 'object' || Object.keys(args).some(k => !['requestRef', 'agentId', 'request', 'operationRef'].includes(k))) throw new Error('Invalid delegation schema.');
       identifier(args.requestRef); identifier(args.agentId);
       if (typeof args.request !== 'string' || !args.request.trim() || args.request.length > 12000 || !options.authorize(args.agentId)) throw new Error('Delegation target/request rejected.');
-      const payload = canonical(args as unknown as VoiceJson);
-      const admission = await journal.transact(fence, s => {
-        if (s.providerEpoch !== call.epoch) throw new Error('Stale provider call.');
-        if (!Object.values(s.operations).some(op => op.id.startsWith(`response:${call.epoch}:`) && activeResponseId(op) === call.responseId)) throw new Error('No eligible current response.');
-        const key = callKey(call.epoch, call.callId);
-        const prior = s.operations[key];
-        if (callWasClosed(prior)) throw new Error('Provider call was closed before dispatch.');
-        if (prior && prior.payload !== payload) throw new Error('Provider call arguments changed.');
-        s.operations[key] ??= { ...op(key, payload, null), effect: 'none' };
-        if (args.operationRef) {
-          const existing = s.operations[identifier(args.operationRef)];
-          const grant = grantOf(s.operations[`grant:${args.requestRef}`]);
-          const { operationRef: _reference, ...original } = args;
-          if (!existing || grant?.operation !== args.operationRef || !grant.targets.includes(args.agentId)
-            || existing.payload !== canonical(original)) throw new Error('Unknown or changed operation reference.');
-          return { state: s, events: [], value: { fresh: false, operation: existing } };
-        }
-        const grantOp = s.operations[`grant:${args.requestRef}`]; const grant = grantOf(grantOp);
-        if (!grant || grant.revoked || grant.epoch !== call.epoch || activeResponseId(s.operations[grant.responseRef]!) !== call.responseId || !grant.targets.includes(args.agentId)) throw new Error('No eligible delegation grant.');
-        if (grant.payload !== null && grant.payload !== payload) throw new Error('Delegation payload changed.');
-        const id = grant.operation ?? `task:${args.requestRef}`;
-        if (grant.operation) return { state: s, events: [], value: { fresh: false, operation: s.operations[id]! } };
-        grant.operation = id; grant.payload = payload; s.pendingTasks.push(id); s.backendWorking = true;
-        const operation = op(id, payload, { taskRef: id, status: 'unknown' });
-        s.operations[id] = operation; s.operations[key] = { ...op(key, payload, { taskRef: id }), effect: 'none' }; s.version++;
-        return { state: s, events: [{ kind: 'voice.operation', data: { taskRef: id, status: 'intent' } }], value: { fresh: true, operation } };
-      });
+      const route = eligibility && eligibilityRoute(eligibility);
+      if (!args.operationRef && !route) throw new Error('Missing live tool eligibility capability.');
+      if (route) assertAuthorityBinding(route, journal, fence);
+      const admission = args.operationRef
+        ? await journal.transact(fence, s => reduceVoiceCall(s, call, args))
+        : await route!.claim(eligibility!, { journal, fence }, call, args);
       if (!admission.fresh) return admission.operation;
       const id = admission.operation.id;
-      const work = journal.withFence(fence, () => options.execute(id, args)).then(async outcome => {
+      const work = journal.withFence(fence, current => {
+        route!.enter(eligibility!, current, id);
+        return options.execute(id, args);
+      }).then(async outcome => {
         return settle(id, outcome);
       }).catch(async () => {
         const committed = (await journal.read()).operations[id];

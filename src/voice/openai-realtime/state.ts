@@ -1,5 +1,6 @@
 import type { HostTimestamp, ElapsedTimestamp, ProviderDeadlineUtc, ProviderTimeSample } from '../clock.js';
-import type { VoiceInterruptPlan, VoiceJson, VoiceState } from '../contracts.js';
+import type { VoiceInterruptPlan, VoiceJournal, VoiceJson, VoiceState } from '../contracts.js';
+import type { RealtimeProviderEvent } from './protocol.js';
 import type { VoiceAuthorityBinding } from '../authority.js';
 export type AttemptId = string & { readonly attempt: unique symbol };
 export type EffectId = string & { readonly effect: unique symbol };
@@ -27,22 +28,28 @@ export type LanePhase =
   | { readonly kind: 'interrupting'; readonly interruption: InterruptRecord };
 export interface CapabilityRegistration {
   readonly id: string; readonly object: object; readonly binding: VoiceAuthorityBinding;
-  readonly status: 'live' | 'consumed';
+  readonly kind: 'preparation' | 'tool'; readonly responseRef: string;
+  readonly expiresAt: ElapsedTimestamp; readonly callId: string | null; readonly responseId: string | null;
+  readonly taskId: string | null; readonly status: 'live' | 'claimed';
 }
 export interface SampledTime { readonly host: HostTimestamp; readonly elapsed: ElapsedTimestamp; readonly provider: ProviderDeadlineUtc; }
 interface EventIdentity { readonly sequence: number; readonly time: SampledTime; readonly epoch: number; readonly fence: number; }
 /** Requests and completions retain their original identities across every asynchronous boundary. */
 export type RealtimeEvent = EventIdentity & (
   | { readonly kind: 'Hydrated'; readonly current: VoiceState }
-  | { readonly kind: 'ProviderReceived'; readonly frame: Readonly<Record<string, unknown>> }
+  | { readonly kind: 'ProviderReceived'; readonly frame: RealtimeProviderEvent }
   | { readonly kind: 'CommandRequested'; readonly requestId: string; readonly command: 'attach' | 'capture' | 'cancel' | 'clear' | 'truncate' | 'finish' | 'close' | 'replace' | 'context' | 'grant' | 'tool' | 'reconcile'; readonly input: VoiceJson }
   | { readonly kind: 'Drained'; readonly bytes: number }
   | { readonly kind: 'JournalCommitted'; readonly effectId: EffectId; readonly safetyGeneration: number; readonly current: VoiceState; readonly value: VoiceJson }
   | { readonly kind: 'JournalFailed'; readonly effectId: EffectId; readonly reason: 'admission-refused' | 'lease-lost' | 'storage' | 'notification-lost' }
   | { readonly kind: 'PreparationSettled'; readonly attemptId: AttemptId; readonly outcome: 'succeeded' | 'failed' }
   | { readonly kind: 'TimerExpired'; readonly id: string; readonly effectId: EffectId | null; readonly attemptId: AttemptId | null }
+  | { readonly kind: 'PreparationStarted'; readonly attempt: PreparationAttempt }
+  | { readonly kind: 'CapabilityReleased'; readonly object: object }
+  | { readonly kind: 'AuthorityClosed' }
+  | { readonly kind: 'ClockSampled' }
   | { readonly kind: 'CapabilityMinted'; readonly registration: CapabilityRegistration }
-  | { readonly kind: 'BoundaryRequested'; readonly requestId: string; readonly boundary: 'scope' | 'commit' | 'writer' | 'publish' | 'native'; readonly object: object | null; readonly effectId: EffectId | null; readonly current: Readonly<VoiceState> | null }
+  | { readonly kind: 'BoundaryRequested'; readonly requestId: string; readonly boundary: 'scope' | 'claim' | 'commit' | 'writer' | 'publish' | 'native'; readonly object: object | null; readonly effectId: EffectId | null; readonly current: Readonly<VoiceState> | null; readonly binding: { readonly journal: VoiceJournal; readonly fence: number } | null; readonly taskId: string | null }
   | { readonly kind: 'InvocationStarted'; readonly effectId: EffectId }
   | { readonly kind: 'EffectSettled'; readonly effectId: EffectId; readonly outcome: 'completed' | 'failed' }
   | { readonly kind: 'InvalidInput'; readonly reason: string }

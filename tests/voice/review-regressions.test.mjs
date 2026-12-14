@@ -1,3 +1,4 @@
+import { completeTool } from './fixtures/tool.mjs';
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
@@ -120,11 +121,12 @@ test('voice source emits one terminal and full conversation envelopes retain the
   const snapshot = await agui.voiceConversationSnapshot([{ id: 'm', role: 'user', content: 'x'.repeat(150000) }]); assert(agui.voiceEnvelope(1, 'voice', 'r', snapshot));
 });
 test('native pending task stays pending without completion outbox until explicit settlement', async () => {
-  const f = realtime(); await f.commit('a'); await f.r.receive({ type: 'response.created', response: { id: 'r', metadata: { input_ref: 'a' } } });
-  const bridge = api.createVoiceToolBridge({ journal: f.store.journal, fence: 1, authorize: () => true, execute: async () => ({ status: 'pending', effect: 'unknown', result: { nativeRef: 'native-task' } }), wait: p => p });
+  let op; let bridge;
+  const f = realtime({ onTool: async call => { op = await bridge.invoke(call); } }); await f.commit('a'); await f.r.receive({ type: 'response.created', response: { id: 'r', metadata: { input_ref: 'a' } } });
+  bridge = api.createVoiceToolBridge({ journal: f.store.journal, fence: 1, authorize: () => true, execute: async () => ({ status: 'pending', effect: 'unknown', result: { nativeRef: 'native-task' } }), wait: p => p });
   await bridge.grant({ requestRef: 'grant', turn: 'a', responseRef: 'response:1:a', epoch: 1, targets: ['agent'] });
   const args = { requestRef: 'grant', agentId: 'agent', request: 'work' }; const call = { epoch: 1, responseId: 'r', callId: 'c', name: 'run_agent', status: 'completed', arguments: JSON.stringify(args) };
-  const op = await bridge.invoke(call); assert.equal((await f.store.journal.read()).backendWorking, true); assert.equal(op.result.status, 'pending'); assert.equal(op.effect, 'unknown'); assert.equal((await f.store.journal.read()).operations['completion:task:grant:1'], undefined);
+  await completeTool(f.r, call); assert.equal((await f.store.journal.read()).backendWorking, true); assert.equal(op.result.status, 'pending'); assert.equal(op.effect, 'unknown'); assert.equal((await f.store.journal.read()).operations['completion:task:grant:1'], undefined);
   await bridge.invoke({ ...call, callId: 'inspect', arguments: JSON.stringify({ ...args, operationRef: op.id }) });
   await assert.rejects(bridge.invoke({ ...call, callId: 'inspect', arguments: JSON.stringify(args) }));
   await bridge.settleTask(op.id, { status: 'completed', effect: 'complete', result: { answer: 'done' } }); assert((await f.store.journal.read()).operations['completion:task:grant:1']); assert.equal((await f.store.journal.read()).backendWorking, false);

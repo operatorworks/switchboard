@@ -1,4 +1,5 @@
-import type { VoiceJournal, VoiceJson, VoiceOperation, VoiceState } from './contracts.js';
+import type { VoiceCallAdmission, VoiceCallFields, VoiceDelegationFields } from './records.js';
+import type { VoiceJournal, VoiceState } from './contracts.js';
 /** Private routing symbols. Possession of a copied route is never live authority. */
 export const preparationAuthority = Symbol('voice preparation');
 export const toolAuthority = Symbol('voice tool eligibility');
@@ -15,7 +16,7 @@ export interface PreparationRoute {
 }
 export interface ToolRoute {
   readonly binding: VoiceAuthorityBinding;
-  claim(object: object, binding: { journal: VoiceJournal; fence: number }, call: VoiceJson, args: VoiceJson): Promise<{ fresh: boolean; operation: VoiceOperation }>;
+  claim(object: object, binding: { journal: VoiceJournal; fence: number }, call: VoiceCallFields, args: VoiceDelegationFields): Promise<VoiceCallAdmission>;
   enter(object: object, current: Readonly<VoiceState>, taskId: string): void;
 }
 export function preparationRoute(object: object): PreparationRoute | undefined {
@@ -23,4 +24,9 @@ export function preparationRoute(object: object): PreparationRoute | undefined {
 }
 export function eligibilityRoute(object: object): ToolRoute | undefined {
   return (object as { [toolAuthority]?: ToolRoute })[toolAuthority];
+}
+
+/** Compare before any transaction, including distinct wrappers around the same store. */
+export function assertAuthorityBinding(route: PreparationRoute | ToolRoute, journal: VoiceJournal, fence: number): void {
+  if (route.binding.journal !== journal || route.binding.fence !== fence) throw new Error('Voice capability journal/fence binding mismatch.');
 }

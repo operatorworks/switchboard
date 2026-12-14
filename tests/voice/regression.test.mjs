@@ -1,3 +1,4 @@
+import { completeTool } from './fixtures/tool.mjs';
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
@@ -74,13 +75,14 @@ test('completion narration leaves accepted input and grant preparation unchanged
   assert(await f.r.completeAtQuietBoundary('task', 1, 'Task complete.', false) === false); // Response is now active/creating.
 });
 test('lost settlement notification preserves the committed complete effect and outbox', async () => {
-  const f = realtime(); await f.store.journal.transact(1, s => { s.acceptedTurns.a = 'work'; s.operations['response:1:a'] = { id: 'response:1:a', payload: '{}', status: 'accepted', effect: 'complete', delivery: 'delivered', result: { responseId: 'r', status: 'active' } }; return { state: s, events: [], value: null }; });
-  let executions = 0; const bridge = api.createVoiceToolBridge({ journal: f.store.journal, fence: 1, authorize: () => true, wait: p => p,
+  let result; let bridge;
+  const f = realtime({ onTool: async call => { result = await bridge.invoke(call); } }); await f.commit('a'); await f.created('a', 'r');
+  let executions = 0; bridge = api.createVoiceToolBridge({ journal: f.store.journal, fence: 1, authorize: () => true, wait: p => p,
     execute: async () => { executions++; f.store.failNext('after-commit'); return { status: 'completed', effect: 'complete', result: { answer: 'complete' } }; } });
   await bridge.grant({ requestRef: 'g', turn: 'a', responseRef: 'response:1:a', epoch: 1, targets: ['agent'] });
   const call = { epoch: 1, responseId: 'r', callId: 'c', name: 'run_agent', status: 'completed', arguments: JSON.stringify({ requestRef: 'g', agentId: 'agent', request: 'work' }) };
-  const result = await bridge.invoke(call); assert.equal(result.status, 'accepted'); assert.equal(result.effect, 'complete');
-  await bridge.invoke({ ...call, callId: 'next' }); assert.equal(executions, 1); assert((await f.store.journal.read()).operations['completion:task:g:1']);
+  await completeTool(f.r, call); assert.equal(result.status, 'accepted'); assert.equal(result.effect, 'complete');
+  await bridge.invoke({ ...call, callId: 'next', arguments: JSON.stringify({ ...JSON.parse(call.arguments), operationRef: result.id }) }); assert.equal(executions, 1); assert((await f.store.journal.read()).operations['completion:task:g:1']);
 });
 test('public interruption truncates from committed ACK and supports successive issued ranges', async () => {
   const f = makeSessionFixture(api, kit); await f.session.open(); await f.session.attachMedia(media); await f.session.issuePlayback(generation);

@@ -1,3 +1,5 @@
+import { completeTool } from './fixtures/tool.mjs';
+const { makeRealtimeFixture } = await import('./fixtures/realtime.mjs');
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
@@ -69,12 +71,14 @@ test('Realtime does not execute cancelled or eligibility-unknown calls', async (
   await r.receive({ ...event, item: { ...event.item, call_id: 'next' } }); time = 2001; await r.tick(); assert(gaps.includes('tool-eligibility-unknown')); assert.equal(calls.length, 0);
 });
 test('grant consumption is durable: duplicate new call IDs inspect, changed payload and no-grant reject', async () => {
-  const j = store(); await j.journal.transact(1, s => { s.acceptedTurns.turn = 'request'; s.operations['response:1:turn'] = { id: 'response:1:turn', payload: '{}', status: 'accepted', effect: 'complete', delivery: 'delivered', result: { responseId: 'r', status: 'active' } }; return { state: s, events: [], value: null }; });
+  let op; let bridge;
+  const f = makeRealtimeFixture({ onTool: async call => { op = await bridge.invoke(call); } }); const j = f.store;
+  await f.commit('turn'); await f.created('turn');
   let executions = 0;
-  const bridge = createVoiceToolBridge({ journal: j.journal, fence: 1, authorize: id => id === 'agent', execute: async () => { executions++; return { status: 'completed', effect: 'complete', result: { answer: 'done' } }; }, wait: p => p });
+  bridge = createVoiceToolBridge({ journal: j.journal, fence: 1, authorize: id => id === 'agent', execute: async () => { executions++; return { status: 'completed', effect: 'complete', result: { answer: 'done' } }; }, wait: p => p });
   await bridge.grant({ requestRef: 'grant', turn: 'turn', responseRef: 'response:1:turn', epoch: 1, targets: ['agent'] });
   const args = { requestRef: 'grant', agentId: 'agent', request: 'do work' }; const call = { epoch: 1, responseId: 'r', callId: 'c', name: 'run_agent', status: 'completed', arguments: JSON.stringify(args) };
-  const op = await bridge.invoke(call); assert.equal(op.effect, 'complete'); await bridge.invoke({ ...call, callId: 'another' }); assert.equal(executions, 1);
+  await completeTool(f.r, call); assert.equal(op.effect, 'complete'); await bridge.invoke({ ...call, callId: 'another', arguments: JSON.stringify({ ...args, operationRef: op.id }) }); assert.equal(executions, 1);
   await assert.rejects(bridge.invoke({ ...call, arguments: JSON.stringify({ ...args, request: 'changed' }) }));
   await assert.rejects(bridge.invoke({ ...call, arguments: JSON.stringify({ ...args, requestRef: 'invented' }) }));
   assert.equal((await bridge.invoke({ ...call, callId: 'inspect', arguments: JSON.stringify({ ...args, operationRef: op.id }) })).id, op.id);

@@ -1,3 +1,4 @@
+import { completeTool } from './fixtures/tool.mjs';
 import './fixtures/source-loader.mjs';
 import './fixtures/offline.mjs';
 import assert from 'node:assert/strict';
@@ -35,8 +36,9 @@ test('loss transition closes its detached provider even when the journal rejects
   const f = makeSessionFixture(api, kit); await f.session.open(); let closed = 0; f.provider.close = async () => { closed++; }; f.store.failNext('before-commit'); await assert.rejects(f.session.transportLost(1)); assert.equal(closed, 1);
 });
 test('lost known-failure settlement notification preserves rejected no-effect receipt', async () => {
-  const f = makeRealtimeFixture(); const bridge = bridgeFor(f, async () => { f.store.failNext('after-commit'); return { status: 'failed', effect: 'none', result: { reason: 'declined' } }; }); await grant(f, bridge);
-  const result = await bridge.invoke(call); assert.equal(result.status, 'rejected'); assert.equal(result.effect, 'none'); assert.equal((await f.store.journal.read()).backendWorking, false);
+  let result; let bridge;
+  const f = makeRealtimeFixture({ onTool: async call => { result = await bridge.invoke(call); } }); bridge = bridgeFor(f, async () => { f.store.failNext('after-commit'); return { status: 'failed', effect: 'none', result: { reason: 'declined' } }; }); await grant(f, bridge);
+  await completeTool(f.r, call); assert.equal(result.status, 'rejected'); assert.equal(result.effect, 'none'); assert.equal((await f.store.journal.read()).backendWorking, false);
   await assert.rejects(bridge.settleTask(result.id, { status: 'completed', effect: 'complete', result: 'changed' }));
 });
 test('grant turn and durable response reference must identify the same input', async () => {

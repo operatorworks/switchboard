@@ -1,10 +1,11 @@
+import { createRealtimeAuthority } from './authority-runtime.js';
 import type { VoiceHostClock } from '../clock.js';
 import type { VoiceJson, VoiceJournal, VoiceProviderConnection, VoiceTransport, VoiceState, VoiceOperation, VoiceClock, VoicePreparationScope } from '../contracts.js';
 import { retirePlayback } from '../playback.js';
 import { responseKey as providerResponseKey, callKey, deliveryKey, revokeUnusedGrants, grantOf, setResponseStatus } from '../records.js';
 import type { VoiceResponseState } from '../records.js';
 import type { EligibleVoiceCall } from '../bridge.js';
-import { boundedJson, canonical, identifier, integer } from '../validation.js';
+import { boundedJson, canonical, identifier, integer, VoiceAdmissionError } from '../validation.js';
 import { withVoiceDeadline, scheduleVoiceTimer } from '../recovery.js';
 import { hostContextItem, realtimeEvent, realtimeSessionUpdate } from './protocol.js';
 import type { RealtimeSettings } from './protocol.js';
@@ -14,7 +15,7 @@ class PromotionDeferredError extends Error {}
 type Origin = 'input' | 'tool-result' | 'completion';
 interface ResponseRef { ref: string; origin: Origin; prepared?: boolean; }
 interface Lane {
-  schema: 1; epoch: number; phase: 'idle' | 'preparing' | 'creating' | 'active' | 'cancelling' | 'unknown';
+  schema: 1; incarnation?: string; epoch: number; phase: 'idle' | 'preparing' | 'creating' | 'active' | 'cancelling' | 'unknown';
   current: ResponseRef | null; responseId: string | null; waiting: ResponseRef | null;
   deadline: number | null; interruptionId: string | null; interrupting: boolean; interruptedGenerations: string[]; asr: Record<string, string>; userSpeaking: boolean; inputPending: boolean; inputDeadline: number | null; deletions: Record<string, number>;
 }
@@ -44,6 +45,24 @@ export function createRealtimeConnection(options: {
     return lastUtc;
   };
   const hostNow = options.hostClock.now;
+  const incarnation = globalThis.crypto.randomUUID();
+  let authority: ReturnType<typeof createRealtimeAuthority>;
+  let initialization: Promise<void> | undefined;
+  function qualify(current: Readonly<VoiceState>): void {
+    if (!current || current.fence !== options.fence || current.providerEpoch !== options.epoch) throw new Error('Realtime requires current-state fenced writer context.');
+  }
+  function initialize(): Promise<void> {
+    initialization ??= (async () => {
+      if (typeof options.journal.transactGuarded !== 'function') throw new Error('Realtime requires guarded journal commits.');
+      await options.journal.withFence(options.fence, current => { qualify(current); });
+      const sessionId = await options.journal.transact(options.fence, current => {
+        const value = lane(current); value.incarnation = incarnation;
+        return { state: current, events: [], value: current.descriptor.sessionId };
+      });
+      authority = createRealtimeAuthority({ ...options, incarnation, sessionId });
+    })();
+    return initialization;
+  }
   let interruptRequests = 0;
   let retainedBytes = 0; let retainedCount = 0; let admissionBlocked = false;
   let audioBytes = 0; let fenced = true; let closed = false;
@@ -63,38 +82,45 @@ export function createRealtimeConnection(options: {
     if (value.schema !== 1 || value.epoch !== options.epoch) throw new Error('Provider reconciliation required.');
     return value;
   }
-  async function update<T>(reduce: (s: VoiceState, l: Lane) => { value: T; events?: { kind: string; data: VoiceJson }[] }): Promise<T> {
-    return options.journal.transact(options.fence, s => {
-      const l = lane(s); const result = reduce(s, l); s.lastHostTime = Math.max(s.lastHostTime, hostNow()); s.version++;
+  async function update<T>(reduce: (s: VoiceState, l: Lane) => { value: T; events?: { kind: string; data: VoiceJson }[] }, scope?: VoicePreparationScope): Promise<T> {
+    await initialize();
+    const sampledHostTime = hostNow();
+    const reduction = (s: VoiceState) => {
+      const l = lane(s); const result = reduce(s, l); s.lastHostTime = Math.max(s.lastHostTime, sampledHostTime); s.version++;
       s.providerState = l as unknown as VoiceJson;
       return { state: s, events: result.events ?? [], value: result.value };
-    });
+    };
+    return scope ? options.journal.transactGuarded!(options.fence, reduction, current => authority.check(scope, current, 'commit'))
+      : options.journal.transact(options.fence, reduction);
   }
   function operation(id: string, payload: VoiceJson): VoiceOperation {
     return { id, payload: canonical(payload), status: 'intent', effect: 'unknown', delivery: 'unknown', result: null };
   }
-  async function send(event: unknown, assertWrite?: () => void): Promise<void> {
+  async function send(event: unknown, assertWrite?: (current: Readonly<VoiceState>) => void): Promise<void> {
+    await initialize();
     if (closed || options.transport.bufferedAmount > 256000) throw new Error('Realtime transport unavailable/pressured.');
     let active = true;
     try {
-      await withVoiceDeadline(options.journal.withFence(options.fence, () => {
+      await withVoiceDeadline(options.journal.withFence(options.fence, current => {
+        qualify(current);
+        if ((current.providerState as unknown as Lane).incarnation !== incarnation) throw new Error('Stale Realtime incarnation.');
         if (!active) throw new Error('Realtime write admission expired.');
-        assertWrite?.(); return options.transport.send(JSON.stringify(event));
+        assertWrite?.(current); return options.transport.send(JSON.stringify(event));
       }), 2000, options.clock.schedule);
     } finally { active = false; }
   }
-  async function intent(id: string, payload: VoiceJson, write: () => Promise<void>, check?: (s: VoiceState) => void): Promise<void> {
+  async function intent(id: string, payload: VoiceJson, write: () => Promise<void>, check?: (s: VoiceState) => void, scope?: VoicePreparationScope): Promise<void> {
     const fresh = await update(s => {
       check?.(s);
       const previous = s.operations[id];
       if (previous) { if (previous.payload !== canonical(payload)) throw new Error('Provider operation changed.'); return { value: false }; }
       s.operations[id] = operation(id, payload);
       return { value: true, events: [{ kind: 'voice.operation', data: { id, status: 'intent' } }] };
-    });
+    }, scope);
     if (!fresh) return;
     try { await write(); }
     catch (error) {
-      if (error instanceof PreparationExpiredError) {
+      if (error instanceof PreparationExpiredError || error instanceof VoiceAdmissionError) {
         await update(s => { const op = s.operations[id]!; op.status = 'rejected'; op.effect = 'none'; return { value: null }; });
         throw error;
       }
@@ -144,13 +170,11 @@ export function createRealtimeConnection(options: {
     });
     if (!next) return;
     if (!next.prepared && next.origin === 'input' && options.prepareResponse) {
-      let active = true; const expiresAt = options.clock.now() + 2000;
-      const scope: VoicePreparationScope = { responseRef: responseKey(next.ref), attemptId: 'preparation', assertActive() {
-        if (!active || closed || options.clock.now() >= expiresAt) throw new PreparationExpiredError('Response preparation expired.');
-      } };
-      try { await withVoiceDeadline(options.prepareResponse(next.ref, responseKey(next.ref), scope), 2000, (ms, cb) => (options.clock.schedule ?? scheduleVoiceTimer)(ms, () => { active = false; cb(); })); scope.assertActive(); }
+      const scope = authority.prepare(responseKey(next.ref));
+      try { await withVoiceDeadline(options.prepareResponse(next.ref, responseKey(next.ref), scope), 2000,
+        (ms, cb) => (options.clock.schedule ?? scheduleVoiceTimer)(ms, () => { authority.release(scope); cb(); })); scope.assertActive(); }
       catch {
-        active = false;
+        authority.release(scope);
         await update((s, l) => {
           const op = s.operations[responseKey(next.ref)]!; op.status = 'rejected'; op.effect = 'none';
           op.result = { phase: 'preparation-failed', origin: next.origin } satisfies VoiceResponseState;
@@ -159,7 +183,7 @@ export function createRealtimeConnection(options: {
           return { value: null };
         });
         options.onGap('response-prepare-failed'); throw new ReportedPromotionError('Response preparation failed before provider write.');
-      } finally { active = false; }
+      } finally { authority.release(scope); }
     }
     next.prepared = true;
     const defer = (s: VoiceState, l: Lane) => {
@@ -205,10 +229,7 @@ export function createRealtimeConnection(options: {
     capabilities: { commitInput: no, cancel: yes, clear: yes, truncate: options.mode === 'relay' ? yes : no,
       reattach: options.mode === 'sideband' ? yes : no, playback: options.mode === 'relay' ? 'sample-rendered' : 'provider-buffer' },
     attach: async () => {
-      if (typeof options.journal.transactGuarded !== 'function') throw new Error('Realtime requires guarded journal commits.');
-      await options.journal.withFence(options.fence, current => {
-        if (!current || current.fence !== options.fence || current.providerEpoch !== options.epoch) throw new Error('Realtime requires current-state fenced writer context.');
-      });
+      await initialize();
       await update(() => ({ value: null })); await send(realtimeSessionUpdate(options.settings)); const current = lane(await options.journal.read()); fenced = current.phase !== 'active' || current.interrupting; },
     capture: async pcm => {
       if (options.mode !== 'relay' || pcm.length % 2 || pcm.length > 24000) throw new Error('Invalid relay capture.');
@@ -267,11 +288,13 @@ export function createRealtimeConnection(options: {
         });
       } finally { truncateWaiters.delete(notify); }
     },
-    close: async () => { closed = true; fenced = true; options.stopRenderer(); await options.transport.close(); },
+    close: async () => { authority?.close(); closed = true; fenced = true; options.stopRenderer(); await options.transport.close(); },
   };
   return { connection,
     receive: (raw: unknown, epoch = options.epoch) => {
-      const event = realtimeEvent(raw); const size = Buffer.byteLength(JSON.stringify(event));
+      let event: ReturnType<typeof realtimeEvent>;
+      try { event = realtimeEvent(raw); } catch (error) { return Promise.reject(error); }
+      const size = Buffer.byteLength(JSON.stringify(event));
       if (retainedCount >= 256 || retainedBytes + size > options.maxAudioBytes + 256000) { admissionBlocked = true; fenced = true; options.stopRenderer(); options.onGap('provider-event-overflow-replace-epoch'); void connection.close().catch(() => {}); return Promise.reject(new Error('Realtime event queue full.')); }
       retainedCount++; retainedBytes += size;
       return ordered(async () => {
@@ -362,6 +385,13 @@ export function createRealtimeConnection(options: {
       } else if (e.type === 'response.done') {
         const value = e.response as { id: string; status: string; output?: Record<string, unknown>[] };
         const current = lane(await options.journal.read());
+        await update(state => {
+          if (current.responseId === value.id && current.current) {
+            const op = state.operations[responseKey(current.current.ref)]!;
+            op.status = 'accepted'; op.effect = 'complete'; op.result = { responseId: value.id, status: value.status, origin: current.current.origin };
+          }
+          return { value: null };
+        });
         try {
           for (const operation of pendingCalls(await options.journal.read())) {
             const call = operation.result as unknown as PendingCall; if (call.event.response_id !== value.id) continue;
@@ -369,12 +399,17 @@ export function createRealtimeConnection(options: {
             const eligible = current.responseId === value.id && current.phase === 'active' && observedCalls.has(id) && utcNow() < call.expiresAt
               && call.event.status === 'completed' && value.status === 'completed' && value.output?.some(item => item.type === 'function_call' && item.call_id === id && item.status === 'completed');
             if (eligible && call.event.name === 'run_agent' && typeof call.event.arguments === 'string') {
-              try { await withVoiceDeadline(options.onTool({ epoch, responseId: value.id, callId: id, name: 'run_agent', status: 'completed', arguments: call.event.arguments }), 2000, options.clock.schedule); }
+              await acknowledge(operation.id, { callId: id, responseId: value.id, eligibility: 'completed' });
+              const input = { epoch, responseId: value.id, callId: id, name: 'run_agent', status: 'completed', arguments: call.event.arguments } as const;
+              const eligibility = authority.tool(input, responseKey(current.current!.ref));
+              try { await withVoiceDeadline(options.onTool({ ...input, eligibility }), 2000,
+                (ms, cb) => (options.clock.schedule ?? scheduleVoiceTimer)(ms, () => { authority.release(eligibility); cb(); })); }
               catch { await noExecution(id, 'host-rejected'); }
+              finally { authority.release(eligibility); }
             } else { options.onGap('tool-not-executed');
               await noExecution(id, !observedCalls.has(id) || utcNow() >= call.expiresAt ? 'eligibility-unknown' : 'ineligible-response');
             }
-            await acknowledge(operation.id, { callId: id, eligibility: eligible ? 'completed' : 'unknown' }); observedCalls.delete(id);
+            await acknowledge(operation.id, { callId: id, responseId: value.id, eligibility: eligible ? 'completed' : 'unknown' }); observedCalls.delete(id);
           }
         } finally {
           await update((state, l) => {
@@ -416,13 +451,12 @@ export function createRealtimeConnection(options: {
     }),
     async insertGrantContext(requestRef: string, context: string, scope: VoicePreparationScope): Promise<void> {
       const check = (s: VoiceState) => {
-        scope.assertActive();
         const grant = s.operations[`grant:${requestRef}`]?.result as { responseRef?: string; revoked?: boolean } | null;
         const current = lane(s);
         if (!grant || grant.revoked || grant.responseRef !== scope.responseRef || !current.current || responseKey(current.current.ref) !== scope.responseRef) throw new Error('Grant context lacks current preparation.');
       };
       await intent(`context:${options.epoch}:${identifier(requestRef)}`, { context },
-        () => send(hostContextItem(`grant-${requestRef}`, context), () => scope.assertActive()), check);
+        () => send(hostContextItem(`grant-${requestRef}`, context), current => authority.check(scope, current, 'writer')), check, scope);
     },
     completeAtQuietBoundary: (taskRef: string, revision: number, text: string, narrate: boolean): Promise<boolean> => ordered(async () => {
       const state = await options.journal.read(); const current = lane(state); identifier(taskRef); integer(revision, 1);

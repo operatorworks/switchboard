@@ -92,7 +92,7 @@ test('qualification rejects unrelated tool-result media and requires adapter acc
   const created = (id, ref, origin) => receive({ type: 'response.created', response: { id, metadata: { input_ref: ref, origin } } });
   const mediaFor = async id => {
     await receive({ type: 'response.output_audio.delta', response_id: id, item_id: `item-${id}`, content_index: 0, delta: 'AAA=' });
-    await receive({ type: 'response.output_audio_transcript.delta', response_id: id, item_id: `item-${id}`, delta: 'Ready' });
+    await receive({ type: 'response.output_audio_transcript.delta', response_id: id, item_id: `item-${id}`, content_index: 0, delta: 'Ready' });
   };
   await f.commit('a'); await created('input', 'a', 'input'); await mediaFor('input');
   await receive({ type: 'response.done', response: { id: 'input', status: 'completed' } });
@@ -125,7 +125,7 @@ for (const boundary of ['journal', 'provider']) test(`preparation expiry fences 
     }
     await attempted;
   } });
-  const journal = f.store.journal; const method = boundary === 'journal' ? 'transact' : 'withFence'; const original = journal[method];
+  const journal = f.store.journal; const method = boundary === 'journal' ? 'transactGuarded' : 'withFence'; const original = journal[method];
   journal[method] = async (...args) => { if (delayed) { delayed = false; await held; } return original(...args); };
   bridge = api.createVoiceToolBridge({ journal, fence: 1, authorize: () => true, wait: p => p, execute: async () => ({ status: 'completed', effect: 'complete', result: null }) });
   const work = f.commit('a'); await flush(); const rejected = assert.rejects(work); timer.first(); await rejected;

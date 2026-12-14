@@ -24,6 +24,8 @@ test('restart during preparation exposes a bounded unknown response', async () =
 test('creation acknowledgement window begins at fenced transport admission', async () => {
   const f = makeRealtimeFixture(); let release; const held = new Promise(r => { release = r; });
   const original = f.store.journal.withFence;
+  await f.r.connection.attach();
+  f.sent.length = 0;
   f.store.journal.withFence = async (...args) => { await held; return original(...args); };
   const work = f.commit('a'); await flush(); f.advance(1950); release(); await work;
   f.advance(75); await f.r.tick(); assert.deepEqual(f.gaps, []);
@@ -82,6 +84,8 @@ test('expired creation writer entry cannot send after reconciliation starts anot
   const timer = timers(); const f = makeRealtimeFixture({ schedule: timer.schedule });
   let release; const held = new Promise(r => { release = r; }); let first = true;
   const original = f.store.journal.withFence;
+  await f.r.connection.attach();
+  f.sent.length = 0;
   f.store.journal.withFence = async (...args) => { if (first) { first = false; await held; } return original(...args); };
   const work = f.commit('a'); const failed = assert.rejects(work); await flush(); timer.first(); await failed;
   await f.r.reconcileResponse({ ref: 'a', outcome: 'not-created' }); await f.commit('b');
@@ -116,6 +120,8 @@ test('failed post-preparation journal commit surfaces bounded reconciliation', a
 test('interrupt at queued writer entry defers creation until that interrupt completes', async () => {
   const f = makeRealtimeFixture(); let release; const held = new Promise(r => { release = r; }); let first = true;
   const original = f.store.journal.withFence;
+  await f.r.connection.attach();
+  f.sent.length = 0;
   f.store.journal.withFence = async (...args) => { if (first) { first = false; await held; } return original(...args); };
   const work = f.commit('a'); await flush(); const clear = f.r.connection.clear('stop'); release(); await work; await clear;
   assert.equal(f.sent.length, 0); await f.r.connection.finishInterrupt('stop');
