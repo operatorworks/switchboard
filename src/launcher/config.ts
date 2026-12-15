@@ -1,8 +1,7 @@
 import { parse } from 'smol-toml';
 import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { probe } from './process.js';
 import defaultsText from './assets/routing.toml';
 import { discoveryEnv, homeFor, redact, snapshot } from './environment.js';
 import type { Environment } from './environment.js';
@@ -106,7 +105,7 @@ export function parseRouting(text: string, source = 'routing'): Table {
   try { return checkLayer(parse(text), source); } catch (error) { if (error instanceof LauncherConfigError) throw error; return fail(`${source}: invalid TOML`); }
 }
 export function validateExecutableRef(ref: unknown): asserts ref is string {
-  if (typeof ref !== 'string' || !ref || Array.from(ref).some(c => c.charCodeAt(0) <= 32 || c.charCodeAt(0) === 127) || (!isAbsolute(ref) && ref.includes('/')) || /^(?:grok|opencode)(?:[._-]|$)/i.test(basename(ref))) fail('invalid or forbidden executable');
+  if (typeof ref !== 'string' || !ref || Array.from(ref).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) || (!isAbsolute(ref) && (ref.includes('/') || /\s/.test(ref))) || /^(?:grok|opencode)/i.test(basename(ref))) fail('invalid or forbidden executable');
 }
 export function resolveExecutable(name: ExecutableName, cfg: Routing | undefined, env: Environment): string | undefined {
   const ref = env[`AGENT_RUN_${name.toUpperCase()}_PATH`] || cfg?.executables?.[name] || name;
@@ -122,7 +121,8 @@ export const contained = (root: string, path: string): boolean => { const rel = 
 export async function repoRoot(repo: string, env: Environment, cfg?: Routing): Promise<string> {
   const git = resolveExecutable('git', cfg, env); if (!git) return fail('git discovery unavailable');
   try {
-    const res = await promisify(execFile)(git, ['-C',repo,'rev-parse','--show-toplevel'], { env: discoveryEnv(env), timeout: 20000, maxBuffer: 1 << 20 });
+    const res = await probe([git,'-C',repo,'rev-parse','--show-toplevel'],repo,discoveryEnv(env));
+    if(res.code!==0)throw {stderr:res.stderr};
     const root = realpathSync(res.stdout.trim()); if (!contained(root, repo)) fail('git root does not contain repo'); return root;
   } catch (error) {
     if (!(error instanceof LauncherConfigError) && typeof error === 'object' && error && 'stderr' in error && typeof error.stderr === 'string' && error.stderr.includes('not a git repository')) {
