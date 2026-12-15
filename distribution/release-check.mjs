@@ -11,9 +11,9 @@ const git = (root, ...args) =>
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
 const compare = (a, b) => {
-  const x = a.replace(/^v/, '').split('.').map(Number),
-    y = b.replace(/^v/, '').split('.').map(Number);
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  const x = a.replace(/^v/, '').split('.').map(BigInt),
+    y = b.replace(/^v/, '').split('.').map(BigInt);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1;
   return 0;
 };
 export function validateProof(root, { version, artifact } = {}) {
@@ -49,6 +49,20 @@ export function validateProof(root, { version, artifact } = {}) {
     throw new Error('artifact proof mismatch');
   return proof;
 }
+export function checkStableOrder(published, tag) {
+  if (!Array.isArray(published)) throw new Error('release list required');
+  for (const release of published) {
+    if (
+      !release.isDraft &&
+      !release.isPrerelease &&
+      release.tagName !== tag &&
+      release.tagName?.startsWith('v') &&
+      semver(release.tagName?.slice(1)) &&
+      compare(release.tagName, tag) >= 0
+    )
+      throw new Error('stable release is not newer');
+  }
+}
 export function validateRelease({
   root = process.cwd(),
   tag,
@@ -79,14 +93,8 @@ export function validateRelease({
   for (const release of published) {
     if (release.tagName === tag && !release.isDraft)
       throw new Error('release already exists');
-    if (
-      !release.isDraft &&
-      !release.isPrerelease &&
-      semver(release.tagName?.slice(1)) &&
-      compare(release.tagName, tag) >= 0
-    )
-      throw new Error('stable release is not newer');
   }
+  checkStableOrder(published, tag);
   if (requireProof) validateProof(root, { version: pkg.version, artifact });
   return { version: pkg.version, tag, sha };
 }
@@ -94,9 +102,7 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === resolve('distribution/release-check.mjs')
 ) {
-  const published = process.env.RELEASES_JSON
-    ? JSON.parse(process.env.RELEASES_JSON)
-    : [];
+  const published = JSON.parse(process.env.RELEASES_JSON);
   console.log(
     JSON.stringify(
       validateRelease({

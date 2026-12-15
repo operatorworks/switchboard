@@ -13,7 +13,10 @@ export function manifest({
     !semver(version) ||
     typeof baseUrl !== 'string' ||
     !/^(?:https|file):\/\//.test(baseUrl) ||
-    /["\s\\]/.test(baseUrl)
+    /["\s\\]/.test(baseUrl) ||
+    Array.from(baseUrl).some(
+      (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
+    )
   )
     throw new Error('invalid manifest input');
   const tag = `v${version}`;

@@ -137,11 +137,18 @@ test('Guards.test_tmux_checks_arguments_first_and_passes_resolved_dirs', async (
   assert(!existsSync(join(s.stub, 'tmux.calls')));
   const xdg = join(s.dir, 'xdg');
   const r = await ok(s, 'fix', ['--tmux'], {
-    env: { AGENT_RUN_STATE_DIR: '', XDG_STATE_HOME: xdg },
+    env: {
+      AGENT_RUN_STATE_DIR: '',
+      XDG_STATE_HOME: xdg,
+      XDG_CONFIG_HOME: 'relative-cfg',
+    },
   });
   const info = JSON.parse(r.stdout);
   assert(info.out.startsWith(join(xdg, 'agent-run/runs')));
   const call = text(join(s.stub, 'tmux.calls'));
   assert(call.includes(`AGENT_RUN_STATE_DIR=${join(xdg, 'agent-run')}`));
   assert(call.includes(`--out ${info.out}`));
+  assert(
+    call.includes(`XDG_CONFIG_HOME=${join(process.cwd(), 'relative-cfg')}`),
+  );
 });

@@ -1,3 +1,4 @@
+import { isSea } from 'node:sea';
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -19,7 +20,8 @@ export function candidates(
   counter: number,
 ): { order: string[]; failover: boolean } {
   const t = cfg.task[input.task];
-  if (!t) throw new LauncherConfigError('unknown task');
+  if (!Object.hasOwn(cfg.task, input.task) || !t)
+    throw new LauncherConfigError('unknown task');
   let order: string[];
   let failover: boolean;
   if (input.model && t.seats)
@@ -27,7 +29,7 @@ export function candidates(
   if (input.cli && !CLIS.includes(input.cli))
     throw new LauncherConfigError('invalid cli');
   if (input.model) {
-    if (!cfg.alias[input.model])
+    if (!Object.hasOwn(cfg.alias, input.model))
       throw new LauncherConfigError('unknown model alias');
     order = [input.model];
     failover = false;
@@ -51,7 +53,8 @@ export function candidates(
   }
   if (input.writer && t.avoid_writer) {
     const writer = cfg.alias[input.writer];
-    if (!writer) throw new LauncherConfigError('unknown writer alias');
+    if (!Object.hasOwn(cfg.alias, input.writer) || !writer)
+      throw new LauncherConfigError('unknown writer alias');
     order = order.filter((a) => cfg.alias[a]!.cli !== writer.cli);
   }
   if (input.cli) order = order.filter((a) => cfg.alias[a]!.cli === input.cli);
@@ -83,6 +86,7 @@ export async function prepare(
   input: RunTaskInput,
   options: LauncherOptions = {},
 ) {
+  options.signal?.throwIfAborted();
   const env = snapshot(options.environment);
   const [major, minor, patch] = process.versions.node.split('.').map(Number);
   if (major !== 24 || minor! < 22 || (minor === 22 && patch! < 3))
@@ -91,7 +95,7 @@ export async function prepare(
     process.platform === 'win32' ||
     process.release.name !== 'node' ||
     'electron' in process.versions ||
-    'sea' in process.versions
+    isSea()
   )
     throw new LauncherConfigError('unsupported Node host');
   let repo: string;
@@ -114,10 +118,12 @@ export async function prepare(
   const cfg = await loadRouting({
     repo,
     environment: env,
+    ...(options.signal ? { signal: options.signal } : {}),
     ...(input.routingPath ? { routingPath: resolve(input.routingPath) } : {}),
   });
   const task = cfg.task[input.task];
-  if (!task) throw new LauncherConfigError('unknown task');
+  if (!Object.hasOwn(cfg.task, input.task) || !task)
+    throw new LauncherConfigError('unknown task');
   const timeout = duration(
     input.timeout ?? task.timeout ?? cfg.defaults.timeout ?? '60m',
   );
@@ -145,7 +151,8 @@ export async function prepare(
     input.runId ||
     `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15).replace('T', '-')}-${randomBytes(4).toString('hex')}`;
   const out = resolve(input.out || join(stateDir(env), 'runs', runId));
-  for (const cli of CLIS) resolveExecutable(cli, cfg, env);
+  for (const cli of [...CLIS, 'timeout'] as const)
+    resolveExecutable(cli, cfg, env);
   const selection = candidates(cfg, input, 0);
   return {
     input,

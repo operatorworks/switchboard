@@ -2,7 +2,6 @@ import { parse } from 'smol-toml';
 import {
   accessSync,
   constants,
-  existsSync,
   lstatSync,
   readFileSync,
   realpathSync,
@@ -226,7 +225,8 @@ export function mergeConfig(base: Table, over: Table): Table {
   for (const section of ['alias', 'task'])
     for (const [name, raw] of Object.entries((over[section] ?? {}) as Table)) {
       const group = (out[section] ??= {}) as Table;
-      const target = (group[name] ??= {}) as Table;
+      if (!Object.hasOwn(group, name)) group[name] = {};
+      const target = group[name] as Table;
       for (const [key, value] of Object.entries(raw as Table))
         target[key] =
           isTable(value) && isTable(target[key])
@@ -259,7 +259,8 @@ export function validateConfig(raw: unknown): Routing {
       ...Object.values(t.seats ?? {}),
       ...Object.keys(t.extra ?? {}),
     ];
-    for (const ref of refs) if (!aliases[ref]) fail('task: unknown alias');
+    for (const ref of refs)
+      if (!Object.hasOwn(aliases, ref)) fail('task: unknown alias');
     if (!t.order?.length && !Object.keys(t.seats ?? {}).length)
       fail('task needs order or seats');
     for (const alias of t.rotate ?? [])
@@ -280,9 +281,17 @@ export function validateConfig(raw: unknown): Routing {
   }
   for (const token of ((cfg.privacy as Table | undefined)?.allow ??
     []) as string[])
-    if (token !== 'none' && !CLIS.includes(token as never) && !aliases[token])
+    if (
+      token !== 'none' &&
+      !CLIS.includes(token as never) &&
+      !Object.hasOwn(aliases, token)
+    )
       fail('privacy: unknown token');
-  return cfg as unknown as Routing;
+  return {
+    ...cfg,
+    defaults: cfg.defaults ?? {},
+    task: cfg.task ?? {},
+  } as unknown as Routing;
 }
 export function parseRouting(text: string, source = 'routing'): Table {
   try {
@@ -342,6 +351,7 @@ export async function repoRoot(
   repo: string,
   env: Environment,
   cfg?: Routing,
+  signal?: AbortSignal,
 ): Promise<string> {
   const git = resolveExecutable('git', cfg, env);
   if (!git) return fail('git discovery unavailable');
@@ -350,6 +360,8 @@ export async function repoRoot(
       [git, '-C', repo, 'rev-parse', '--show-toplevel'],
       repo,
       discoveryEnv(env),
+      20,
+      signal,
     );
     if (res.code !== 0) throw { stderr: res.stderr };
     const root = realpathSync(res.stdout.trim());
@@ -367,7 +379,7 @@ export async function repoRoot(
       let path = repo;
       while (true) {
         accessSync(path, constants.R_OK | constants.X_OK);
-        if (existsSync(join(path, '.git'))) fail('ambiguous git discovery');
+        if (configExists(join(path, '.git'))) fail('ambiguous git discovery');
         const parent = dirname(path);
         if (parent === path) return repo;
         path = parent;
@@ -418,7 +430,7 @@ async function loadRoutingUnchecked(
   };
   let raw = basePath ? read(basePath) : parseRouting(defaultsText);
   let cfg = validateConfig(raw);
-  const root = await repoRoot(repo, env, cfg);
+  const root = await repoRoot(repo, env, cfg, options.signal);
   const ceilings: Ceiling[] = [];
   const retain = (): void => {
     if (cfg.privacy?.allow)

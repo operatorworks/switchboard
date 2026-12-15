@@ -40,7 +40,12 @@ export async function bundleLauncher(
       if (dep.external && !dep.path.startsWith('node:'))
         throw new Error('Launcher external dependency');
   for (const input of Object.keys(result.metafile.inputs))
-    if (/src\/(?:core|adapters)\//.test(input))
+    if (
+      !(
+        input.startsWith('src/launcher/') ||
+        input.startsWith('node_modules/smol-toml/')
+      )
+    )
       throw new Error('Launcher boundary violated');
   return result.metafile;
 }

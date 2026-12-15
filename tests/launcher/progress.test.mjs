@@ -1,6 +1,8 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
 import { fixtureBuild } from './support/build.mjs';
@@ -8,6 +10,7 @@ import { Sandbox, text } from './support/sandbox.mjs';
 let b;
 before(async () => {
   b = await fixtureBuild({ after() {} }, [
+    'activity',
     'config',
     'state',
     'limits',
@@ -39,6 +42,22 @@ test('Progress.test_silent_edits_to_an_already_dirty_file_count_as_progress', as
 });
 test('Progress.test_cpu_work_counts_as_progress', async (t) => {
   const s = new Sandbox(t, b);
+  const anchor = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import {groupCpuTicks,groupMembers} from ${JSON.stringify(pathToFileURL(join(b.dir, 'private.mjs')).href)};
+    const ticks=()=>groupMembers(process.pid).find(m=>m.pid===process.pid).ticks;
+    const before=ticks(); const stop=performance.now()+250;
+    while(performance.now()<stop){}
+    process.exitCode = ticks()>before && groupCpuTicks(process.pid)===0n ? 0 : 1;
+  `,
+    ],
+    { env: s.env, detached: true, timeout: 5000 },
+  );
+  assert.equal(anchor.status, 0);
   s.stubScript(
     'codex',
     `${JSON.stringify(process.execPath)} -e 'const until=Date.now()+3500;while(Date.now()<until){}'
@@ -52,8 +71,18 @@ test('Progress.test_cpu_work_counts_as_progress', async (t) => {
 test('Progress.test_every_candidate_stalling_is_stop_not_blocked', async (t) => {
   const s = new Sandbox(t, b);
   for (const cli of ['claude', 'codex', 'agy']) s.mode(cli, 'stall');
-  const r = await s.run('design', ['--stall', '1s', '--timeout', '120s']);
-  assert.equal(r.status, 1, r.stderr);
+  const r = await b.api.runTask(
+    {
+      task: 'design',
+      repo: s.repo,
+      prompt: { kind: 'file', path: s.prompt },
+      stall: '1s',
+      timeout: '120s',
+    },
+    { environment: s.env },
+  );
+  assert.equal(r.exitCode, 1);
+  assert.equal(r.reason, 'stall');
   assert.deepEqual(
     s.jsonl('runs.jsonl').map((r) => r.result),
     ['stall', 'stall', 'stall'],

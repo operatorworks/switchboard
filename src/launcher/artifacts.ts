@@ -20,6 +20,8 @@ export const SAFETY =
   'Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.';
 export const FOOTER =
   'Rules for any test or build you run: use timeout --foreground -k 10 900 (or less) for Godot, pytest, cargo test, go test and similar commands. The phrase timeout 900 is guidance; use --foreground to retain process-group ownership. Never leave a command running with no time limit.';
+const attemptArchive =
+  /^run\.[1-9]\d*\.[A-Za-z0-9][A-Za-z0-9._+-]*\.(?:log|err|last\.md)$/;
 const managed = [
   'prompt.md',
   'prompt.in',
@@ -39,7 +41,7 @@ export function checkOutput(out: string): void {
   for (const name of managed) noSymlink(join(out, name));
   if (existsSync(out))
     for (const name of readdirSync(out))
-      if (/^run\.\d/.test(name)) noSymlink(join(out, name));
+      if (attemptArchive.test(name)) noSymlink(join(out, name));
 }
 export function clearOutput(out: string): void {
   checkOutput(out);
@@ -47,7 +49,7 @@ export function clearOutput(out: string): void {
   for (const name of readdirSync(out))
     if (
       ['.end', 'last.md', 'run.log', 'run.err'].includes(name) ||
-      /^run\.\d/.test(name)
+      attemptArchive.test(name)
     ) {
       const path = join(out, name);
       if (!lstatSync(path).isFile())
@@ -95,7 +97,8 @@ export function writeStatus(
       '\n',
   );
 }
-export function archive(out: string, attempt: number, alias: string): void {
+export function archive(out: string, attempt: number, alias: string): string[] {
+  const archived: string[] = [];
   for (const [from, to] of [
     ['run.log', `run.${attempt}.${alias}.log`],
     ['run.err', `run.${attempt}.${alias}.err`],
@@ -107,12 +110,16 @@ export function archive(out: string, attempt: number, alias: string): void {
       const dest = join(out, to!);
       noSymlink(dest);
       copyFileSync(src, dest);
+      archived.push(to!);
     }
   }
+  return archived;
 }
 export function artifacts(
   out?: string,
   environment?: Environment,
+  endWritten?: boolean,
+  archives: string[] = [],
 ): Record<string, ArtifactRef> {
   if (!out) return {};
   return Object.fromEntries(
@@ -123,15 +130,24 @@ export function artifacts(
       ['stdout', 'run.log'],
       ['stderr', 'run.err'],
       ['last', 'last.md'],
+      ...archives.map((file) => [file, file]),
     ].map(([key, file]) => {
       const path = join(out, file!);
-      const present = existsSync(path);
+      let present = false;
+      let failed = key === 'end' && endWritten === false;
+      try {
+        const stat = lstatSync(path, { throwIfNoEntry: false });
+        present = !!stat?.isFile();
+        failed ||= !!stat && !present;
+      } catch {
+        failed = true;
+      }
       return [
         key,
         {
           path: redact(path, environment ?? snapshot()),
           present,
-          writeStatus: present ? 'written' : 'absent',
+          writeStatus: failed ? 'failed' : present ? 'written' : 'absent',
         },
       ];
     }),
@@ -147,7 +163,11 @@ export interface Terminal {
   cliExit?: number;
   resetAt?: string;
 }
-export function finish(p: Prepared, terminal: Terminal): RunResult {
+export function finish(
+  p: Prepared,
+  terminal: Terminal,
+  archives: string[] = [],
+): RunResult {
   let code = terminal.code;
   let marker = terminal.marker;
   let reason = terminal.reason;
@@ -191,7 +211,7 @@ export function finish(p: Prepared, terminal: Terminal): RunResult {
     ...(terminal.cliExit !== undefined ? { cliExit: terminal.cliExit } : {}),
     ...(terminal.resetAt ? { resetAt: terminal.resetAt } : {}),
     evidenceWritten: written,
-    artifacts: artifacts(p.out, p.env),
+    artifacts: artifacts(p.out, p.env, written, archives),
   };
   if (marker === 'DONE' && code === 0)
     return { ...base, marker: 'DONE', exitCode: 0 };

@@ -37,12 +37,28 @@ if [ "$set_codex" = 1 ]; then
     if [ "$dry" = 1 ]; then echo '[dry-run] would inspect codex default'; exit 0; fi
     tmp=$(mktemp "$codex_home/.agent-run-config.XXXXXX")
     trap 'rm -f "$tmp"' EXIT HUP INT TERM
-    awk 'BEGIN { done=0; intable=0; inml=0 }
-      { if (!inml && $0 ~ /^[ \t]*\[/) intable=1
-        if (!inml && !done && !intable && $0 == "model = \"gpt-6.1-sol\"") { print "model = \"gpt-6.2-sol\""; done=1; next }
+    awk '
+      { if (ml=="" && $0 ~ /^[ \t]*\[/) intable=1
+        if (ml=="" && !done && !intable && $0 == "model = \"gpt-6.1-sol\"") {
+          print "model = \"gpt-6.2-sol\""; done=1; next
+        }
         print
-        t=$0; n=gsub(/"""/, "", t); m=gsub(/\047\047\047/, "", t)
-        if (n%2==1 || m%2==1) inml=!inml }' "$cfg" > "$tmp"
+        q=""
+        for (i=1; i<=length($0); i++) {
+          c=substr($0,i,1); three=substr($0,i,3)
+          if ((q=="\"" || ml=="\"\"\"") && c=="\\") { i++; continue }
+          if (ml!="") {
+            if (three==ml) {
+              i+=2
+              while (substr($0,i+1,1)==c) i++
+              ml=""
+            }
+          } else if(q!="") { if(c==q) q="" }
+          else if(c=="#") break
+          else if(three=="\"\"\"" || three=="\047\047\047") { ml=three; i+=2 }
+          else if(c=="\"" || c=="\047") q=c
+        }
+      }' "$cfg" > "$tmp"
     if ! cmp -s "$tmp" "$cfg"; then
       if [ -e "$cfg.bak-agent-run" ] || [ -L "$cfg.bak-agent-run" ]; then echo 'existing backup preserved; default unchanged' >&2
       else cp -p "$cfg" "$cfg.bak-agent-run"; cat "$tmp" > "$cfg"; fi

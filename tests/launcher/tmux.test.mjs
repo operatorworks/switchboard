@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import { rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fixtureBuild } from './support/build.mjs';
@@ -42,6 +42,19 @@ test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix', async (t) => {
   assert(lines[0].includes('AGENT_RUN_STATE_DIR='));
   assert(!lines[0].includes('--tmux'));
   assert.equal(s.calls().length, 0);
+  const evidence = join(info.out, '.end');
+  assert.equal((await s.run('fix', [], { out: info.out })).status, 1);
+  assert.equal(existsSync(evidence), false);
+  const token = /--reservation ([a-f0-9]+)/.exec(lines[0])[1];
+  assert.equal(
+    (await s.run('unknown', ['--reservation', token], { out: info.out }))
+      .status,
+    2,
+  );
+  assert.match(text(evidence), /reason=config/);
+  s.installStub('tmux', '#!/bin/sh\nexit 1\n');
+  assert.equal((await s.run('fix', ['--tmux'], { out: info.out })).status, 2);
+  assert.match(text(evidence), /reason=tmux launch failed/);
   s.installStub(
     'tmux',
     '#!/bin/sh\n# Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.\nfor command do :; done\nAGENT_RUN_SERVER_SECRET=server-private-canary sh -c "$command"\n',
@@ -50,7 +63,9 @@ test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix', async (t) => {
     'codex',
     `printenv AGENT_RUN_SERVER_SECRET > ${JSON.stringify(join(s.stub, 'server-secret'))} || true\n`,
   );
-  await ok(s, 'fix', ['--tmux', '--model', 'sol']);
+  await ok(s, 'fix', ['--tmux', '--model', 'sol'], {
+    env: { AGENT_RUN_ROUTING: '' },
+  });
   assert.equal(text(join(s.stub, 'server-secret')), '');
 });
 test('Tmux.test_the_inner_run_inside_tmux_exports_the_same_run_id', async (t) => {

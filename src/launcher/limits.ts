@@ -33,7 +33,7 @@ function valid(
     s < 60
   );
 }
-function isoTime(text: string): Date | null {
+export function isoTime(text: string): Date | null {
   const m =
     /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?$/.exec(
       text,
@@ -162,7 +162,7 @@ export function parseReset(text: string, now: Date = new Date()): Date | null {
     if (zone) {
       const np = parts(now, zone);
       const first = zoned(np[0]!, np[1]!, np[2]!, np[3]!, np[4]!, zone, now);
-      if (first && +now - +first >= 3600000) fold = 1;
+      if (first && offset(now, zone) !== offset(first, zone)) fold = 1;
     }
     let result = zoned(
       p[0]!,

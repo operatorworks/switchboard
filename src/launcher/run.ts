@@ -148,17 +148,29 @@ export async function gitDigest(
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
   ownership?: ProcessOwnership,
+  location: { root?: string } = {},
 ): Promise<string | null> {
   try {
-    const root = await probe(
-      [git, '-C', cwd, 'rev-parse', '--show-toplevel'],
+    if (!location.root) {
+      const root = await probe(
+        [git, '-C', cwd, 'rev-parse', '--show-toplevel'],
+        cwd,
+        env,
+        20,
+        signal,
+        ownership,
+      );
+      if (root.code !== 0) return null;
+      location.root = root.stdout.trim();
+    }
+    const head = await probe(
+      [git, '-C', cwd, 'rev-parse', 'HEAD'],
       cwd,
       env,
       20,
       signal,
       ownership,
     );
-    if (root.code !== 0) return null;
     const status = await probe(
       [git, '-C', cwd, 'status', '--porcelain=v1', '-z', '-uall'],
       cwd,
@@ -168,20 +180,7 @@ export async function gitDigest(
       ownership,
     );
     if (status.code !== 0) return null;
-    const head = await probe(
-      [git, '-C', cwd, 'rev-parse', 'HEAD'],
-      cwd,
-      env,
-      20,
-      signal,
-      ownership,
-    );
-    return digestFromStatus(
-      root.stdout.trim(),
-      head.stdout,
-      status.stdout,
-      skip,
-    );
+    return digestFromStatus(location.root, head.stdout, status.stdout, skip);
   } catch {
     return null;
   }
@@ -191,6 +190,7 @@ export async function preflightFailure(
   code: number = 2,
   reason: Terminal['reason'] = 'config',
   environment?: Environment,
+  reservation?: string,
 ): Promise<RunResult> {
   let lease: Awaited<ReturnType<typeof acquireLease>> | undefined;
   const out = input.out ? resolve(input.out) : undefined;
@@ -198,10 +198,10 @@ export async function preflightFailure(
   try {
     if (out) {
       checkOutput(out);
-      lease = await acquireLease(out);
+      lease = await acquireLease(out, reservation);
       atomicWrite(
         join(out, '.end'),
-        `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=${reason}\n`,
+        `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=${reason === 'cancelled' ? 'agent-run terminated' : reason}\n`,
       );
       written = true;
     }
@@ -220,7 +220,7 @@ export async function preflightFailure(
     reason,
     evidenceWritten: written,
     ...(out ? { out: redact(out, environment ?? snapshot()) } : {}),
-    artifacts: artifacts(out, environment),
+    artifacts: artifacts(out, environment, written),
   };
 }
 export async function runPrepared(
@@ -234,9 +234,12 @@ export async function runPrepared(
   const emit = observer(options, p.runId);
   const signal = options.signal;
   const groups = new Map<number, GroupRecord>();
+  const archives: string[] = [];
   let updates = Promise.resolve();
   const sync = (): Promise<void> => {
-    updates = updates.then(() => lease!.updateGroups([...groups.values()]));
+    updates = updates
+      .catch(() => {})
+      .then(() => lease!.updateGroups([...groups.values()]));
     return updates;
   };
   const ownership: ProcessOwnership = {
@@ -250,23 +253,29 @@ export async function runPrepared(
     },
   };
   const terminal = (t: Terminal): RunResult => {
-    if (groups.size) {
+    if (groups.size || t.reason === 'cleanup-unconfirmed') {
       retain = true;
       t = {
         ...t,
         code: t.code === 143 || t.code === 124 ? t.code : 1,
         marker: 'STOP',
         reason: 'cleanup-unconfirmed',
-        text: (t.text || 'cleanup-unconfirmed') + ' cleanup=unconfirmed',
+        text:
+          t.code === 143
+            ? 'agent-run terminated cleanup=unconfirmed'
+            : t.code === 124
+              ? 'timeout cleanup=unconfirmed'
+              : 'cleanup-unconfirmed',
       };
     }
     emit('finished', t.cli);
-    return finish(p, t);
+    return finish(p, t, archives);
   };
   async function executeOwned(): Promise<RunResult> {
     try {
       checkOutput(p.out);
       lease = await acquireLease(p.out, reservation);
+      signal?.throwIfAborted();
       clearOutput(p.out);
       writePrompt(p);
       makeShims(join(p.out, 'shims'), [
@@ -341,7 +350,17 @@ export async function runPrepared(
       }
       const started = performance.now();
       const deadline = new AbortController();
-      const timeoutTimer = setTimeout(() => deadline.abort(), p.timeout * 1000);
+      let timeoutTimer: ReturnType<typeof setTimeout>;
+      const armDeadline = (): void => {
+        const remaining = p.timeout * 1000 - (performance.now() - started);
+        if (remaining <= 0) deadline.abort();
+        else
+          timeoutTimer = setTimeout(
+            armDeadline,
+            Math.min(2147483647, Math.ceil(remaining)),
+          );
+      };
+      armDeadline();
       const combined = signal
         ? AbortSignal.any([signal, deadline.signal])
         : deadline.signal;
@@ -372,6 +391,36 @@ export async function runPrepared(
               ...last,
             });
           const spec = p.cfg.alias[alias]!;
+          const executable = resolveExecutable(spec.cli, p.cfg, p.env);
+          const location: { root?: string } = {};
+          let previousDigest: string | null = null;
+          if (executable) {
+            previousDigest = await gitDigest(
+              p.cwd,
+              p.out,
+              git,
+              discoveryEnv(p.env),
+              combined,
+              ownership,
+              location,
+            );
+            if (combined.aborted || groups.size)
+              return terminal({
+                code: signal?.aborted ? 143 : deadline.signal.aborted ? 124 : 1,
+                marker: 'STOP',
+                reason: signal?.aborted
+                  ? 'cancelled'
+                  : deadline.signal.aborted
+                    ? 'timeout'
+                    : 'cleanup-unconfirmed',
+                text: signal?.aborted
+                  ? 'agent-run terminated'
+                  : deadline.signal.aborted
+                    ? 'timeout'
+                    : 'cleanup-unconfirmed',
+                ...last,
+              });
+          }
           last = { cli: spec.cli, model: spec.model };
           tried.add(alias);
           attempt++;
@@ -384,7 +433,6 @@ export async function runPrepared(
             p.out,
             p.cfg.defaults,
           );
-          const executable = resolveExecutable(spec.cli, p.cfg, p.env);
           const env = childEnv(p.env, spec.cli, {
             runId: p.runId,
             task: p.input.task,
@@ -406,8 +454,6 @@ export async function runPrepared(
           let seconds = 0;
           let confirmed = true;
           let terminationSignal: string | undefined;
-          let nativeGroup: GroupRecord | undefined;
-          let previousDigest: string | null = null;
           let pendingDigest: Promise<void> | undefined;
           let digestChanged = false;
           let lastGit = 0;
@@ -425,6 +471,7 @@ export async function runPrepared(
                 discoveryEnv(p.env),
                 combined,
                 ownership,
+                location,
               )
                 .then((d) => {
                   if (
@@ -444,14 +491,6 @@ export async function runPrepared(
             return changed;
           };
           if (executable) {
-            previousDigest = await gitDigest(
-              p.cwd,
-              p.out,
-              git,
-              discoveryEnv(p.env),
-              combined,
-              ownership,
-            );
             lastGit = performance.now();
             argv[0] = executable;
             const result = await ownedProcess({
@@ -465,10 +504,8 @@ export async function runPrepared(
               stall: p.stall,
               poll: duration(p.env.AGENT_RUN_POLL_SECONDS || 2),
               signal: combined,
-              onAnchor: async (group) => {
-                nativeGroup = group;
-                await ownership.record(group);
-              },
+              onAnchor: ownership.record,
+              onDrained: ownership.settle,
               onProgress: progress,
               heartbeat: () =>
                 writeStatus(p, 'running', {
@@ -477,8 +514,9 @@ export async function runPrepared(
                   attempt,
                 }),
               heartbeatSeconds: duration(p.cfg.defaults.heartbeat ?? 30),
+            }).finally(async () => {
+              await pendingDigest;
             });
-            await pendingDigest;
             seconds = result.duration;
             confirmed = result.confirmed;
             rc = result.status ? nativeCode(result.status) : null;
@@ -498,11 +536,17 @@ export async function runPrepared(
             atomicWrite(join(p.out, 'run.log'), '');
             atomicWrite(join(p.out, 'run.err'), 'command not found\n');
           }
-          if (confirmed && nativeGroup) await ownership.settle(nativeGroup);
-          else if (!confirmed) retain = true;
+          if (!confirmed) retain = true;
           checkOutput(p.out);
           if (existsSync(join(p.out, 'last.md')))
             chmodSync(join(p.out, 'last.md'), 0o600);
+          const stdoutTail =
+            kind === 'error'
+              ? tail(
+                  join(p.out, 'run.log'),
+                  { claude: 16384, codex: 2048, agy: 4096 }[spec.cli],
+                )
+              : '';
           const logFd = openSync(
             join(p.out, 'run.log'),
             constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW,
@@ -546,12 +590,7 @@ export async function runPrepared(
           let matched = '';
           if (kind === 'error') {
             const text =
-              tail(join(p.out, 'run.err'), 1 << 20) +
-              '\n' +
-              tail(
-                join(p.out, 'run.log'),
-                { claude: 16384, codex: 2048, agy: 4096 }[spec.cli],
-              );
+              tail(join(p.out, 'run.err'), 1 << 20) + '\n' + stdoutTail;
             const rx = p.cfg.limits?.[spec.cli];
             const match = rx ? new RegExp(rx, 'i').exec(text) : null;
             if (match) {
@@ -586,19 +625,13 @@ export async function runPrepared(
               ? { termination_signal: terminationSignal }
               : {}),
           });
-          archive(p.out, attempt, alias);
-          if (!confirmed) {
+          archives.push(...archive(p.out, attempt, alias));
+          if (!confirmed || groups.size) {
             const code = signal?.aborted ? 143 : kind === 'timeout' ? 124 : 1;
             return terminal({
               code,
               marker: 'STOP',
               reason: 'cleanup-unconfirmed',
-              text:
-                (code === 143
-                  ? 'agent-run terminated'
-                  : code === 124
-                    ? 'timeout'
-                    : 'cleanup-unconfirmed') + ' cleanup=unconfirmed',
               ...last,
             });
           }
@@ -657,6 +690,13 @@ export async function runPrepared(
                 /* A missing reset uses the documented guess. */
               }
             }
+            if (groups.size)
+              return terminal({
+                code: signal?.aborted ? 143 : deadline.signal.aborted ? 124 : 1,
+                marker: 'STOP',
+                reason: 'cleanup-unconfirmed',
+                ...last,
+              });
             const guess = !when;
             when ??= new Date(
               Date.now() + duration(p.cfg.defaults.reset_guess ?? '1h') * 1000,
@@ -730,12 +770,15 @@ export async function runPrepared(
         return terminal({
           code: 1,
           marker: 'STOP',
-          reason: 'missing',
+          reason:
+            kinds.length && kinds.every((k) => k === 'stall')
+              ? 'stall'
+              : 'missing',
           text: `every candidate failed (${kinds.join(', ')})`,
           ...last,
         });
       } finally {
-        clearTimeout(timeoutTimer);
+        clearTimeout(timeoutTimer!);
       }
     } catch (error) {
       if (error instanceof OutputBusyError)
@@ -744,7 +787,7 @@ export async function runPrepared(
           marker: 'STOP',
           reason: 'io',
           runId: p.runId,
-          out: p.out,
+          out: redact(p.out, p.env),
           evidenceWritten: false,
           artifacts: {},
         };
@@ -753,6 +796,8 @@ export async function runPrepared(
           p.input,
           error instanceof LauncherConfigError ? 2 : 1,
           error instanceof LauncherConfigError ? 'config' : 'io',
+          p.env,
+          reservation,
         );
       return terminal({
         code: signal?.aborted
@@ -778,18 +823,19 @@ export async function runPrepared(
   const result = await executeOwned();
   if (lease && !retain) {
     try {
+      await updates.catch(() => lease!.updateGroups([...groups.values()]));
       await lease.release();
     } catch {
-      return finish(p, {
-        code:
+      return {
+        ...result,
+        marker: 'STOP',
+        exitCode:
           result.exitCode === 124 || result.exitCode === 143
             ? result.exitCode
             : 1,
-        marker: 'STOP',
         reason: 'io',
-        text: 'io',
-        ...last,
-      });
+        evidenceWritten: false,
+      };
     }
   }
   return result;
@@ -804,8 +850,16 @@ export async function runTask(
   } catch (error) {
     return preflightFailure(
       input,
-      error instanceof LauncherConfigError ? 2 : 1,
-      error instanceof LauncherConfigError ? 'config' : 'io',
+      options.signal?.aborted
+        ? 143
+        : error instanceof LauncherConfigError
+          ? 2
+          : 1,
+      options.signal?.aborted
+        ? 'cancelled'
+        : error instanceof LauncherConfigError
+          ? 'config'
+          : 'io',
       options.environment,
     );
   }

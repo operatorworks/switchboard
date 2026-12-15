@@ -1,7 +1,6 @@
 import {
   chmodSync,
   closeSync,
-  existsSync,
   fstatSync,
   ftruncateSync,
   lstatSync,
@@ -19,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DatabaseSync } from 'node:sqlite';
+import { isoTime } from './limits.js';
 import { liveGroup } from './activity.js';
 import type { LauncherCli } from './types.js';
 export const iso = (date: Date = new Date()): string =>
@@ -80,7 +80,7 @@ export async function transaction<T>(
     while (true) {
       signal?.throwIfAborted();
       try {
-        db.exec('BEGIN IMMEDIATE');
+        db.exec('BEGIN EXCLUSIVE');
         break;
       } catch (error) {
         if (
@@ -106,8 +106,6 @@ export async function transaction<T>(
     }
   } finally {
     db.close();
-    for (const suffix of ['-journal', '-wal', '-shm'])
-      if (existsSync(path + suffix)) chmodSync(path + suffix, 0o600);
   }
 }
 const coordinate = <T>(
@@ -159,9 +157,9 @@ export function readCooldown(
     typeof raw === 'object' &&
     'reset_at' in raw &&
     typeof raw.reset_at === 'string'
-      ? Date.parse(raw.reset_at)
-      : NaN;
-  return Number.isFinite(reset) && reset > now ? new Date(reset) : null;
+      ? isoTime(raw.reset_at)
+      : null;
+  return reset && +reset > now ? reset : null;
 }
 export async function setCooldown(
   state: string,
@@ -280,17 +278,21 @@ export async function acquireLease(
         old.token === reservation &&
         old.kind === 'reserved' &&
         old.expires > Date.now();
+      const ownerIdentity = processIdentity(old.pid);
       const dead =
-        processIdentity(old.pid) === null ||
-        (typeof processIdentity(old.pid) === 'string' &&
-          processIdentity(old.pid) !== old.identity);
-      const groupsDead = old.groups.every(
-        (g) => processIdentity(g.pid) === null && liveGroup(g.pid) === false,
-      );
+        ownerIdentity === null ||
+        (typeof ownerIdentity === 'string' && ownerIdentity !== old.identity);
+      const groupsDead = old.groups.every((g) => {
+        const identity = processIdentity(g.pid);
+        return identity === null
+          ? liveGroup(g.pid) === false
+          : typeof identity === 'string' && identity !== g.identity;
+      });
       if (
         !matching &&
-        !(old.kind === 'reserved' && old.expires < Date.now()) &&
-        (!dead || !groupsDead)
+        (old.kind === 'reserved'
+          ? old.expires > Date.now()
+          : !dead || !groupsDead)
       )
         throw new OutputBusyError('output is owned');
       if (reservation && !matching)

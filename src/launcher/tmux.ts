@@ -1,3 +1,4 @@
+import { redact } from './environment.js';
 import { basename, join, resolve } from 'node:path';
 import { acquireLease, atomicWrite } from './state.js';
 import { checkOutput, clearOutput } from './artifacts.js';
@@ -5,6 +6,7 @@ import { prepare } from './routing.js';
 import { resolveExecutable, LauncherConfigError } from './config.js';
 import { probe, selfEntry } from './process.js';
 import type { LauncherOptions, RunTaskInput } from './types.js';
+export class TmuxLaunchError extends LauncherConfigError {}
 export const quote = (s: string): string =>
   /^[A-Za-z0-9_./:=+-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`;
 const slug = (s: string): string =>
@@ -83,7 +85,7 @@ export async function launchTmux(
       .filter((k) => p.env[k] !== undefined && k !== 'AGENT_RUN_STATE_DIR')
       .map(
         (k) =>
-          `${k}=${k === 'AGENT_RUN_ROUTING' ? resolve(p.env[k]!) : p.env[k]}`,
+          `${k}=${['AGENT_RUN_ROUTING', 'XDG_CONFIG_HOME', 'HOME', 'CODEX_HOME'].includes(k) && p.env[k] ? resolve(p.env[k]!) : p.env[k]}`,
       );
     envPairs.push(
       `AGENT_RUN_STATE_DIR=${p.state}`,
@@ -98,20 +100,24 @@ export async function launchTmux(
       options.signal,
     );
     if (r.code !== 0) throw new LauncherConfigError('tmux new-session failed');
-    return { tmux_session: name, run_id: p.runId, out: p.out };
+    return { tmux_session: name, run_id: p.runId, out: redact(p.out, p.env) };
   } catch (error) {
     if (reserved) {
       try {
         const rollback = await acquireLease(p.out, lease.token);
-        atomicWrite(
-          join(p.out, '.end'),
-          'EXIT=2 CLI=- MODEL=-\nSTOP\nreason=tmux launch failed\n',
-        );
-        await rollback.release();
+        try {
+          atomicWrite(
+            join(p.out, '.end'),
+            'EXIT=2 CLI=- MODEL=-\nSTOP\nreason=tmux launch failed\n',
+          );
+        } finally {
+          await rollback.release();
+        }
       } catch {
         /* A claimed inner owner is the sole finalizer. */
       }
     }
+    if (reserved) throw new TmuxLaunchError('tmux launch failed');
     throw error;
   } finally {
     if (!reserved) await lease.release();

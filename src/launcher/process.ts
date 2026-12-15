@@ -41,6 +41,7 @@ export interface ProcessInput {
   poll?: number;
   signal?: AbortSignal;
   onAnchor?: (group: GroupRecord) => Promise<void>;
+  onDrained?: (group: GroupRecord) => Promise<void>;
   onProgress?: () => Promise<boolean>;
   heartbeat?: () => void;
   heartbeatSeconds?: number;
@@ -65,6 +66,11 @@ export const nativeCode = (status: NativeStatus): number | null =>
 export async function ownedProcess(
   input: ProcessInput,
 ): Promise<ProcessResult> {
+  input.signal?.throwIfAborted();
+  const finished = new AbortController();
+  const wake = input.signal
+    ? AbortSignal.any([input.signal, finished.signal])
+    : finished.signal;
   const start = performance.now();
   const scratch = mkdtempSync(join(tmpdir(), 'agent-run-control-'));
   const spec = join(scratch, 'spec');
@@ -130,10 +136,12 @@ export async function ownedProcess(
       },
     );
     child.on('error', () => {
+      finished.abort();
       exited = true;
       missing = true;
     });
     child.on('exit', () => {
+      finished.abort();
       exited = true;
     });
     child.on('message', (msg) => {
@@ -148,6 +156,7 @@ export async function ownedProcess(
         ready = true;
       }
       if (m.type === 'native') {
+        finished.abort();
         status = {
           code: typeof m.code === 'number' ? m.code : null,
           signal:
@@ -175,7 +184,7 @@ export async function ownedProcess(
       processIdentity(child.pid) === identity
     ) {
       await input.onAnchor?.({ pid: child.pid, identity });
-      send('start');
+      send(input.signal?.aborted ? 'drain' : 'start');
     } else {
       if (child.connected) send('drain');
       kind = input.signal?.aborted ? 'cancelled' : 'exit';
@@ -234,11 +243,22 @@ export async function ownedProcess(
         Math.max(
           10,
           Math.min(
+            2147483647,
+            input.stall
+              ? Math.max(
+                  1,
+                  input.stall * 1000 - (performance.now() - lastActivity),
+                )
+              : Infinity,
             (input.poll ?? 2) * 1000,
             input.timeout * 1000 - (performance.now() - start),
           ),
         ),
-      );
+        undefined,
+        { signal: wake },
+      ).catch((error) => {
+        if (!wake.aborted) throw error;
+      });
     }
     if (input.signal?.aborted) kind = 'cancelled';
     if (child.pid) {
@@ -270,6 +290,13 @@ export async function ownedProcess(
     }
     for (const fd of descriptors) closeSync(fd);
     rmSync(scratch, { recursive: true, force: true });
+    if (
+      child?.pid &&
+      identity &&
+      (drained || escalating || missing) &&
+      liveGroup(child.pid) === false
+    )
+      await input.onDrained?.({ pid: child.pid, identity });
   }
 }
 export interface ProcessOwnership {
@@ -287,7 +314,7 @@ export async function probe(
   const scratch = mkdtempSync(join(tmpdir(), 'agent-run-probe-'));
   const stdout = join(scratch, 'out');
   const stderr = join(scratch, 'err');
-  let group: GroupRecord | undefined;
+
   try {
     const result = await ownedProcess({
       argv,
@@ -298,12 +325,11 @@ export async function probe(
       stderr,
       poll: 0.05,
       ...(signal ? { signal } : {}),
+      ...(ownership ? { onDrained: ownership.settle } : {}),
       onAnchor: async (value) => {
-        group = value;
         await ownership?.record(value);
       },
     });
-    if (result.confirmed && group) await ownership?.settle(group);
     if (!result.confirmed || result.kind !== 'exit' || !result.status)
       throw new Error('probe did not complete');
     return {

@@ -81,12 +81,12 @@ test('Installer.test_a_multiline_value_that_looks_like_the_model_line_is_preserv
   mkdirSync(join(s.home, '.codex'));
   writeFileSync(
     cfg,
-    'instructions = """\nmodel = "gpt-6.1-sol"\n"""\nmodel = "gpt-6.1-sol"\n',
+    '# """\ninstructions = """\n\'\'\'\nmodel = "gpt-6.1-sol"\n"""\nmodel = "gpt-6.1-sol"\n',
   );
   assert.equal(install(s, ['--set-codex-default']).status, 0);
   assert.equal(
     text(cfg),
-    'instructions = """\nmodel = "gpt-6.1-sol"\n"""\nmodel = "gpt-6.2-sol"\n',
+    '# """\ninstructions = """\n\'\'\'\nmodel = "gpt-6.1-sol"\n"""\nmodel = "gpt-6.2-sol"\n',
   );
 });
 test('Installer.test_a_symlink_that_only_starts_with_the_checkout_path_but_resolves_elsewhere_is_left_alone', (t) => {

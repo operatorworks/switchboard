@@ -28,6 +28,7 @@ test('Environment.test_markers_scrub_and_apm_flag', async (t) => {
     CLAUDE_CODE_OAUTH_TOKEN: 't',
     ANTHROPIC_API_KEY: 'k',
     OPENAI_API_KEY: 'o',
+    ANTHROPIC_DEFAULT_SONNET_MODEL: 'override',
   };
   const out = join(s.dir, 'out1');
   await ok(s, 'design', ['--model', 'fable', '--timeout', '123s'], {
@@ -43,14 +44,15 @@ test('Environment.test_markers_scrub_and_apm_flag', async (t) => {
   assert.equal(c.AGENT_BOT, 'testbot');
   assert.equal(c.DD_INSTRUMENT_SERVICE_WITH_APM, 'false');
   assert.equal(c.CLAUDE_CODE_OAUTH_TOKEN, '<unset>');
+  assert.equal(c.ANTHROPIC_DEFAULT_SONNET_MODEL, '<unset>');
   assert.equal(c.ANTHROPIC_API_KEY, '<unset>');
-  await ok(s, 'fix', ['--model', 'sol', '--timeout', '45m'], {
+  await ok(s, 'fix', ['--model', 'sol', '--timeout', '30d'], {
     env,
     out: join(s.dir, 'out2'),
   });
   const d = s.calls('codex')[0];
   assert.equal(d.AGENT_RUN, '1');
-  assert.equal(d.AGENT_RUN_EXPECTED_SECONDS, '2700');
+  assert.equal(d.AGENT_RUN_EXPECTED_SECONDS, '2592000');
   assert.equal(d.OPENAI_API_KEY, '<unset>');
   assert.equal(d.DD_INSTRUMENT_SERVICE_WITH_APM, 'false');
   assert.match(d.ARGV, /forced_login_method/);

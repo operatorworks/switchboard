@@ -43,6 +43,17 @@ test('Watchdogs.test_timeout_kills_the_whole_process_group', async (t) => {
   assert.equal(s.jsonl('runs.jsonl')[0].result, 'timeout');
   await sleep(500);
   assert(!alive(+s.calls('claude')[0].PID));
+  s.installStub(
+    'git',
+    '#!/bin/sh\ncase "$*" in *" status "*) sleep 10;; esac\nexec /usr/bin/git "$@"\n',
+  );
+  const attempts = s.jsonl('runs.jsonl').length;
+  assert.equal(
+    (await s.run('fix', ['--model', 'sol', '--timeout', '0.4s'])).status,
+    124,
+  );
+  assert.equal(s.calls('codex').length, 0);
+  assert.equal(s.jsonl('runs.jsonl').length, attempts);
 });
 test('Watchdogs.test_stall_kills_and_fails_over_without_a_limit_record', async (t) => {
   const s = new Sandbox(t, b);

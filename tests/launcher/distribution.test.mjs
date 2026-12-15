@@ -1,12 +1,14 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
   mkdirSync,
   readlinkSync,
+  readdirSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,6 +18,7 @@ import { manifest } from '../../distribution/manifest.mjs';
 import {
   validateRelease,
   validateProof,
+  checkStableOrder,
 } from '../../distribution/release-check.mjs';
 import { launcherInputs } from '../../scripts/launcher-inputs.mjs';
 import { fixtureBuild } from './support/build.mjs';
@@ -110,7 +113,55 @@ test('TS.manifest_format_and_version', (t) => {
   );
   for (const v of ['01.2.3', '1.2', '1.2.3\n', '1.2.3-beta'])
     assert.throws(() => manifest({ version: v, artifact: f.artifact }));
+  assert.throws(() =>
+    manifest({
+      version,
+      artifact: f.artifact,
+      baseUrl: 'file:///origin' + String.fromCharCode(127),
+    }),
+  );
+  assert.doesNotThrow(() =>
+    checkStableOrder(
+      [{ tagName: 'r99.0.0' }, { tagName: 'v1.0.bad' }],
+      'v0.1.0',
+    ),
+  );
+  assert.throws(() => checkStableOrder([{ tagName: 'v10.0.0' }], 'v2.0.0'));
   const s = f.s;
+  const workflow = text('.github/workflows/release.yml');
+  const script = (start, end) =>
+    workflow.slice(workflow.indexOf(start), workflow.indexOf(end)).trim();
+  s.installStub('gh', '#!/bin/sh\nexit 17\n');
+  const history = script('RELEASES_JSON=', '  ci:');
+  const admission = spawnSync('bash', ['-ec', history], {
+    cwd: s.dir,
+    env: s.env,
+    encoding: 'utf8',
+  });
+  assert.equal(admission.status, 17);
+  const summary = join(s.dir, 'summary');
+  s.installStub('gh', `#!/bin/sh\nprintf '%s\\n' '[{"tagName":"v0.0.9"}]'\n`);
+  const recovery = script(
+    'gh release list --exclude-drafts',
+    'gh release edit "$TAG" --prerelease=false',
+  );
+  assert.equal(
+    spawnSync('bash', ['-ec', recovery], {
+      cwd: s.dir,
+      env: { ...s.env, GITHUB_STEP_SUMMARY: summary },
+    }).status,
+    0,
+  );
+  assert.match(text(summary), /v0\.0\.9/);
+  assert.match(
+    workflow,
+    /build:\n\s+if: always\(\) && needs\.ci\.result == 'success'/,
+  );
+  assert.match(
+    workflow,
+    /package:\n\s+if: always\(\) && needs\.build\.result == 'success'/,
+  );
+
   writeFileSync(
     join(s.repo, 'package.json'),
     JSON.stringify({ version, private: true }),
@@ -227,10 +278,40 @@ test('TS.installer_checksum_origin_and_pin', (t) => {
     assert.equal(readlinkSync(f.bin), target);
   }
 });
-test('TS.installer_runtime_and_rollback', (t) => {
+test('TS.installer_runtime_and_rollback', async (t) => {
   const f = fixture(t);
-  let r = f.install();
+  const installs = await Promise.all(
+    [1, 2].map(
+      () =>
+        new Promise((resolve, reject) => {
+          const child = spawn('sh', ['distribution/install.sh'], {
+            env: f.s.env,
+            stdio: 'ignore',
+          });
+          child.once('error', reject);
+          child.once('exit', resolve);
+        }),
+    ),
+  );
+  assert.deepEqual(installs, [0, 0]);
+  const versionDir = join(f.s.env.AGENT_RUN_INSTALL_DATA_DIR, `v${version}`);
+  assert(!readdirSync(versionDir).some((n) => n.startsWith('.stage.')));
+  const otherNode = join(f.s.bin, 'verified } node');
+  symlinkSync(process.execPath, otherNode);
+  let r = f.install([], { AGENT_RUN_NODE: otherNode });
   assert.equal(r.status, 0, r.stderr);
+  const rebound = spawnSync(f.bin, ['--version'], {
+    env: { PATH: '/usr/bin:/bin', HOME: f.s.home },
+    encoding: 'utf8',
+  });
+  assert.equal(rebound.status, 0, rebound.stderr);
+  assert.equal(rebound.stdout, `agent-run v${version}\n`);
+  const assets = join(versionDir, 'assets');
+  renameSync(assets, assets + '.original');
+  symlinkSync(assets + '.original', assets);
+  assert.notEqual(f.install().status, 0);
+  rmSync(assets);
+  renameSync(assets + '.original', assets);
   assert.equal(f.install().status, 0);
   assert.equal(
     spawnSync(f.bin, ['--help'], {
@@ -262,8 +343,18 @@ test('TS.installer_runtime_and_rollback', (t) => {
   assert.notEqual(f.install([], { AGENT_RUN_NODE: fake }).status, 0);
   rmSync(f.bin);
   writeFileSync(f.bin, 'foreign');
-  assert.notEqual(f.install().status, 0);
+  const foreignConfig = join(f.s.dir, 'foreign-config');
+  assert.notEqual(f.install([], { XDG_CONFIG_HOME: foreignConfig }).status, 0);
+  assert(!existsSync(foreignConfig));
   assert.equal(text(f.bin), 'foreign');
+  rmSync(f.bin);
+  const folder = join(f.s.home, 'releases', 'caller');
+  mkdirSync(folder);
+  const notes = join(folder, 'agent-run');
+  writeFileSync(notes, 'caller notes');
+  symlinkSync(folder, f.bin);
+  assert.notEqual(f.install().status, 0);
+  assert.equal(text(notes), 'caller notes');
   rmSync(f.bin);
   const source = join(f.s.dir, 'source-checkout');
   mkdirSync(join(source, 'bin'), { recursive: true });
@@ -280,6 +371,19 @@ test('TS.release_install_dry_run', (t) => {
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /dry-run/);
+  for (const path of [
+    f.bin,
+    f.s.env.AGENT_RUN_INSTALL_DATA_DIR,
+    '.local/shims/agy',
+    '.codex/astra.config.toml',
+    '.config/spark-agents/routing.toml',
+  ])
+    assert(r.stdout.includes(path));
+  assert.equal(f.install(['--from-checkout', '']).status, 2);
+  assert.match(
+    f.install(['--dry-run'], { INSTALL_VERSION: 'v0.1.0\nextraneous' }).stderr,
+    /invalid pinned version/,
+  );
   assert(!existsSync(f.bin));
   assert(!existsSync(join(f.s.home, 'releases')));
   assert(!existsSync(join(f.s.home, '.config')));

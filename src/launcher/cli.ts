@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { materializeAssets } from './install.js';
-import { launchTmux } from './tmux.js';
+import { OutputBusyError } from './state.js';
+import { launchTmux, TmuxLaunchError } from './tmux.js';
 import { prepare } from './routing.js';
-import { runPrepared } from './run.js';
+import { planTask, preflightFailure, runPrepared } from './run.js';
 import { supervise } from './supervisor.js';
-import { preflightFailure } from './run.js';
 import { LauncherConfigError } from './config.js';
-import { planTask, runTask } from './run.js';
 import type { RunTaskInput, ReviewSeat, LauncherCli } from './types.js';
 const args = process.argv.slice(2);
 if (args[0] === '--internal-supervise') await supervise();
@@ -20,13 +19,9 @@ else if (args[0] === '--internal-build-identity')
       inputs_sha256: LAUNCHER_INPUTS,
     }),
   );
-else if (args.includes('--version'))
-  console.log(`agent-run v${LAUNCHER_VERSION}`);
-else if (args.includes('--help'))
-  console.log(
-    'agent-run <task> --repo <path> --prompt-file <file> [--model alias] [--seat opus|sol|agy] [--cli claude|codex|agy] [--timeout 60m] [--stall 20m] [--out dir] [--routing file] [--dry-run] [--tmux] [--worktree] [--wait|--no-wait] [--max-wait 6h] [--bot name] [--writer alias] [--brief file] [--prompt text]',
-  );
 else {
+  const controller = new AbortController();
+  let fallback: { out?: string; reservation?: string; dry?: boolean } = {};
   try {
     const strings = [
       'repo',
@@ -48,89 +43,135 @@ else {
     ];
     const options: Record<string, { type: 'string' | 'boolean' }> = {};
     for (const name of strings) options[name] = { type: 'string' };
-    for (const name of ['tmux', 'worktree', 'wait', 'no-wait', 'dry-run'])
+    for (const name of [
+      'tmux',
+      'worktree',
+      'wait',
+      'no-wait',
+      'dry-run',
+      'help',
+      'version',
+    ])
       options[name] = { type: 'boolean' };
-    const { values: v, positionals } = parseArgs({
-      args,
-      options,
-      allowPositionals: true,
-    });
-    if (positionals.length !== 1 || typeof v.repo !== 'string')
-      throw new Error();
-    const input: RunTaskInput = {
-      task: positionals[0]!,
-      repo: v.repo,
-      prompt:
-        v['prompt-file'] || v.brief
-          ? { kind: 'file', path: String(v['prompt-file'] || v.brief) }
-          : { kind: 'inline', text: String(v.prompt || '') },
-      ...Object.fromEntries(
-        [
-          ['out', 'out'],
-          ['bot', 'bot'],
-          ['model', 'model'],
-          ['writer', 'writer'],
-          ['timeout', 'timeout'],
-          ['stall', 'stall'],
-          ['routing', 'routingPath'],
-          ['run-id', 'runId'],
-          ['max-wait', 'maxWait'],
-        ]
-          .filter(([flag]) => v[flag!] !== undefined)
-          .map(([flag, key]) => [key, v[flag!] as string]),
-      ),
-      ...(v.seat ? { seat: v.seat as ReviewSeat } : {}),
-      ...(v.cli ? { cli: v.cli as LauncherCli } : {}),
-      wait: !v['no-wait'],
-      worktree: !!v.worktree,
+    // Consume string values before interpreting flags, including in the error path.
+    const normalized: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i]!;
+      if (arg === '--') {
+        normalized.push(...args.slice(i));
+        break;
+      }
+      if (
+        arg.startsWith('--') &&
+        strings.includes(arg.slice(2)) &&
+        i + 1 < args.length &&
+        args[i + 1] !== '--' &&
+        (arg !== '--out' || !args[i + 1]!.startsWith('-'))
+      )
+        normalized.push(arg + '=' + args[++i]);
+      else normalized.push(arg);
+    }
+    const parsing = { args: normalized, options, allowPositionals: true };
+    const loose = parseArgs({ ...parsing, strict: false }).values;
+    fallback = {
+      ...(typeof loose.out === 'string' ? { out: loose.out } : {}),
+      ...(typeof loose.reservation === 'string'
+        ? { reservation: loose.reservation }
+        : {}),
+      dry: loose['dry-run'] === true,
     };
-    if (v['dry-run'])
-      console.log(JSON.stringify(await planTask(input), null, 2));
+    const { values: v, positionals } = parseArgs(parsing);
+    if (v.version) console.log(`agent-run v${LAUNCHER_VERSION}`);
+    else if (v.help)
+      console.log(
+        'agent-run <task> --repo <path> --prompt-file <file> [--model alias] [--seat opus|sol|agy] [--cli claude|codex|agy] [--timeout 60m] [--stall 20m] [--out dir] [--routing file] [--dry-run] [--tmux] [--worktree] [--wait|--no-wait] [--max-wait 6h] [--bot name] [--writer alias] [--brief file] [--prompt text]',
+      );
     else {
-      const controller = new AbortController();
-      const cancel = () => controller.abort();
-      const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
-      for (const signal of signals) process.on(signal, cancel);
-      try {
-        if (v.tmux) {
-          console.log(
-            JSON.stringify(
-              await launchTmux(input, { signal: controller.signal }),
-            ),
-          );
-          process.exitCode = 0;
-        } else if (typeof v.reservation === 'string') {
-          process.exitCode = (
-            await runPrepared(
-              await prepare(input),
-              { signal: controller.signal },
-              v.reservation,
-            )
-          ).exitCode;
-        } else
-          process.exitCode = (
-            await runTask(input, { signal: controller.signal })
-          ).exitCode;
-      } finally {
-        for (const signal of signals) process.removeListener(signal, cancel);
+      if (strings.some((name) => v[name] === '')) throw new Error();
+      if (positionals.length !== 1 || typeof v.repo !== 'string')
+        throw new Error();
+      const input: RunTaskInput = {
+        task: positionals[0]!,
+        repo: v.repo,
+        prompt:
+          v['prompt-file'] || v.brief
+            ? { kind: 'file', path: String(v['prompt-file'] || v.brief) }
+            : { kind: 'inline', text: String(v.prompt || '') },
+        ...Object.fromEntries(
+          [
+            ['out', 'out'],
+            ['bot', 'bot'],
+            ['model', 'model'],
+            ['writer', 'writer'],
+            ['timeout', 'timeout'],
+            ['stall', 'stall'],
+            ['routing', 'routingPath'],
+            ['run-id', 'runId'],
+            ['max-wait', 'maxWait'],
+          ]
+            .filter(([flag]) => v[flag!] !== undefined)
+            .map(([flag, key]) => [key, v[flag!] as string]),
+        ),
+        ...(v.seat ? { seat: v.seat as ReviewSeat } : {}),
+        ...(v.cli ? { cli: v.cli as LauncherCli } : {}),
+        wait: !v['no-wait'],
+        worktree: !!v.worktree,
+      };
+      if (v['dry-run'])
+        console.log(JSON.stringify(await planTask(input), null, 2));
+      else {
+        const cancel = () => controller.abort();
+        const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
+        for (const signal of signals) process.on(signal, cancel);
+        try {
+          if (v.tmux) {
+            console.log(
+              JSON.stringify(
+                await launchTmux(input, { signal: controller.signal }),
+              ),
+            );
+            process.exitCode = 0;
+          } else {
+            const options = { signal: controller.signal };
+            const result = await runPrepared(
+              await prepare(input, options),
+              options,
+              fallback.reservation,
+            );
+            process.exitCode = result.exitCode;
+            if (result.exitCode)
+              console.error(
+                `agent-run: ${result.reason ?? result.marker}${result.evidenceWritten ? '' : ' (no terminal evidence)'}`,
+              );
+          }
+        } finally {
+          for (const signal of signals) process.removeListener(signal, cancel);
+        }
       }
     }
   } catch (error) {
     console.error(
-      `agent-run: ${error instanceof LauncherConfigError ? error.message : 'invalid arguments or configuration'}`,
+      `agent-run: ${controller.signal.aborted ? 'agent-run terminated' : error instanceof LauncherConfigError || error instanceof OutputBusyError ? error.message : 'invalid arguments or configuration'}`,
     );
-    process.exitCode = 2;
-    const at = args.indexOf('--out');
-    const out =
-      at >= 0
-        ? args[at + 1]
-        : args.find((a) => a.startsWith('--out='))?.slice(6);
+    process.exitCode = controller.signal.aborted
+      ? 143
+      : error instanceof OutputBusyError
+        ? 1
+        : 2;
     if (
-      out &&
-      !out.startsWith('-') &&
-      !out.includes('\0') &&
-      !args.includes('--dry-run')
+      fallback.out &&
+      !fallback.out.startsWith('-') &&
+      !fallback.out.includes('\0') &&
+      !fallback.dry &&
+      !(error instanceof TmuxLaunchError) &&
+      !(error instanceof OutputBusyError)
     )
-      await preflightFailure({ out });
+      await preflightFailure(
+        { out: fallback.out },
+        controller.signal.aborted ? 143 : 2,
+        controller.signal.aborted ? 'cancelled' : 'config',
+        undefined,
+        fallback.reservation,
+      );
   }
 }

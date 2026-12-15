@@ -41,6 +41,30 @@ sleep 60
     1,
   );
   assert(!alive(+text(join(s.stub, 'orphan.pid'))));
+  // Only the owned native supervisor loses enumeration. The controller can still verify drainage.
+  const preload = join(s.dir, 'unknown-members.cjs');
+  writeFileSync(
+    preload,
+    `
+    if(process.argv.includes('--internal-supervise') && process.env.AGENT_RUN_CLI) {
+      const fs=require('node:fs'), original=fs.readdirSync;
+      fs.readdirSync=function(path,...args) {
+        if(path==='/proc') throw new Error('fixture: unavailable');
+        return original.call(this,path,...args);
+      };
+      require('node:module').syncBuiltinESMExports();
+    }
+  `,
+  );
+  s.stubScript(
+    'codex',
+    'sleep 10 & echo $! > "$STUB_DIR/unknown.pid"\nexit 0\n',
+  );
+  const unknown = await s.run('fix', ['--model', 'sol'], {
+    env: { NODE_OPTIONS: '--require=' + preload },
+  });
+  assert.equal(unknown.status, 0, unknown.stderr);
+  assert(!alive(+text(join(s.stub, 'unknown.pid'))));
 });
 test('Teardown.test_shimmed_test_commands_stay_in_the_agents_group_and_die_with_it', async (t) => {
   const s = new Sandbox(t, b);

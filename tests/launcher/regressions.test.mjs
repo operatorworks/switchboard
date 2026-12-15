@@ -162,16 +162,29 @@ test('PassTwo.test_a_bad_argument_with_an_explicit_out_still_leaves_an_end_file'
   const out = join(s.dir, 'o2');
   assert.equal((await s.run('fix', ['--model', 'nope'], { out })).status, 2);
   assert.match(text(join(out, '.end')), /^EXIT=2 .*\nSTOP/);
+  const ignored = join(s.dir, 'ignored');
+  assert.equal((await s.run('fix', ['--', '--out', ignored])).status, 2);
+  assert(!existsSync(ignored));
+  assert.equal((await s.run('fix', ['--prompt', '--out', ignored])).status, 2);
+  assert(!existsSync(ignored));
+  assert.match((await s.run('fix', ['--cli', ''])).stderr, /agent-run:/);
+  assert.equal(
+    (await s.run('fix', ['--prompt', '--version', '--model', 'sol'])).status,
+    0,
+  );
+  assert.equal(s.calls('codex').length, 1);
 });
 test('PassTwo.test_a_reused_out_dir_shows_only_this_runs_artifacts', async (t) => {
   const s = new Sandbox(t, b);
   const out = join(s.dir, 'reuse');
   mkdirSync(out);
   writeFileSync(join(out, 'last.md'), 'stale answer\n');
+  writeFileSync(join(out, 'run.2026.notes'), 'keep');
   writeFileSync(join(out, 'run.1.sol.log'), 'stale\n');
   await ok(s, 'fix', ['--model', 'neon'], { out });
   assert(!existsSync(join(out, 'last.md')));
   assert(!existsSync(join(out, 'run.1.sol.log')));
+  assert.equal(text(join(out, 'run.2026.notes')), 'keep');
   assert(existsSync(join(out, 'run.1.neon.log')));
 });
 test('PassTwo.test_a_cli_failing_with_one_of_our_own_exit_codes_is_reported_as_stop', async (t) => {
@@ -198,6 +211,12 @@ test('PassTwo.test_a_limit_message_before_a_long_stderr_is_still_found', async (
   const r = await s.run('fix', ['--model', 'sol']);
   assert.equal(r.status, 75, r.stderr);
   assert.equal(s.jsonl('limits.jsonl').length, 1);
+  rmSync(join(s.state, 'cooldown/codex.json'));
+  s.stubScript(
+    'codex',
+    'printf "usage limit reached"; head -c 2029 /dev/zero | tr "\\000" x; exit 1\n',
+  );
+  assert.equal((await s.run('fix', ['--model', 'sol'])).status, 75);
 });
 test('PassTwo.test_the_shim_script_path_is_never_overwritten_in_a_reused_out_dir', async (t) => {
   const s = new Sandbox(t, b);

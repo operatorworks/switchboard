@@ -81,6 +81,7 @@ export interface LauncherOptions {
   readonly onEvent?: (event: LauncherEvent) => void | Promise<void>;
 }
 export interface LoadRoutingOptions {
+  readonly signal?: AbortSignal;
   readonly repo: string;
   readonly routingPath?: string;
   readonly environment?: Readonly<Record<string, string | undefined>>;

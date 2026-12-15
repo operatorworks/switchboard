@@ -10,6 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -162,6 +163,19 @@ test('TS.toml_conformance', () => {
     '[alias.__proto__]\ncli="codex"',
   ])
     assert.throws(() => b.helpers.parseRouting(bad));
+  const minimal = {
+    alias: { sol: { cli: 'codex', model: 'gpt-6.2-sol' } },
+    task: { custom: { order: ['sol'] } },
+  };
+  assert.deepEqual(b.helpers.validateConfig(minimal).defaults, {});
+  assert.throws(
+    () =>
+      b.helpers.validateConfig({
+        ...minimal,
+        task: { custom: { order: ['toString'] } },
+      }),
+    /unknown alias/,
+  );
   assert.equal({}.polluted, undefined);
   const ledger = JSON.parse(text('tests/launcher/support/parity.json'));
   const found = readdirSync('tests/launcher')
@@ -212,6 +226,15 @@ test('TS.regex_contract', () => {
         .toISOString(),
       n.replace('10', '30').replace('Z', '.000Z'),
     );
+  assert.equal(
+    b.helpers
+      .parseReset(
+        'resets at 1:50 am (Australia/Lord_Howe)',
+        new Date('2026-04-04T15:05:00Z'),
+      )
+      .toISOString(),
+    '2026-04-04T15:20:00.000Z',
+  );
   assert.equal(b.helpers.parseReset('2099-02-29T12:00:00Z', now), null);
 });
 test('TS.portable_executables_and_xdg', async (t) => {
@@ -229,6 +252,13 @@ test('TS.portable_executables_and_xdg', async (t) => {
   };
   assert.equal((await s.plan('fix', [], { env })).candidates[0].alias, 'sol');
   assert(!existsSync(env.XDG_STATE_HOME));
+  const badGit = join(s.dir, 'nongit');
+  mkdirSync(join(badGit, 'sub'), { recursive: true });
+  symlinkSync(join(s.dir, 'missing'), join(badGit, '.git'));
+  assert.equal(
+    (await s.run('fix', ['--dry-run'], { repo: join(badGit, 'sub') })).status,
+    2,
+  );
   const routing = join(s.dir, 'routing.toml');
   writeFileSync(
     routing,
@@ -279,6 +309,14 @@ test('TS.concurrent_rotation', async (t) => {
   );
   for (const r of results) assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(results.map((r) => +r.stdout.trim()).sort(), [0, 1, 2, 3]);
+  assert.equal(
+    (
+      await s.run('implement', [], {
+        env: { AGENT_RUN_TIMEOUT_PATH: 'bad/path' },
+      })
+    ).status,
+    2,
+  );
   assert.equal(await b.helpers.nextCounter(s.state, 'implement', false), 4);
   assert.equal((await s.run('implement', ['--model', 'sol'])).status, 0);
   assert.equal((await s.run('implement', ['--timeout', 'soon'])).status, 2);
@@ -301,6 +339,11 @@ test('TS.concurrent_cooldown', async (t) => {
     b.helpers.readCooldown(s.state, 'codex').toISOString(),
     '2099-04-01T00:00:00.000Z',
   );
+  writeFileSync(
+    join(s.state, 'cooldown/codex.json'),
+    JSON.stringify({ reset_at: '2099-02-30T00:00:00Z' }),
+  );
+  assert.equal(b.helpers.readCooldown(s.state, 'codex'), null);
   const holder = worker(
     s,
     `await h.transaction(${JSON.stringify(s.state)},'.agent-run-coordination.sqlite',()=>{console.log('locked');const until=Date.now()+1500;while(Date.now()<until){};});`,
@@ -322,6 +365,22 @@ test('TS.concurrent_cooldown', async (t) => {
   await assert.rejects(pending);
   await holder.result;
   assert.equal(await b.helpers.nextCounter(s.state, 'fix', false), 0);
+  const reader = new DatabaseSync(
+    join(s.state, '.agent-run-coordination.sqlite'),
+  );
+  try {
+    reader.exec('BEGIN; SELECT count(*) FROM sqlite_schema');
+    const waiting = b.helpers.nextCounter(s.state, 'fix', true);
+    const unlock = setTimeout(() => reader.exec('ROLLBACK'), 150);
+    try {
+      assert.equal(await waiting, 0);
+    } finally {
+      clearTimeout(unlock);
+    }
+  } finally {
+    reader.close();
+  }
+  assert.equal(await b.helpers.nextCounter(s.state, 'fix', false), 1);
 });
 test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
   const s = new Sandbox(t, b);
@@ -350,6 +409,49 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
   writeFileSync(path, text(path) + 'torn');
   await assert.rejects(b.helpers.appendJsonl(path, { bad: true }));
   assert(text(path).endsWith('torn'));
+  const recycled = join(s.dir, 'recycled');
+  await b.helpers.acquireLease(recycled);
+  await b.helpers.transaction(recycled, '.agent-run-lease.sqlite', (db) => {
+    const record = JSON.parse(
+      db.prepare('SELECT value FROM lease').get().value,
+    );
+    record.identity = 'prior-start';
+    record.groups = [{ pid: process.pid, identity: 'prior-start' }];
+    db.prepare('UPDATE lease SET value=?').run(JSON.stringify(record));
+  });
+  await (await b.helpers.acquireLease(recycled)).release();
+  const replacement = new Sandbox(t, b);
+  const transferred = join(replacement.dir, 'transferred');
+  const result = await b.api.runTask(
+    {
+      task: 'fix',
+      repo: s.repo,
+      model: 'sol',
+      out: transferred,
+      prompt: { kind: 'file', path: replacement.prompt },
+    },
+    {
+      environment: replacement.env,
+      onEvent(event) {
+        if (event.kind !== 'finished') return;
+        queueMicrotask(() => {
+          const db = new DatabaseSync(
+            join(transferred, '.agent-run-lease.sqlite'),
+          );
+          try {
+            db.exec(
+              "UPDATE lease SET value=json_set(value,'$.token','replacement')",
+            );
+            writeFileSync(join(transferred, '.end'), 'replacement owner');
+          } finally {
+            db.close();
+          }
+        });
+      },
+    },
+  );
+  assert.equal(result.evidenceWritten, false);
+  assert.equal(text(join(transferred, '.end')), 'replacement owner');
   const out = join(s.dir, 'owned');
   s.mode('codex', 'hang');
   const active = s.start('fix', ['--model', 'sol'], { out });
@@ -383,7 +485,7 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
     process.kill(group.pid, 'SIGKILL');
     assert.equal((await parent.result).status, 1);
     const evidence = text(join(lostOut, '.end'));
-    assert.match(evidence, /cleanup=unconfirmed/);
+    assert.match(evidence, /reason=cleanup-unconfirmed\n$/);
     const contender = await lost.run(
       'fix',
       ['--model', 'sol', '--timeout', '1s'],
@@ -401,6 +503,55 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
     assert(
       await lost.waitFor(() => members.every((member) => !alive(member.pid))),
     );
+  }
+  // Lose only the recorded progress probe's anchor while the provider returns a limit.
+  const aux = new Sandbox(t, b);
+  const auxOut = join(aux.dir, 'probe-output');
+  const ready = join(aux.stub, 'probe.pid');
+  aux.installStub(
+    'git',
+    `#!/bin/sh
+if [ "$3" = status ]; then
+  if [ -e "$STUB_DIR/baseline" ]; then echo $$ > "$STUB_DIR/probe.pid"; exec sleep 8; fi
+  touch "$STUB_DIR/baseline"
+fi
+exec /usr/bin/git "$@"
+`,
+  );
+  aux.stubScript(
+    'codex',
+    'while [ ! -f "$STUB_DIR/probe.pid" ]; do sleep 0.1; done; echo "usage limit reached" >&2; exit 1\n',
+  );
+  const run = aux.start('implement', ['--timeout', '20s'], {
+    out: auxOut,
+    env: { AGENT_RUN_GIT_POLL_SECONDS: '0.2' },
+  });
+  assert(await aux.waitFor(() => existsSync(ready)));
+  const probePid = Number(text(ready));
+  const records = await b.helpers.transaction(
+    auxOut,
+    '.agent-run-lease.sqlite',
+    (db) =>
+      JSON.parse(db.prepare('SELECT value FROM lease').get().value).groups,
+  );
+  const probe = records.find((g) =>
+    b.helpers.groupMembers(g.pid)?.some((m) => m.pid === probePid),
+  );
+  assert(probe && b.helpers.processIdentity(probe.pid) === probe.identity);
+  const identity = b.helpers.processIdentity(probePid);
+  try {
+    process.kill(probe.pid, 'SIGKILL');
+    assert.equal((await run.result).status, 1);
+    assert.match(text(join(auxOut, '.end')), /reason=cleanup-unconfirmed\n$/);
+    assert.equal(aux.calls('agy').length, 0);
+    assert.equal(aux.jsonl('runs.jsonl').length, 1);
+  } finally {
+    if (
+      identity &&
+      b.helpers.processIdentity(probePid) === identity &&
+      alive(probePid)
+    )
+      process.kill(probePid, 'SIGKILL');
   }
 });
 test('TS.sigint_and_exit_collisions', async (t) => {
@@ -444,6 +595,36 @@ test('TS.secret_canary_and_safe_prompts', async (t) => {
   const s = new Sandbox(t, b);
   const canary = 'long-private-canary-8a2cf';
   const env = { ANTHROPIC_API_KEY: canary };
+  const secretOut = join(s.dir, canary);
+  const held = await b.helpers.acquireLease(secretOut);
+  try {
+    const busy = await b.api.runTask(
+      {
+        task: 'fix',
+        repo: s.repo,
+        out: secretOut,
+        prompt: { kind: 'file', path: s.prompt },
+      },
+      { environment: { ...s.env, ...env } },
+    );
+    assert.equal(busy.exitCode, 1);
+    assert(!JSON.stringify(busy).includes(canary));
+    assert.equal(
+      (
+        await s.run('fix', ['--tmux'], {
+          out: secretOut,
+          env: { ...env, AGENT_RUN_TMUX_PATH: join(s.bin, 'codex') },
+        })
+      ).status,
+      1,
+    );
+  } finally {
+    await held.release();
+  }
+  s.installStub('tmux', text('tests/launcher/support/tmux_stub.sh'));
+  const handoff = await s.run('fix', ['--tmux'], { out: secretOut, env });
+  assert.equal(handoff.status, 0);
+  assert(!handoff.stdout.includes(canary));
   s.stubScript(
     'codex',
     'echo "usage limit reached $ANTHROPIC_API_KEY; try again in 2 hours" >&2\nexit 1\n',
