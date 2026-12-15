@@ -1,0 +1,19 @@
+{
+  "README-dotfiles.md": "76f6a852794a899162a6ccde2e272a29dc3f5478feb6edf8979d62efb2709458",
+  "audit.md": "7185fc060a31a306992c17710288a584ef59cc4bcfde0fc6b6e4fe098d64a277",
+  "pr-body.md": "f7aa404d6c6d4391eb116b397e8ec1c8f58c4ab428479637b4e9c89dd2585402",
+  "design.md": "e546495d2479b1ffad5eaf2cbdc365b6e15de7cf3640f7296053a5341a99cdbd",
+  "tests/test_agent_run.py": "4e7173e9d6edc4e932d86ed851cd9cf8a7ad73813f94e5f0cfdcf722ae731555",
+  "tests/test_setup_agent_tools.sh": "a7a988990ab003ba5152ed0f08eec7955ee14d6d5a82bcac811c80e4486b58fc",
+  "tests/test_github_pr_attention.py": "8b3b087184d2e8871e1b75bee369326acdbdd0fe980915c90e44cd37f81ef586",
+  "scripts/agent-run": "1ef69757da1ae8b00e27b01bca23228ea06b3a6a35f0d42932cd06f8a6d6a2a9",
+  "scripts/check-agent-config.sh": "d70d0b7ee718b1eb70ae0a9575fcf43c15a1fffbc79f977179315b50f9a32784",
+  "scripts/ensure-docker-cli-plugins.py": "43aacf0ace46523243753994f2fef0b487aa20d4dd9bb3f4176a47278e62d72d",
+  "scripts/setup-agent-tools.sh": "7d8c5a33c070f434c3032764dc9283fc4a487405726afac91c9785ba91b213f1",
+  "scripts/install-agent-run.sh": "1f30b7b5746f048ae55244cd1863376e53c7be3bd8ce41335b37b032de5d9b5d",
+  "scripts/github-pr-attention.py": "d2cf8b9481e026aadcbb154195b6379a8896c446de94555e28ff293f30586d68",
+  "config/spark-agents/routing.toml": "321e7d0438ec0e31f62f0fd35ed5cabc25bbc18aa7b6ee5d1cccf74e898600a5",
+  "config/codex/astra.config.toml": "f5a97ba154f66fd542865a6e0ead0a9aec78f7b8449c4387cbe7299c3222b431",
+  "config/codex/sol.config.toml": "9684cd82e77349056b4e5814999261d50b663a52226434476b0df2fc7054a655",
+  "config/shims/agy": "4d0619c5007c3441fedada97b39e5117d40dbe50d07f93f2f741e3a97251a9ab"
+}
