@@ -69,6 +69,7 @@ awk '
  END {if(NR!=11)exit 1}
 ' "$manifest_tmpdir/manifest" || fail 'invalid manifest schema'
 field() { awk -v row="$1" 'NR==row {split($0,a,"\"");print a[4]}' "$manifest_tmpdir/manifest"; }
+[ -z "$(tail -c 1 "$manifest_tmpdir/manifest")" ] || fail 'manifest must end with LF'
 manifest_version=$(field 3)
 tag=$(field 4)
 asset_url=$(field 6)
@@ -77,20 +78,21 @@ digest=$(field 9)
 [ "$version" = latest ] || [ "$tag" = "$version" ] || fail 'pinned version mismatch'
 [ "$asset_url" = "$base/download/$tag/agent-run.mjs" ] || fail 'asset origin mismatch'
 [ "${#digest}" = 64 ] || fail 'invalid digest'
-home=${HOME:?HOME required}
+home=${HOME:-$(cd ~ && pwd -P)}
 install_dir=${INSTALL_DIR:-$home/.local/bin}
 data=${AGENT_RUN_INSTALL_DATA_DIR:-${XDG_DATA_HOME:-$home/.local/share}/agent-run/releases}
 mkdir -p "$data"
 data=$(cd "$data" && pwd -P)
+chmod 700 "$data"
 stage=$(mktemp -d "$data/.stage.XXXXXX")
 chmod 700 "$stage"
 fetch "$asset_url" "$stage/agent-run.mjs" || fail 'artifact download failed'
 [ "$(sha "$stage/agent-run.mjs")" = "$digest" ] || fail 'checksum mismatch'
 chmod 600 "$stage/agent-run.mjs"
-"$node_path" "$stage/agent-run.mjs" --version > "$stage/version" 2>/dev/null || fail 'artifact version smoke failed'
+"$node_path" -e 'const {spawnSync}=require("node:child_process");const r=spawnSync(process.execPath,process.argv.slice(1),{timeout:10000,killSignal:"SIGKILL",stdio:["ignore","inherit","ignore"]});process.exit(r.status===0?0:1)' "$stage/agent-run.mjs" --version > "$stage/version" 2>/dev/null || fail 'artifact version smoke failed'
 [ "$(cat "$stage/version")" = "agent-run $tag" ] || fail 'artifact version mismatch'
 rm -f "$stage/version"
-"$node_path" "$stage/agent-run.mjs" --help >/dev/null 2>&1 || fail 'artifact help smoke failed'
+"$node_path" -e 'const {spawnSync}=require("node:child_process");const r=spawnSync(process.execPath,process.argv.slice(1),{timeout:10000,killSignal:"SIGKILL",stdio:["ignore","ignore","ignore"]});process.exit(r.status===0?0:1)' "$stage/agent-run.mjs" --help >/dev/null 2>&1 || fail 'artifact help smoke failed'
 "$node_path" "$stage/agent-run.mjs" --internal-install-assets "$stage/assets" >/dev/null 2>&1 || fail 'asset materialization failed'
 final=$data/$tag
 shell_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }

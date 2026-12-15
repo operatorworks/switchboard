@@ -1,0 +1,286 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
+import { manifest } from '../../distribution/manifest.mjs';
+import {
+  validateRelease,
+  validateProof,
+} from '../../distribution/release-check.mjs';
+import { launcherInputs } from '../../scripts/launcher-inputs.mjs';
+import { fixtureBuild } from './support/build.mjs';
+import { Sandbox, text } from './support/sandbox.mjs';
+let b;
+before(async () => {
+  b = await fixtureBuild({ after() {} });
+});
+after(() => rmSync(b.dir, { recursive: true, force: true }));
+const version = JSON.parse(text('package.json')).version;
+function fixture(t) {
+  const s = new Sandbox(t, b);
+  const origin = join(s.dir, 'origin');
+  const dir = join(origin, 'download', `v${version}`);
+  mkdirSync(dir, { recursive: true });
+  const artifact = join(dir, 'agent-run.mjs');
+  copyFileSync(b.cli, artifact);
+  const baseUrl = `file://${origin}`;
+  const bytes = manifest({ version, artifact, baseUrl });
+  writeFileSync(join(dir, 'agent-run-manifest.json'), bytes);
+  s.env = {
+    ...s.env,
+    BASE_URL: baseUrl,
+    INSTALL_VERSION: `v${version}`,
+    INSTALL_DIR: join(s.home, 'bin'),
+    AGENT_RUN_INSTALL_DATA_DIR: join(s.home, 'releases'),
+    AGENT_RUN_NODE: process.execPath,
+  };
+  const install = (args = [], env = {}) =>
+    spawnSync('sh', ['distribution/install.sh', ...args], {
+      env: { ...s.env, ...env },
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+  return {
+    s,
+    origin,
+    dir,
+    artifact,
+    bytes,
+    install,
+    bin: join(s.home, 'bin/agent-run'),
+  };
+}
+test('TS.bundle_smoke', async (t) => {
+  const s = new Sandbox(t, b);
+  const artifact = join(s.dir, 'agent-run.mjs');
+  copyFileSync(b.cli, artifact);
+  const original = s.build;
+  s.build = { ...b, cli: artifact };
+  const r = spawnSync(process.execPath, [artifact, '--version'], {
+    cwd: s.home,
+    env: s.env,
+    encoding: 'utf8',
+  });
+  assert.equal(r.stdout, `agent-run v${version}\n`);
+  assert.equal(
+    spawnSync(process.execPath, [artifact, '--help'], {
+      cwd: s.home,
+      env: s.env,
+    }).status,
+    0,
+  );
+  assert.equal((await s.plan('implement')).candidates[0].alias, 'sol');
+  s.mode('codex', 'limit', 'usage limit reached; try again in 2 hours');
+  assert.equal((await s.run('implement')).status, 0);
+  assert.deepEqual(
+    s.jsonl('runs.jsonl').map((r) => r.result),
+    ['limit', 'ok'],
+  );
+  s.build = original;
+  assert.match(text(artifact), /BSD|Redistribution and use/);
+});
+test('TS.manifest_format_and_version', (t) => {
+  const f = fixture(t);
+  const hash = createHash('sha256').update(text(f.artifact)).digest('hex');
+  assert.equal(
+    f.bytes,
+    JSON.stringify(
+      {
+        schema: 1,
+        version,
+        tag: `v${version}`,
+        assets: {
+          node: `file://${f.origin}/download/v${version}/agent-run.mjs`,
+        },
+        sha256: { node: hash },
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+  for (const v of ['01.2.3', '1.2', '1.2.3\n', '1.2.3-beta'])
+    assert.throws(() => manifest({ version: v, artifact: f.artifact }));
+  const s = f.s;
+  writeFileSync(
+    join(s.repo, 'package.json'),
+    JSON.stringify({ version, private: true }),
+  );
+  writeFileSync(
+    join(s.repo, 'package-lock.json'),
+    JSON.stringify({ version, packages: { '': { version } } }),
+  );
+  s.git(['-C', s.repo, 'add', '.']);
+  s.git([
+    '-C',
+    s.repo,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '-qm',
+    'release fixture',
+  ]);
+  s.git(['-C', s.repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  s.git(['-C', s.repo, 'tag', `v${version}`]);
+  assert.throws(() =>
+    validateRelease({ root: s.repo, tag: `v${version}`, requireProof: false }),
+  );
+  s.git(['-C', s.repo, 'tag', '-d', `v${version}`]);
+  s.git([
+    '-C',
+    s.repo,
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'tag',
+    '-a',
+    `v${version}`,
+    '-m',
+    'fixture',
+  ]);
+  assert.equal(
+    validateRelease({ root: s.repo, tag: `v${version}`, requireProof: false })
+      .version,
+    version,
+  );
+  assert.throws(() =>
+    validateRelease({
+      root: s.repo,
+      tag: `v${version}`,
+      requireProof: false,
+      published: [
+        { tagName: `v${version}`, isDraft: false, isPrerelease: false },
+      ],
+    }),
+  );
+  assert.throws(() => validateRelease({ root: s.repo, tag: `v${version}` }));
+  mkdirSync(join(s.repo, 'docs/review'), { recursive: true });
+  const proof = {
+    schema: 1,
+    version,
+    inputs_sha256: launcherInputs(s.repo),
+    candidate_sha: s.git(['-C', s.repo, 'rev-parse', 'HEAD']).trim(),
+    artifact_sha256: hash,
+    tools: {
+      node: '24.22.3',
+      npm: '11.19.1',
+      claude: 'fixture',
+      codex: 'fixture',
+      agy: 'fixture',
+    },
+    checks: {
+      claude: 'PASS',
+      codex: 'PASS',
+      agy: 'PASS',
+      'stub-failover': 'PASS',
+    },
+  };
+  const page = () =>
+    writeFileSync(
+      join(s.repo, 'docs/review/agent-run-launcher-live.md'),
+      '```json\n' + JSON.stringify(proof) + '\n```',
+    );
+  page();
+  assert(validateProof(s.repo, { version, artifact: f.artifact }));
+  proof.checks.agy = 'PENDING';
+  page();
+  assert.throws(() => validateProof(s.repo, { version }));
+  proof.checks.agy = 'PASS';
+  proof.inputs_sha256 = '0'.repeat(64);
+  page();
+  assert.throws(() => validateProof(s.repo, { version }));
+});
+test('TS.installer_checksum_origin_and_pin', (t) => {
+  const f = fixture(t);
+  let r = f.install();
+  assert.equal(r.status, 0, r.stderr);
+  const target = readlinkSync(f.bin);
+  const prior = text(target);
+  writeFileSync(f.artifact, text(f.artifact) + '\n// corruption\n');
+  r = f.install();
+  assert.notEqual(r.status, 0);
+  assert.equal(readlinkSync(f.bin), target);
+  assert.equal(text(target), prior);
+  copyFileSync(b.cli, f.artifact);
+  for (const corrupt of [
+    f.bytes.replace(
+      `file://${f.origin}/download/`,
+      `file://${f.origin}/replacement/`,
+    ),
+    f.bytes.replace(`"v${version}"`, '"v9.9.9"'),
+    f.bytes.replace('"schema": 1,', '"schema": 1,\n  "schema": 1,'),
+  ]) {
+    writeFileSync(join(f.dir, 'agent-run-manifest.json'), corrupt);
+    assert.notEqual(f.install().status, 0);
+    assert.equal(readlinkSync(f.bin), target);
+  }
+});
+test('TS.installer_runtime_and_rollback', (t) => {
+  const f = fixture(t);
+  let r = f.install();
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(f.install().status, 0);
+  assert.equal(
+    spawnSync(f.bin, ['--help'], {
+      env: { PATH: '/usr/bin:/bin', HOME: f.s.home },
+    }).status,
+    0,
+  );
+  const target = readlinkSync(f.bin);
+  const bad = join(f.s.home, 'not-directory');
+  writeFileSync(bad, 'preserve');
+  r = f.install([], {
+    CODEX_HOME: bad,
+    XDG_CONFIG_HOME: join(f.s.home, 'new-config'),
+  });
+  assert.notEqual(r.status, 0);
+  assert.equal(readlinkSync(f.bin), target);
+  assert(existsSync(join(f.s.home, 'new-config/spark-agents/routing.toml')));
+  assert(
+    existsSync(
+      join(f.s.home, 'releases', `v${version}`, 'assets/routing.toml'),
+    ),
+  );
+  const fake = join(f.s.bin, 'old-node');
+  writeFileSync(
+    fake,
+    '#!/bin/sh\n# Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.\nexit 1\n',
+    { mode: 0o755 },
+  );
+  assert.notEqual(f.install([], { AGENT_RUN_NODE: fake }).status, 0);
+  rmSync(f.bin);
+  writeFileSync(f.bin, 'foreign');
+  assert.notEqual(f.install().status, 0);
+  assert.equal(text(f.bin), 'foreign');
+  rmSync(f.bin);
+  const source = join(f.s.dir, 'source-checkout');
+  mkdirSync(join(source, 'bin'), { recursive: true });
+  writeFileSync(join(source, 'bin/agent-run'), 'source wrapper');
+  symlinkSync(join(source, 'bin/agent-run'), f.bin);
+  assert.notEqual(f.install().status, 0);
+  assert.equal(f.install(['--replace-source-link', source]).status, 0);
+  assert.equal(readlinkSync(f.bin), target);
+});
+test('TS.release_install_dry_run', (t) => {
+  const f = fixture(t);
+  const r = f.install(['--dry-run'], {
+    AGENT_RUN_NODE: join(f.s.dir, 'missing'),
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /dry-run/);
+  assert(!existsSync(f.bin));
+  assert(!existsSync(join(f.s.home, 'releases')));
+  assert(!existsSync(join(f.s.home, '.config')));
+});

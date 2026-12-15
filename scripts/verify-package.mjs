@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { verifyLauncher } from './verify-launcher.mjs';
 import { verifyTestkit, testkitInvalidCases } from './verify-testkit.mjs';
 import { verifyObservability } from './verify-observability.mjs';
 import { run, runNpm, testEnvironment } from './support/exec.mjs';
@@ -227,6 +228,7 @@ for (const subpath of ${JSON.stringify([...buildFiles.flatMap((path) => [path, p
   writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify(consumerConfig));
   const compilerManifest = JSON.parse(readFileSync(join(root, 'node_modules/typescript/package.json'), 'utf8'));
   const compiler = join(root, 'node_modules/typescript', compilerManifest.bin.tsc);
+  verifyLauncher({root,installed,consumer,compiler});
   const coreTypes = run(process.execPath, [compiler, '-p', 'tsconfig.json', '--listFilesOnly'], consumer);
   assert(!coreTypes.includes('/testkit/'), 'Root declarations do not reference the testkit.');
   assert(!coreTypes.includes('/agui/'), 'Root declarations do not reference the integration.');
