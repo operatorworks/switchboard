@@ -1,5 +1,7 @@
 # 10 — Execution handoff
 
+Current implementation status: Scoped implementation and local validation complete; live proof and two gauntlet passes pending. See [validation and handoff](implementation-status.md). The original execution requirements below remain historical planning evidence.
+
 This is a plan, not authorization to implement during the planning task. Start future implementation from main after verifying the pinned source and plan evidence, in the branch authorized for that implementation session. Do not switch/touch other branches in the present session. Preserve has_active_users=false/backward_compatibility_required=false/feature_flags=not-appropriate and overview digest; do not re-ask.
 
 ## Dependency-ordered packages

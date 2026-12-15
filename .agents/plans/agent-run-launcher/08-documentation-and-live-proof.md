@@ -1,5 +1,7 @@
 # 08 — Documentation and live integration proof
 
+Current implementation status: Documentation and gated driver implemented; live proof deliberately NOT RUN in this session. See [validation and handoff](implementation-status.md). The original execution requirements below remain historical planning evidence.
+
 Goal: document the new boundary and verify native CLI assumptions without claiming SDK qualification. Requires01–07; live calls only after stub parity and package/bundle gates. New docs/launcher.md, docs/release.md, docs/launcher-open-questions.md and docs/review/agent-run-launcher-live.md (existing docs/ is their parent). Shared doc edits are precisely listed in01. New scripts/launcher-live.mjs is an opt-in integration driver, not part of verify or CI. This planning session does not implement that driver or run these future model calls.
 
 ## Required documentation content

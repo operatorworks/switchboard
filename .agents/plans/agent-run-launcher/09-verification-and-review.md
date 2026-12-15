@@ -1,5 +1,7 @@
 # 09 — Integration gates and large/risky review
 
+Current implementation status: Full local implementation gate passed; independent panel sizing and both gauntlet passes deliberately NOT RUN. See [validation and handoff](implementation-status.md). The original execution requirements below remain historical planning evidence.
+
 Goal: prove the implemented boundary without spending CI minutes on preventable failures. Requires01–08. This document proposes implementation verification, not a claim those changes exist. Current planning-only checks and panel statuses are recorded in research/validation.md and research/refinement/. No current PR is authorized.
 
 ## Local and CI gates

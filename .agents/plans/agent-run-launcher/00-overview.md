@@ -1,6 +1,10 @@
 # agent-run launcher implementation plan
 
-Status: Ready — implementation plan complete; no unresolved plan blockers. **Implementation has not occurred.** This commit series contains planning documents only. Target is operatorworks/switchboard at origin/main f64caeb3bad065e25ce322b64818c8499a8a93bd; planning branch plan/agent-run-launcher. Repository-inferred change type: new executable subsystem, new public subpath, deliberate package-boundary expansion and release infrastructure, with behavior/security/process risks classed large/risky.
+**Current status: scoped implementation COMPLETE.** Units01–07 and the documentation from08 are implemented and locally validated. Live provider proof and both gauntlet passes are PENDING for the next session; adoption/release remains blocked. No tag, release, PR, main push or visibility change occurred. See [implementation status](implementation-status.md).
+
+The planning narrative below is historical; its original authorization, review packets and hashes describe the plan, not an implementation review.
+
+Original planning status: Ready — implementation plan complete; implementation had not occurred at plan delivery. This commit series contains planning documents only. Target is operatorworks/switchboard at origin/main f64caeb3bad065e25ce322b64818c8499a8a93bd; planning branch plan/agent-run-launcher. Repository-inferred change type: new executable subsystem, new public subpath, deliberate package-boundary expansion and release infrastructure, with behavior/security/process risks classed large/risky.
 
 ## Application context
 
