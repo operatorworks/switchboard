@@ -35,6 +35,10 @@ try {
   assert.deepEqual(files, [
     'LICENSE',
     'README.md',
+    'bin/agent-run',
+    'docs/launcher.md',
+    'docs/release.md',
+    'docs/launcher-open-questions.md',
     ...buildFiles,
     'docs/architecture/boundaries.md',
     'docs/qualification/cursor-text-runtime.md',
@@ -70,8 +74,12 @@ try {
     './cursor': { types: './dist/cursor/index.d.ts', import: './dist/cursor/index.js' },
     './observability': { types: './dist/observability/index.d.ts', import: './dist/observability/index.js' },
     './baseline': { types: './dist/baseline/index.d.ts', import: './dist/baseline/index.js' },
+    './launcher': { types: './dist/launcher/index.d.ts', import: './dist/launcher/index.js' },
     './host/pi': { types: './dist/host/pi/index.d.ts', import: './dist/host/pi/index.js' },
   });
+  assert.deepEqual(installedManifest.bin, { 'agent-run': './bin/agent-run' });
+  assert.doesNotMatch(readFileSync(join(installed, 'dist/index.js'), 'utf8'), /launcher/);
+  assert.doesNotMatch(readFileSync(join(installed, 'dist/index.d.ts'), 'utf8'), /launcher/);
   assert.deepEqual(installedManifest.peerDependencies, { '@ag-ui/core': '1.0.4', '@earendil-works/pi-ai': '1.5.2', '@earendil-works/pi-coding-agent': '1.5.2', '@openai/codex-sdk': '0.169.0', '@anthropic-ai/claude-agent-sdk': '0.3.323', '@cursor/sdk': '1.4.2', '@opentelemetry/api': '1.9.0' });
   assert.deepEqual(installedManifest.peerDependenciesMeta, { '@ag-ui/core': { optional: true }, '@earendil-works/pi-ai': { optional: true }, '@earendil-works/pi-coding-agent': { optional: true }, '@openai/codex-sdk': { optional: true }, '@anthropic-ai/claude-agent-sdk': { optional: true }, '@cursor/sdk': { optional: true }, '@opentelemetry/api': { optional: true } });
   assert(!existsSync(join(consumer, 'node_modules/@anthropic-ai/claude-agent-sdk')));

@@ -1,8 +1,8 @@
 # Host-facing adapter contract
 
-This contract is the surface a host uses to drive one native engine session. Codex, Pi and OpenCode expose this contract; Claude-host currently provides discovery only. The text adapters and their exports stay as they are. The contract keeps no store, retries nothing, makes no approval decision; it passes a host-selected native approval policy through, and contains no launcher.
+This contract is the surface a host uses to drive one native engine session. Codex, Pi and OpenCode expose this contract; Claude-host currently provides discovery only. The text adapters and their exports stay as they are. The contract keeps no store, retries nothing, makes no approval decision; it passes a host-selected native approval policy through, and contains no launcher within the HostAdapter contract. The separate [standalone launcher](../launcher.md) is an independent package subsystem.
 
-The host owns the store, retry, approval policy, and launcher. It records intent before the adapter dispatches. An option the host omits keeps that engine's native behaviour, except that `./host/codex` retains its existing default `approvalPolicy: 'never'`. Direct approvals require an explicit policy; routes refuse non-never policy, a reviewer or a direct model override. A host-launcher denial is an operation error or `unavailable`, and is never a fallback to another launch, network path, or filesystem path.
+The host owns the store, retry, approval policy, and launcher supplied to adapters. It records intent before the adapter dispatches. An option the host omits keeps that engine's native behaviour, except that `./host/codex` retains its existing default `approvalPolicy: 'never'`. Direct approvals require an explicit policy; routes refuse non-never policy, a reviewer or a direct model override. A host-launcher denial is an operation error or `unavailable`, and is never a fallback to another launch, network path, or filesystem path.
 
 ## Operations
 

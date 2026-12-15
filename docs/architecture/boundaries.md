@@ -4,6 +4,7 @@ Switchboard supplies reusable interfaces and native adapters for a Node host.
 The foundation supplies public adapter contracts, session envelope validation, bounded event streams, and package verification.
 Native adapters ship for the SDK text lanes. The Codex host adapter is the `./host/codex` entry and is built on the private app-server components below. It does not replace the `./codex` text adapter.
 The private core package has no mandatory runtime dependencies.
+The separate `./launcher` API and `agent-run` bin own standalone CLI task execution; they import no core, adapters or native SDKs. See [launcher](../launcher.md).
 The optional `./agui` integration requires the exact peer `@ag-ui/core@1.0.4`.
 The optional `./testkit` entry supplies controlled qualification scenarios without an AG-UI peer.
 
@@ -497,3 +498,5 @@ subagent metadata despite an empty map, so support does not include cross-policy
 conversion. Model context, host SDK accesses and provider transport require
 separate consumer qualification. See the
 [control audit](../qualification/cursor-text-runtime.md).
+
+Launcher source ownership: `src/launcher/` imports only its own modules and bundled parser/assets, with only Node builtins external after bundling. Root, core and adapters never import it. Adapter host launcher ownership remains unchanged; the standalone launcher owns only its own CLI groups.

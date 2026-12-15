@@ -4,7 +4,7 @@
 
 Claude, Codex, Cursor, and Pi each have their own SDK, their own event shapes, and their own idea of what a "session" is. Switchboard puts a small, strict, dependency-free layer in front of them. It gives you typed adapter contracts, session references you can validate, bounded event streams, an AG-UI projection for your frontend, and OpenTelemetry GenAI spans for your tracing backend.
 
-> **Status:** a private, pre-release package (`@operatorworks/switchboard@0.0.0`, `"private": true`). It is not published to npm. Node `>=24.22.3 <25`, ESM only. The Claude and Codex adapters are explicitly **unqualified**, and the Pi adapter still needs separate live provider qualification. See [Honest status](#honest-status).
+> **Status:** a private, pre-release package (`@operatorworks/switchboard@private source package`, `"private": true`). It is not published to npm. Node `>=24.22.3 <25`, ESM only. The Claude and Codex adapters are explicitly **unqualified**, and the Pi adapter still needs separate live provider qualification. See [Honest status](#honest-status).
 
 ## What makes it different
 
@@ -58,6 +58,10 @@ Everything is a subpath export of one package. Import only what you need.
 Every engine runtime also exposes `readinessReport()`, which records installation, version, authentication, and workspace as four separate facts, and marks a fact `unsupported` when the adapter has no way to observe it. The result is a `ready`, `blocked`, or `unverified` verdict with a fixed-text remediation code. Only Codex can reach `ready`; Claude, Cursor, and Pi cannot observe everything `ready` requires, so they report only `blocked` or `unverified`. It never installs, signs in, or calls a model.
 
 Tool access differs per engine: Pi and Claude accept text and images with tools disabled, Codex disables shell and web search but other native tools may remain available, and the generic Cursor factory runs a sandboxed coding agent whose sandbox confines shell but not `webSearch`, `webFetch`, or MCP. The dedicated Cursor text factory requests an empty tools allowlist and disables ambient settings before launch, uses an empty virtual filesystem, and disables sandbox setup and retries. The empty allowed-tools header and actual exclusion of executor tools remain [pre-adoption qualification gates](docs/qualification/cursor-text-runtime.md). Its host must admit only owned text-created sessions for resume; it does not sanitize generic sessions. The exact disabled tools, sandbox behavior, and caveats for each engine are in the [reference](docs/reference.md) and the [qualification notes](docs/qualification/).
+
+## Agent launcher
+
+`agent-run` launches local Claude, Codex and agy tasks with reactive cooldown and failover. Install from a built checkout with `sh distribution/install.sh --from-checkout "$PWD"`. The separate `@operatorworks/switchboard/launcher` API exports `runTask`, `loadRouting` and `planTask`, with no optional peer. See [launcher](docs/launcher.md), [release](docs/release.md), and [open questions](docs/launcher-open-questions.md). Its opt-in live gate is separate from SDK qualification.
 
 ## Quick start
 
@@ -118,7 +122,7 @@ For the Codex, Claude, and Cursor runtimes, the options and the uncertain-dispat
 
 ## Honest status
 
-- **Private and pre-release.** `0.0.0`, `"private": true`. This is a foundation, not a released library.
+- **Private and pre-release.** `private source package`, `"private": true`. This is a foundation, not a released library.
 - **Claude and Codex adapters are unqualified.** Per the project's own docs, they have not been qualified as native integrations.
 - **Pi** has local SDK tests with provider HTTP stubbed. A live subscription still needs separate qualification.
 - **Cursor and the host adapters** make no native-qualification claim in this README. Treat them as unqualified too unless their [qualification notes](docs/qualification/) say otherwise.

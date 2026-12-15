@@ -1,0 +1,2 @@
+# codex -p astra: layered on the caller config.toml
+model = "gpt-6.2-astra"
