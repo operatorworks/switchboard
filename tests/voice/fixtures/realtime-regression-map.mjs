@@ -3279,5 +3279,50 @@ export const regressionMap = [
         "test": "admission statecharts fence physical effects and require positive completion evidence"
       }
     ]
-  }
+  },
+{
+  "source": "redesign-m1#sol-1",
+  "id": "M1-STT-ENTRY",
+  "observation": "Transport failures after physical STT entry fence the epoch regardless of error class; only proven pre-entry refusals permit retry.",
+  "cases": [
+    {
+      "file": "tests/voice/realtime-m1-regressions.test.mjs",
+      "test": "STT errors after physical send entry fence cadence tails and finalization commands"
+    },
+    {
+      "file": "tests/voice/realtime-m1-regressions.test.mjs",
+      "test": "STT pre-entry refusal preserves retry while tail lease loss rejects finalization"
+    }
+  ]
+},
+{
+  "source": "redesign-m1#sol-2",
+  "id": "M1-UNKNOWN-EVENT",
+  "observation": "Bounded unsupported provider frames neither initialize nor persist and cannot fault the adapter on storage failure.",
+  "cases": [
+    {
+      "file": "tests/voice/realtime-m1-regressions.test.mjs",
+      "test": "unsupported realtime events remain inert after attach during storage failure"
+    },
+    {
+      "file": "tests/voice/realtime-m1-regressions.test.mjs",
+      "test": "unsupported realtime events do not initialize a provider lane"
+    }
+  ]
+},
+{
+  "source": "redesign-m1#agy-4",
+  "id": "M1-STT-LEASE",
+  "observation": "A buffered tail refused by authoritative lease takeover rejects finalization and cascade commitInput without sending.",
+  "cases": [
+    {
+      "file": "tests/voice/realtime-m1-regressions.test.mjs",
+      "test": "STT pre-entry refusal preserves retry while tail lease loss rejects finalization"
+    },
+    {
+      "file": "tests/voice/realtime-m1-regressions.test.mjs",
+      "test": "cascade commitInput reports lease takeover while flushing a buffered session tail"
+    }
+  ]
+}
 ];

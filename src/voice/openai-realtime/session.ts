@@ -43,7 +43,7 @@ export function createRealtimeConnection(options: RealtimeOptions) {
     receive(raw: unknown, epoch = options.epoch): Promise<void> {
       try {
         const frame = realtimeEvent(raw);
-        if (epoch !== options.epoch) return Promise.resolve();
+        if (epoch !== options.epoch || frame.type === 'unknown') return Promise.resolve();
         return request({ kind: 'provider', input: { frame: frame as unknown as VoiceJson } });
       } catch (error) { runtime.dispatch({ kind: 'InvalidInput', reason: 'Invalid provider frame.' }); return Promise.reject(error); }
     },

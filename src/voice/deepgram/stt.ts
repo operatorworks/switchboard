@@ -61,7 +61,9 @@ export function createDeepgramStt(options: {
         if (aggregateAdmissions.some(a => !a.live())) { aggregate = new Uint8Array(0); aggregateAdmissions = []; throw new VoiceAdmissionError('Capture retired before write entry.'); }
         const enter = aggregateAdmissions[0]?.live.enter;
         const block = aggregate.slice(0, cadence); aggregate = aggregate.slice(cadence); consumeAdmissions(cadence);
-        try { await withVoiceDeadline(Promise.resolve(enter ? enter(() => options.transport.send(block)) : options.transport.send(block)), 2000, options.schedule); } catch (error) { if (error instanceof VoiceAdmissionError || error instanceof VoiceLeaseLostError) { aggregate = new Uint8Array(0); aggregateAdmissions = []; throw error; } failed = true; aggregate = new Uint8Array(0); aggregateAdmissions = []; options.onGap('capture-write-unknown'); throw new Error('STT write outcome unknown.'); } }
+        let entered = false;
+        const send = () => { entered = true; return options.transport.send(block); };
+        try { await withVoiceDeadline(Promise.resolve(enter ? enter(send) : send()), 2000, options.schedule); } catch (error) { if (!entered && (error instanceof VoiceAdmissionError || error instanceof VoiceLeaseLostError)) { aggregate = new Uint8Array(0); aggregateAdmissions = []; throw error; } failed = true; aggregate = new Uint8Array(0); aggregateAdmissions = []; options.onGap('capture-write-unknown'); throw new Error('STT write outcome unknown.'); } }
       }).finally(() => { pendingBytes -= pcm.length; });
     },
     receive(raw: unknown): void {
@@ -99,10 +101,13 @@ export function createDeepgramStt(options: {
       discardRevoked();
       const enter = aggregateAdmissions[0]?.live.enter;
       const tail = aggregate; aggregate = new Uint8Array(0); aggregateAdmissions = []; finalizeAt = options.now() + timeoutMs;
+      let entered = false;
+      const sendTail = () => { entered = true; return options.transport.send(tail); };
       try {
-        if (tail.length) await withVoiceDeadline(Promise.resolve(enter ? enter(() => options.transport.send(tail)) : options.transport.send(tail)), timeoutMs, options.schedule);
+        if (tail.length) await withVoiceDeadline(Promise.resolve(enter ? enter(sendTail) : sendTail()), timeoutMs, options.schedule);
+        entered = true;
         await withVoiceDeadline(Promise.resolve(options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' }))), timeoutMs, options.schedule);
-      } catch (error) { if (error instanceof VoiceAdmissionError || error instanceof VoiceLeaseLostError) { finalizeAt = null; return; } failed = true; finalizeAt = null; options.onGap('finalization-uncertain'); throw new Error('STT finalization outcome unknown.'); }
+      } catch (error) { if (!entered && (error instanceof VoiceAdmissionError || error instanceof VoiceLeaseLostError)) { finalizeAt = null; if (error instanceof VoiceLeaseLostError) throw error; return; } failed = true; finalizeAt = null; options.onGap('finalization-uncertain'); throw new Error('STT finalization outcome unknown.'); }
       });
     },
     confirmedRanges: () => ranges.map(range => ({ ...range })),
