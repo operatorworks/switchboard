@@ -181,3 +181,33 @@ test('seeded readback backlog schedules bind overflow and cancel errors to their
     assert.equal(f.sent.filter(x => x.type === 'response.create').length, 2, `seed=${seed}`); await f.r.connection.close();
   }
 });
+
+// C3: keep ingress identity while storage retries, and keep conversation facts
+// behind policy even when independent callbacks request promotion.
+test('seeded cancel and policy schedules preserve ingress fences and input priority', async () => {
+  for (let seed = 1; seed <= 16; seed++) {
+    const s = new RealtimeScheduler(seed); let stopped = false;
+    const f = makeRealtimeFixture({ clock: s.clock, onAudio: () => assert(!stopped), stopRenderer: () => { stopped = true; } });
+    await f.commit('a'); await f.created('a');
+    const entered = deferred(), held = deferred(), transact = f.store.journal.transactGuarded; let once = true;
+    f.store.journal.transactGuarded = async (...args) => { if (once) { once = false; entered.release(); await held.promise; } return transact(...args); };
+    const pending = [f.r.receive(audio('r'))]; await entered.promise;
+    s.add('queued-audio', () => { pending.push(f.r.receive(audio('r'))); });
+    s.add('cancel-ingress', () => { pending.push(f.r.connection.cancel()); });
+    await s.releaseAll(); held.release(); await Promise.all(pending); await f.r.connection.close();
+
+    const policy = deferred(), committed = deferred();
+    const g = makeRealtimeFixture({ clock: s.clock, admitInput: async item => { if (item === 'b') { committed.release(); return policy.promise; } return 'accepted'; } });
+    await g.commit('a'); await g.created('a');
+    await g.r.deliverFunctionOutput('call', 'operation', { result: 'ok' });
+    const b = g.commit('b'); await committed.promise;
+    s.add('terminal', () => g.done()); s.add('tick', () => g.r.tick());
+    s.add('tool-receipt', () => g.r.reconcileFunctionOutput({ callId: 'call', delivered: true }));
+    await s.releaseAll(); assert.equal(g.sent.filter(x => x.type === 'response.create').length, 1, `seed=${seed}`);
+    policy.release(seed % 2 ? 'accepted' : 'overflow'); await b;
+    if (!(seed % 2)) { assert.equal(g.sent.filter(x => x.type === 'response.create').length, 1); await g.r.receive({ type: 'conversation.item.deleted', item_id: 'b' }); }
+    assert.equal(g.sent.filter(x => x.type === 'response.create').length, 2);
+    assert.equal(g.sent.filter(x => x.type === 'response.create')[1].response.metadata.origin, seed % 2 ? 'input' : 'tool-result');
+    await g.r.connection.close(); assert.equal(s.timers.size, 0);
+  }
+});

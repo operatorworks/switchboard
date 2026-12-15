@@ -1,3 +1,4 @@
+import { hostContextItem } from './protocol.js';
 import { BusyNotInvokedError } from './engine-state.js';
 import type { VoiceReadState, VoiceJson } from '../contracts.js';
 import type { PreparationRoute, ToolRoute, VoiceAuthorityBinding, VoiceGrantInput, VoiceToolEligibility } from '../authority.js';
@@ -121,6 +122,7 @@ export function createRealtimeAuthority(options: {
       return object as unknown as VoiceToolEligibility;
     },
     async context(scope: VoicePreparationScope, requestRef: string, context: string): Promise<void> {
+      hostContextItem(`grant-${requestRef}`, context);
       boundary(scope, 'scope');
       return submit<void>({ kind: 'ContextRequested', requestId: `context:${options.incarnation}:${++sequence}`, object: scope, requestRef, context });
     },

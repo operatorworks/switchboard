@@ -43,9 +43,9 @@ export type RealtimeEvent = EventIdentity & (EngineInput
   | { readonly kind: 'Hydrated'; readonly current: VoiceState }
   | { readonly kind: 'ProviderReceived'; readonly frame: RealtimeProviderEvent }
   | { readonly kind: 'CommandRequested'; readonly requestId: string; readonly command: 'attach' | 'capture' | 'commit-input' | 'cancel' | 'clear' | 'truncate' | 'finish' | 'close' | 'replace' | 'context' | 'grant' | 'tool' | 'reconcile' | 'complete' | 'function-output' | 'reconcile-function-output' | 'tick'; readonly input: VoiceJson }
-  | { readonly kind: 'GrantRequested'; readonly requestId: string; readonly object: object; readonly binding: { readonly journal: VoiceJournal; readonly fence: number }; readonly input: VoiceGrantInput }
-  | { readonly kind: 'ContextRequested'; readonly requestId: string; readonly object: object; readonly requestRef: string; readonly context: string }
-  | { readonly kind: 'ToolClaimRequested'; readonly requestId: string; readonly object: object; readonly binding: { readonly journal: VoiceJournal; readonly fence: number }; readonly call: VoiceCallFields; readonly arguments: VoiceDelegationFields }
+  | { readonly kind: 'GrantRequested'; readonly safetyGeneration?: number; readonly requestId: string; readonly object: object; readonly binding: { readonly journal: VoiceJournal; readonly fence: number }; readonly input: VoiceGrantInput }
+  | { readonly kind: 'ContextRequested'; readonly safetyGeneration?: number; readonly requestId: string; readonly object: object; readonly requestRef: string; readonly context: string }
+  | { readonly kind: 'ToolClaimRequested'; readonly safetyGeneration?: number; readonly requestId: string; readonly object: object; readonly binding: { readonly journal: VoiceJournal; readonly fence: number }; readonly call: VoiceCallFields; readonly arguments: VoiceDelegationFields }
   | { readonly kind: 'PolicySettled'; readonly requestId: string; readonly itemId: string; readonly decision: 'accepted' | 'overflow' | 'duplicate' | 'failed' }
   | { readonly kind: 'Drained'; readonly bytes: number }
   | { readonly kind: 'JournalCommitted'; readonly requestId: string; readonly effectId: EffectId; readonly safetyGeneration: number; readonly current: VoiceState; readonly value: VoiceJson }

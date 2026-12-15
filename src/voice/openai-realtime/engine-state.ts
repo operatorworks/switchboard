@@ -43,7 +43,7 @@ export type EngineInput =
   | { readonly kind: 'PreparationFinished'; readonly requestId: string; readonly scope: object | null; readonly success: boolean }
   | { readonly kind: 'ToolFinished'; readonly requestId: string; readonly callId: string; readonly failed: boolean }
   | { readonly kind: 'CommitAdmissionRequested'; readonly effectId: string; readonly generation: number; readonly current: VoiceReadState; readonly recovery: boolean }
-  | { readonly kind: 'ContextWriteRequested'; readonly requestId: string; readonly scope: object; readonly requestRef: string; readonly context: string }
+  | { readonly kind: 'ContextWriteRequested'; readonly requestId: string; readonly scope: object; readonly requestRef: string; readonly context: string; readonly safetyGeneration: number }
   | { readonly kind: 'AdapterRequested'; readonly requestId: string; readonly action: AdapterRequest; readonly safetyGeneration?: number; readonly expectedRevision?: number }
   | { readonly kind: 'AdapterSettled'; readonly requestId: string; readonly value?: VoiceJson; readonly error?: string }
   | { readonly kind: 'AdapterWork'; readonly requestId: string; readonly work: AdapterWork }

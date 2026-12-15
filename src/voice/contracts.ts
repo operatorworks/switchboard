@@ -1,3 +1,8 @@
+/** Revocable capture admission; queued adapters enter each physical PCM write under the host fence. */
+export interface VoiceCaptureAdmission {
+  (current?: VoiceReadState): boolean;
+  enter?(write: () => void | Promise<void>): Promise<void>;
+}
 export type { VoiceToolEligibility } from './authority.js';
 import type { HostTimestamp, VoiceHostClock } from './clock.js';
 /** Provider-independent, host-owned live voice contracts. No credentials belong in these values. */
@@ -23,7 +28,7 @@ export interface VoiceProviderConnection {
   attach(): Promise<void>;
   /** Queued adapters recheck admission at each physical PCM write. Supply the
    * fenced current state when available; calls without it still check revocation. */
-  capture(pcm: Uint8Array, admission?: (current?: VoiceReadState) => boolean): Promise<void>;
+  capture(pcm: Uint8Array, admission?: VoiceCaptureAdmission): Promise<void>;
   commitInput(): Promise<void>;
   cancel(): Promise<void>;
   clear(interruptionId: string): Promise<VoiceInterruptPlan | void>;

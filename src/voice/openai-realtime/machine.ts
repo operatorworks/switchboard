@@ -41,10 +41,10 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
       if (!allowed) return { state, effects: [{ kind: 'Reject', requestId: event.requestId, reason: 'Live voice authority expired or refused.' }] };
       if (state.pending) {
         if (state.backlog.length >= 32) return { state, effects: [{ kind: 'Reject', requestId: event.requestId, reason: 'Voice authority request queue full.' }] };
-        state = { ...state, backlog: [...state.backlog, event] }; return result();
+        state = { ...state, backlog: [...state.backlog, { ...event, safetyGeneration: event.safetyGeneration ?? state.safetyGeneration }] }; return result();
       }
       const effectId = event.requestId as EffectId;
-      state = { ...state, pending: { effectId, safetyGeneration: state.safetyGeneration, event } };
+      state = { ...state, pending: { effectId, safetyGeneration: state.safetyGeneration, event: { ...event, safetyGeneration: event.safetyGeneration ?? state.safetyGeneration } } };
       return { state, effects: [{ kind: 'Persist', authority: entry!, effectId, safetyGeneration: state.safetyGeneration, event }] };
     }
     case 'JournalCommitted': case 'JournalFailed': {
@@ -60,7 +60,7 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
         ? { kind: 'Resolve', requestId: event.requestId, value: event.value }
         : { kind: 'Reject', requestId: event.requestId, reason: event.reason, error: event.error }];
       if (context) {
-        const reduced = reduceRealtime(state, { ...context, kind: 'ContextWriteRequested', scope: context.object, time: event.time });
+        const reduced = reduceRealtime(state, { ...context, kind: 'ContextWriteRequested', scope: context.object, safetyGeneration: context.safetyGeneration ?? state.safetyGeneration, time: event.time });
         state = reduced.state; effects.push(...reduced.effects);
       }
       if (event.kind === 'JournalFailed' && fault) effects.push({ kind: 'AuthorityFault', reason: event.reason === 'lease-lost' ? 'lease-lost' : 'storage' });

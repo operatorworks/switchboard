@@ -109,8 +109,8 @@ export function reduceVoiceGrantContext(s: VoiceState, input: VoiceGrantContextI
   const prior = s.operations[id];
   if (prior) {
     if (prior.payload !== payload) throw new VoiceAdmissionError('Provider operation changed.');
-    return { state: s, events: [], value: false };
+    if (prior.status !== 'rejected' || prior.effect !== 'none') return { state: s, events: [], value: false };
   }
-  s.operations[id] = { id, payload, status: 'intent', effect: 'unknown', delivery: 'unknown', result: { effectId: input.effectId } }; s.version++;
+  s.operations[id] = { id, payload, providerEventId: input.effectId, status: 'intent', effect: 'unknown', delivery: 'unknown', result: { effectId: input.effectId } }; s.version++;
   return { state: s, events: [{ kind: 'voice.operation', data: { id, status: 'intent' } }], value: true };
 }

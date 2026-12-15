@@ -83,7 +83,7 @@ export const key = s => JSON.stringify(s);
 // A separate bounded recovery chart keeps response identity and cancel intent
 // independent of phase, without multiplying renderer/ACK state dimensions.
 export const recoveryInitial = () => ({ phase: 'idle', owner: null, turns: 0, created: false, cancel: false, deadline: false, overflow: null });
-export const recoveryActions = ['input', 'created', 'cancel', 'expire', 'active-proof', 'settled-proof', 'queue-overflow', 'apply-overflow', 'terminal', 'stray-error', 'audio'];
+export const recoveryActions = ['input', 'created', 'cancel', 'expire', 'active-proof', 'settled-proof', 'queue-overflow', 'apply-overflow', 'terminal', 'stray-error', 'audio', 'not-created-proof', 'conflicting-active-proof'];
 export function recoveryStep(s, action, mutation = '') {
   const n = { ...s }; const effects = [];
   const settled = () => { n.phase = 'idle'; n.owner = null; n.created = false; n.cancel = false; n.deadline = false; };
@@ -98,6 +98,8 @@ export function recoveryStep(s, action, mutation = '') {
     case 'active-proof':
       if (s.phase !== 'unknown') return null;
       n.created = true; n.phase = s.cancel ? 'cancelling' : 'active'; n.deadline = s.cancel || mutation === 'active-deadline'; break;
+    case 'not-created-proof': if (s.owner === null || s.created && mutation !== 'contradictory-proof') return null; settled(); break;
+    case 'conflicting-active-proof': if (!s.created || mutation !== 'contradictory-proof') return null; n.owner = 1 - s.owner; break;
     case 'settled-proof': if (s.phase !== 'unknown') return null; settled(); break;
     case 'queue-overflow': if (s.phase !== 'active' || s.overflow !== null) return null; n.overflow = s.owner; break;
     case 'apply-overflow':
@@ -112,10 +114,86 @@ export function recoveryStep(s, action, mutation = '') {
   return { state: n, effects };
 }
 export function recoveryInvariant(before, action, { state: s, effects }) {
+  if (before.created && ['not-created-proof', 'conflicting-active-proof'].includes(action)) assert.equal(s.owner, before.owner, 'observed identity is immutable');
   assert(s.phase !== 'unknown' || s.owner !== null, 'unknown needs response identity');
   assert(s.phase !== 'active' || !s.deadline, 'active response has no create deadline');
   if (action === 'apply-overflow' && before.overflow !== before.owner) assert.equal(s.phase, before.phase, 'overflow owner');
   if (action === 'stray-error') assert.equal(s.phase, before.phase, 'cancel error owner');
   if (action === 'expire') assert.equal(s.cancel, before.cancel, 'durable cancel intent');
   if (effects.includes('audio')) assert(!before.cancel && before.owner !== null, 'cancel suppresses media');
+}
+
+// Independent admission charts separate ingress authority, committed facts and
+// physical effects. Small families avoid coupling every renderer state to every
+// policy or storage outcome.
+export const admissionFamilies = ['safety', 'capture', 'policy', 'interrupt', 'receipt'];
+export function admissionInitial(family) {
+  if (family === 'safety') return { family, generation: 0, queued: false, origin: 0, credit: false };
+  if (family === 'capture') return { family, owner: true, listening: true, queued: false, directPlan: false };
+  if (family === 'policy') return { family, pending: false, deleting: false, asr: false };
+  if (family === 'interrupt') return { family, hydrated: false, replay: true, pending: false, evidence: false };
+  return { family, valid: true, status: 'none' };
+}
+export const admissionActions = ['queue', 'cancel', 'audio', 'context', 'stop', 'takeover', 'playback', 'pcm', 'plan', 'finish',
+  'commit', 'accept', 'reject', 'delete', 'promote', 'complete', 'hydrate', 'clear-replay', 'receipt', 'invalid', 'intent', 'refuse', 'retry', 'error', 'settle', 'replay'];
+export function admissionStep(s, action, mutation = '') {
+  const n = { ...s }, effects = [];
+  if (s.family === 'safety') {
+    if (action === 'queue' && !s.queued) { n.queued = true; n.origin = s.generation; }
+    if (action === 'cancel' && !s.generation) { n.generation = 1; n.credit = mutation === 'retained-credit' && s.credit; effects.push('stop'); }
+    if (action === 'audio' && s.queued && (s.origin === s.generation || mutation === 'restamped-media')) { n.credit = true; effects.push('audio'); }
+    if (action === 'context' && s.queued && (s.origin === s.generation || mutation === 'restamped-context')) effects.push('context');
+    if (action === 'stop') { n.credit = mutation === 'retained-credit' && s.credit; effects.push('stop'); }
+  }
+  if (s.family === 'capture') {
+    if (action === 'queue') n.queued = true;
+    if (action === 'takeover') n.owner = false;
+    if (action === 'playback') n.listening = false;
+    if (action === 'plan') n.directPlan = true;
+    if (action === 'pcm' && s.queued && (s.owner && s.listening || mutation === 'capture-unfenced')) effects.push('pcm');
+    if (action === 'finish' && s.directPlan && (s.owner || mutation === 'plan-unfenced')) effects.push('truncate', 'retire');
+  }
+  if (s.family === 'policy') {
+    if (action === 'commit' && !s.pending && !s.deleting) { n.pending = true; n.asr = true; }
+    if (action === 'accept' && s.pending) { n.pending = false; n.asr = false; }
+    if (action === 'reject' && s.pending) { n.pending = false; n.deleting = true; n.asr = mutation === 'asr-retained'; }
+    if (action === 'delete' && s.deleting) { n.deleting = false; n.asr = mutation === 'asr-retained' && s.asr; }
+    if (['promote', 'complete'].includes(action) && ((!s.pending || mutation === 'policy-window') && !s.deleting)) effects.push('create');
+  }
+  if (s.family === 'interrupt') {
+    if (action === 'hydrate') n.hydrated = true;
+    if (action === 'clear-replay' && !s.hydrated && mutation === 'unhydrated-replay') { n.pending = true; effects.push('stop'); }
+    if (action === 'plan') { n.pending = true; n.replay = false; }
+    if (action === 'receipt') n.evidence = true;
+    if (action === 'finish' && s.pending && (s.evidence || mutation === 'false-finish')) { n.pending = false; effects.push('finish'); }
+  }
+  if (s.family === 'receipt') {
+    if (action === 'invalid' && s.status === 'none') n.valid = false;
+    if (action === 'intent' && s.status === 'none' && (s.valid || mutation === 'invalid-intent')) n.status = 'intent';
+    if (action === 'refuse' && s.status === 'intent') n.status = 'refused';
+    if (action === 'retry' && s.status === 'refused') { n.status = 'intent'; effects.push('write'); }
+    if (action === 'error' && s.status === 'intent') n.status = 'unknown';
+    if (action === 'settle' && (s.status === 'intent' || mutation === 'error-overwrite' && s.status === 'unknown')) n.status = 'complete';
+    if (action === 'replay' && (s.status === 'complete' || mutation === 'unknown-success' && s.status === 'unknown')) effects.push('success');
+  }
+  return key(s) === key(n) && !effects.length ? null : { state: n, effects };
+}
+export function admissionInvariant(s, action, { state: n, effects }) {
+  if (s.family === 'safety') {
+    if (effects.some(e => ['audio', 'context'].includes(e))) assert.equal(s.origin, s.generation, 'ingress authority survives retry');
+    if (effects.includes('stop')) assert(!n.credit, 'discard releases renderer credit');
+  }
+  if (effects.includes('pcm')) assert(s.owner && s.listening, 'physical capture authority');
+  if (effects.includes('truncate')) assert(s.owner, 'plan cannot bypass ownership');
+  if (effects.includes('create')) assert(!s.pending && !s.deleting, 'policy and deletion precede creation');
+  if (s.family === 'policy' && ['reject', 'delete'].includes(action)) assert(!n.asr, 'rejected transcription retired');
+  if (s.family === 'interrupt') {
+    if (s.replay && action === 'clear-replay') assert(!effects.includes('stop') && !n.pending, 'replay hydration');
+    if (effects.includes('finish')) assert(s.evidence, 'finish requires evidence');
+  }
+  if (s.family === 'receipt') {
+    assert(n.valid || n.status === 'none', 'invalid input creates no intent');
+    if (s.status === 'unknown') assert.notEqual(n.status, 'complete', 'provider error survives settlement');
+    if (effects.includes('success')) assert.equal(s.status, 'complete', 'success needs positive evidence');
+  }
 }

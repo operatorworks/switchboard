@@ -81,8 +81,11 @@ test('policy callbacks admit turns in provider commit order', async () => {
   const s = new RealtimeScheduler(1); const held = deferred(); const f = makeRealtimeFixture({ clock: s.clock, admitInput: item => item === 'a' ? held.promise : Promise.resolve('accepted') });
   const a = f.commit('a'); await s.checkpoint(); const b = f.commit('b'); const c = f.commit('c'); await s.checkpoint();
   assert.equal(f.sent.filter(x => x.type === 'response.create').length, 0); held.release('accepted'); await Promise.all([a, b, c]);
+  assert.equal(f.sent.filter(x => x.type === 'response.create').length, 0);
+  assert.equal(f.sent.find(x => x.type === 'conversation.item.delete').item_id, 'c');
+  await f.r.receive({ type: 'conversation.item.deleted', item_id: 'c' });
   assert.equal(f.sent.find(x => x.type === 'response.create').response.metadata.input_ref, 'a');
-  assert.equal(f.sent.find(x => x.type === 'conversation.item.delete').item_id, 'c'); await f.r.connection.close();
+  assert(Object.hasOwn((await f.store.journal.read()).acceptedTurns, 'b')); await f.r.connection.close();
 });
 
 test('overflow terminal clears reconciliation and preserves the next input', async () => {

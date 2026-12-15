@@ -3007,5 +3007,277 @@ export const regressionMap = [
         "test": "Deepgram queued PCM and buffered tails honor capture revocation"
       }
     ]
+  },
+  {
+    "source": "redesign-c3#opus1-0",
+    "id": "C3-cancel-media",
+    "observation": "Confirmed regression: cancel ingress suppresses audio already queued for persistence.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "cancel ingress suppresses audio already queued for persistence"
+      },
+      {
+        "file": "tests/voice/realtime-interleavings.test.mjs",
+        "test": "seeded cancel and policy schedules preserve ingress fences and input priority"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#opus2-0",
+    "id": "C3-renderer-credit",
+    "observation": "Confirmed regression: renderer stop releases discarded audio credit for the next response.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "renderer stop releases discarded audio credit for the next response"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-0",
+    "id": "C3-capture-entry",
+    "observation": "Confirmed regression: Deepgram physical chunks and finalization tails recheck session ownership and playback.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "Deepgram physical chunks and finalization tails recheck session ownership and playback"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-1",
+    "id": "C3-direct-plan",
+    "observation": "Confirmed regression: direct providers returning plans remain fenced and retire playback.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "direct providers returning plans remain fenced and retire playback"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-2",
+    "id": "C3-clear-hydration",
+    "observation": "Confirmed regression: completed clear replay as first request leaves the restarted adapter usable.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "completed clear replay as first request leaves the restarted adapter usable"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-3",
+    "id": "C3-finish-evidence",
+    "observation": "Confirmed regression: finish refuses unknown and unfinished superseded interruption IDs.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "finish refuses unknown and unfinished superseded interruption IDs"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-4",
+    "id": "C3-input-policy",
+    "observation": "Confirmed regression: pending input policy blocks promotion completion and rejected-input exposure.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "pending input policy blocks promotion completion and rejected-input exposure"
+      },
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "pending input policy holds tool followup and quiet boundary completion"
+      },
+      {
+        "file": "tests/voice/realtime-interleavings.test.mjs",
+        "test": "seeded cancel and policy schedules preserve ingress fences and input priority"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-5",
+    "id": "C3-reconcile-identity",
+    "observation": "Confirmed regression: reconciliation cannot contradict an observed response identity.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "reconciliation cannot contradict an observed response identity"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "recovery statechart preserves response identity cancel intent and deadline ownership"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-6",
+    "id": "C3-context-validation",
+    "observation": "Confirmed regression: invalid grant context leaves no intent and permits corrected retry.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "invalid grant context leaves no intent and permits corrected retry"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#sol-7",
+    "id": "C3-asr-retirement",
+    "observation": "Confirmed regression: rejected input deletion releases early transcription capacity.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "rejected input deletion releases early transcription capacity"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#agy-0",
+    "id": "C3-input-policy",
+    "observation": "Confirmed regression: pending input policy blocks promotion completion and rejected-input exposure.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "pending input policy blocks promotion completion and rejected-input exposure"
+      },
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "speech stopped identity preserves the next utterance barrier on old commit replay"
+      },
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "pending input policy holds tool followup and quiet boundary completion"
+      },
+      {
+        "file": "tests/voice/realtime-interleavings.test.mjs",
+        "test": "seeded cancel and policy schedules preserve ingress fences and input priority"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#agy-1",
+    "id": "C3-context-cancel",
+    "observation": "Confirmed regression: cancel ingress fences pending private context before physical invocation.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "cancel ingress fences pending private context before physical invocation"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#agy-2",
+    "id": "C3-clear-hydration",
+    "observation": "Confirmed regression: completed clear replay as first request leaves the restarted adapter usable.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "completed clear replay as first request leaves the restarted adapter usable"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#agy-3",
+    "id": "C3-context-retry",
+    "observation": "Confirmed regression: refused scoped context retries physically instead of reporting empty success.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "refused scoped context retries physically instead of reporting empty success"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#agy-4",
+    "id": "C3-completion-evidence",
+    "observation": "Confirmed regression: completion correlated failure survives writer settlement and retry cannot claim success.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "completion correlated failure survives writer settlement and retry cannot claim success"
+      },
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "completion retry with invoked unknown context reports false"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c3#agy-5",
+    "id": "C3-capture-entry",
+    "observation": "Confirmed regression: Deepgram physical chunks and finalization tails recheck session ownership and playback.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c3-regressions.test.mjs",
+        "test": "Deepgram physical chunks and finalization tails recheck session ownership and playback"
+      },
+      {
+        "file": "tests/voice/realtime-model.test.mjs",
+        "test": "admission statecharts fence physical effects and require positive completion evidence"
+      }
+    ]
   }
 ];

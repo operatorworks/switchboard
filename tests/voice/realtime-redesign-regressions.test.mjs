@@ -118,20 +118,23 @@ test('public interruption retires drained and playing turns once and admits the 
 
 test('traceability inventory has every round-4, triage, refinement and original-root source exactly once', async () => {
   const { regressionMap } = await import('./fixtures/realtime-regression-map.mjs');
-  assert.equal(regressionMap.length, 236); assert.equal(new Set(regressionMap.map(row => row.source)).size, 236);
-  for (const [prefix, count] of [['round4-', 13], ['TRIAGE.md#', 22], ['TRIAGE2.md#', 8], ['TRIAGE3.md#', 9], ['prior-roots.json#', 109], ['refinement#', 13], ['redesign-c1#', 39], ['redesign-c2#', 23]]) {
+  assert.equal(regressionMap.length, 252); assert.equal(new Set(regressionMap.map(row => row.source)).size, 252);
+  for (const [prefix, count] of [['round4-', 13], ['TRIAGE.md#', 22], ['TRIAGE2.md#', 8], ['TRIAGE3.md#', 9], ['prior-roots.json#', 109], ['refinement#', 13], ['redesign-c1#', 39], ['redesign-c2#', 23], ['redesign-c3#', 16]]) {
     assert.equal(regressionMap.filter(row => row.source.startsWith(prefix)).length, count, prefix);
   }
   const roots = ["ack-idempotency", "ack-predicates", "ack-reducer", "ack-rejection", "admission-fault-barrier", "ambiguous-tool-output", "asr-reordering", "attach-deadline", "attachment-conflict", "aura-coalescing", "aura-flush-settlement", "aura-groups", "aura-write-deadline", "blocked-epoch", "bound-sink-only", "browser-capture-epoch", "browser-generations", "call-disposition", "call-id-binding", "capture-bounds", "capture-entry-stamp", "capture-receipt-gate", "capture-source", "capture-window-overlap", "closed-tick", "completion-origin", "control-version", "delete-promotion", "durable-tool-eligibility", "echo-fixture", "effect-observation-order", "empty-pi-text", "empty-queues", "envelope-budget", "explicit-aura-epoch", "failed-reconcile", "fenced-write-entry", "function-output-continuation", "generation-registers-rejected", "grant-response-ref", "grant-turn-binding", "input-priority", "inspection-eligibility", "interrupt-barrier", "interrupt-cutoff", "interrupt-retirement", "issued-progress", "lane-constructor", "last-quantum-echo", "late-drain-certainty", "latest-cutoff", "listening-state", "loss-close-failure", "loss-epoch", "native-outcomes", "nova-cap-tail", "nova-finalize-timeout", "nova-range", "observation-preservation", "operation-namespaces", "overflow-delete", "parser-blocks", "parser-fence-length", "parser-line-boundary", "pi-abort-finalization", "pi-emission-path", "pi-failure-boundary", "pi-malformed-stream", "pi-text-bound", "policy-defaults", "provider-cleanup", "provider-event-bound", "public-test-imports", "realtime-admission", "realtime-epoch-replacement", "reconnect-grace", "recovered-audio-fence", "recovery-policy", "renderer-oracle", "renderer-rate", "replay-privacy", "required-budgets", "response-ack-deadline", "response-receipts", "response-recovery", "retired-acks", "retired-reservations", "revision-restart-rejected", "semantic-receipts", "settlement-notification", "short-burst-ack", "single-interrupt", "snapshot-peer-doc", "speech-clear-race", "store-failure-owner", "stt-finalize-race", "stt-resume", "stt-write-unknown", "stt-writer", "tool-expiry", "tool-followup", "truncate-current-only", "tts-setup-independent", "typed-ledger", "voice-matrix", "voice-single-terminal", "waiting-asr", "webrtc-mute", "webrtc-output-owner"];
   const expected = [...roots.map(root => `prior-roots.json#${root}`), ...['refinement#'].flatMap(prefix => regressionMap.filter(r => r.source.startsWith(prefix)).map(r => r.source))];
   for (const [file, count] of [['round4-opus.json', 1], ['round4-sol.json', 7], ['round4-agy.json', 5]]) for (let i = 0; i < count; i++) expected.push(`${file}#${i}`);
   for (const [file, count] of [['TRIAGE.md', 22], ['TRIAGE2.md', 8], ['TRIAGE3.md', 9]]) for (let i = 1; i <= count; i++) expected.push(`${file}#${i}`);
-  assert.deepEqual(regressionMap.filter(row => !row.source.startsWith('redesign-c1#') && !row.source.startsWith('redesign-c2#')).map(row => row.source).sort(), expected.sort());
+  assert.deepEqual(regressionMap.filter(row => !row.source.startsWith('redesign-c1#') && !row.source.startsWith('redesign-c2#') && !row.source.startsWith('redesign-c3#')).map(row => row.source).sort(), expected.sort());
   const c1 = ["agy-0", "agy-1", "agy-10", "agy-11", "agy-12", "agy-13", "agy-2", "agy-3", "agy-4", "agy-5", "agy-6", "agy-7", "agy-8", "agy-9", "agy1-0", "agy1-1", "agy1-10", "agy1-11", "agy1-12", "agy1-13", "agy1-2", "agy1-3", "agy1-4", "agy1-5", "agy1-6", "agy1-7", "agy1-8", "agy1-9", "opus-0", "sol-0", "sol-1", "sol-2", "sol-3", "sol-4", "sol-5", "sol-6", "sol-7", "sol-8", "sol-9"];
   assert.deepEqual(regressionMap.filter(row => row.source.startsWith('redesign-c1#')).map(row => row.source.slice(12)).sort(), c1);
   const c2 = ['opus1-0', 'opus1-1', 'opus2-0', ...Array.from({ length: 11 }, (_, i) => `sol-${i}`), ...Array.from({ length: 9 }, (_, i) => `agy-${i}`)];
   assert.deepEqual(regressionMap.filter(row => row.source.startsWith('redesign-c2#')).map(row => row.source.slice(12)).sort(), c2.sort());
   for (const row of regressionMap) { assert(row.cases.length > 0); assert(!row.cases.some(c => /^(?:GAP|SKIP)$/.test(c.test))); }
+  const c3 = ['opus1-0', 'opus2-0', ...Array.from({ length: 8 }, (_, i) => `sol-${i}`), ...Array.from({ length: 6 }, (_, i) => `agy-${i}`)];
+  assert.deepEqual(regressionMap.filter(row => row.source.startsWith('redesign-c3#')).map(row => row.source.slice(12)).sort(), c3.sort());
+
   // Checkout-only inventory compares the independently maintained source plan;
   // installed mode uses the complete copied manifest and executes the same bodies.
   const plan = new URL('../../.agents/plans/realtime-adapter-redesign/04-regression-verification.md', import.meta.url);
@@ -178,7 +181,7 @@ for (const mode of ['relay', 'sideband']) for (const failure of ['cancel', 'clea
     // Late receipt alone cannot resolve outstanding response/cancel uncertainty.
     await adapter.receive({ type: 'conversation.item.truncated', item_id: 'item', content_index: 0, audio_end_ms: 0 });
     const plan = await adapter.connection.clear('second'); assert.deepEqual(plan.retirementIds, ['g']);
-    await adapter.connection.finishInterrupt('first'); assert.equal((await f.store.journal.read()).generations.g.retiredAt, null);
+    await assert.rejects(adapter.connection.finishInterrupt('first'), /superseded/); assert.equal((await f.store.journal.read()).generations.g.retiredAt, null);
     await adapter.receive({ type: 'response.done', response: { id: 'r', status: 'cancelled' } });
     if (mode === 'sideband') await adapter.receive({ type: 'output_audio_buffer.cleared', response_id: 'r' });
     await adapter.connection.finishInterrupt('second'); const before = (await f.store.journal.read()).generations.g.retiredAt; assert.notEqual(before, null);

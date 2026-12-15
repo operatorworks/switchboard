@@ -101,7 +101,7 @@ for (const sideband of [false, true]) test(`model matches two-generation superse
   await take('clear0', () => f.r.connection.clear('first')); await take('plan');
   await take('clear1', () => f.r.connection.clear('second')); await take('plan');
   assert.equal(step(model, 'finish0'), null);
-  await f.r.connection.finishInterrupt('first'); assert.equal((await f.store.journal.read()).generations.g.retiredAt, null);
+  await assert.rejects(f.r.connection.finishInterrupt('first'), /superseded/); assert.equal((await f.store.journal.read()).generations.g.retiredAt, null);
   await take('cancelled', () => f.done('r1', 'cancelled'));
   if (sideband) {
     assert.equal(step(model, 'buffer-drained'), null, 'stopped cannot acknowledge pending clear');
@@ -166,5 +166,27 @@ function exploreRecovery(mutation = '') {
 }
 test('recovery statechart preserves response identity cancel intent and deadline ownership', t => {
   const result = exploreRecovery(); assert.equal(result.error, undefined); t.diagnostic(`recovery states=${result.states}`);
-  for (const mutation of ['unbound-overflow', 'unowned-error', 'cancel-intent-loss', 'active-deadline']) assert(exploreRecovery(mutation).error, mutation);
+  for (const mutation of ['unbound-overflow', 'unowned-error', 'cancel-intent-loss', 'active-deadline', 'contradictory-proof']) assert(exploreRecovery(mutation).error, mutation);
+});
+
+function exploreAdmission(family, mutation = '') {
+  const states = [recovery.admissionInitial(family)], seen = new Set(states.map(key)); let edges = 0;
+  for (let i = 0; i < states.length; i++) for (const action of recovery.admissionActions) {
+    const result = recovery.admissionStep(states[i], action, mutation); if (!result) continue;
+    edges++;
+    try { recovery.admissionInvariant(states[i], action, result); } catch (error) { return { error, action }; }
+    if (!seen.has(key(result.state))) { seen.add(key(result.state)); states.push(result.state); }
+    assert(states.length < 1000, 'bounded admission chart');
+  }
+  return { states: states.length, edges };
+}
+test('admission statecharts fence physical effects and require positive completion evidence', t => {
+  for (const family of recovery.admissionFamilies) {
+    const result = exploreAdmission(family); assert.equal(result.error, undefined); t.diagnostic(`${family} states=${result.states} edges=${result.edges}`);
+  }
+  for (const [family, mutations] of [
+    ['safety', ['restamped-media', 'restamped-context', 'retained-credit']],
+    ['capture', ['capture-unfenced', 'plan-unfenced']], ['policy', ['policy-window', 'asr-retained']],
+    ['interrupt', ['unhydrated-replay', 'false-finish']], ['receipt', ['invalid-intent', 'error-overwrite', 'unknown-success']],
+  ]) for (const mutation of mutations) assert(exploreAdmission(family, mutation).error, mutation);
 });

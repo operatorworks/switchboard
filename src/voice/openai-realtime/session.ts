@@ -2,7 +2,7 @@ import type { VoiceJson, VoiceJournal, VoiceProviderConnection, VoiceTransport, 
 import type { VoiceHostClock } from '../clock.js';
 import type { EligibleVoiceCall } from '../bridge.js';
 import type { RealtimeSettings } from './protocol.js';
-import { realtimeEvent } from './protocol.js';
+import { realtimeEvent, hostContextItem } from './protocol.js';
 import { boundedJson, identifier, integer } from '../validation.js';
 import { readInterruptPlan } from './state.js';
 import { createRealtimeRuntime } from './runtime.js';
@@ -56,7 +56,7 @@ export function createRealtimeConnection(options: RealtimeOptions) {
     },
     insertGrantContext(requestRef: string, context: string, scope: VoicePreparationScope): Promise<void> { identifier(requestRef); return runtime.context(scope, requestRef, context); },
     completeAtQuietBoundary(taskRef: string, revision: number, text: string, narrate: boolean): Promise<boolean> {
-      identifier(taskRef); integer(revision, 1); return request<boolean>({ kind: 'complete', input: { taskRef, revision, text, narrate } });
+      identifier(taskRef); integer(revision, 1); hostContextItem(`result-${taskRef}-${revision}`, text); return request<boolean>({ kind: 'complete', input: { taskRef, revision, text, narrate } });
     },
     reconcileResponse(proof: { ref: string; outcome: 'not-created' | 'active' | 'settled'; responseId?: string }): Promise<void> {
       identifier(proof.ref); if (!['not-created', 'active', 'settled'].includes(proof.outcome)) throw new TypeError('Invalid reconciliation outcome.'); if (proof.outcome === 'active') identifier(proof.responseId!); return request({ kind: 'reconcile', input: { ...proof } });

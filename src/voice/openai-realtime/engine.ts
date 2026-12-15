@@ -29,8 +29,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
   };
   const safety = () => {
     for (const media of state.engine.media) settle(media.requestId);
-    const retained = state.engine.media.reduce((sum, m) => sum + (m.published ? 0 : m.bytes), 0);
-    state = { ...state, safetyGeneration: state.safetyGeneration + 1, audioBytes: state.audioBytes - retained, engine: { ...state.engine, publisher: null, media: [] } }; effects.push({ kind: 'StopRenderer' });
+    state = { ...state, safetyGeneration: state.safetyGeneration + 1, audioBytes: 0, engine: { ...state.engine, publisher: null, media: [] } }; effects.push({ kind: 'StopRenderer' });
   };
   const fault = (reason: string) => {
     if (!state.closed) { safety(); effects.push({ kind: 'Gap', reason }, { kind: 'Cleanup' }); }
@@ -147,7 +146,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
     case 'ContextWriteRequested': {
       engine({ requests: { ...state.engine.requests, [event.requestId]: { timerToken: null, tolerant: false, count: 1, value: null, error: null, bytes: 0 } } });
       armRequest(event.requestId, Math.max(0, (state.capabilities.find(c => c.object === event.scope)?.expiresAt ?? event.time.elapsed) - event.time.elapsed));
-      work(event.requestId, { kind: 'Write', id: `context:${state.epoch}:${event.requestRef}`, positive: true, scope: event.scope, frame: hostContextItem(`grant-${event.requestRef}`, event.context) });
+      work(event.requestId, { kind: 'Write', id: `context:${state.epoch}:${event.requestRef}`, positive: true, scope: event.scope, frame: { ...hostContextItem(`grant-${event.requestRef}`, event.context) as object, event_id: event.requestId } }, event.safetyGeneration);
       settle(event.requestId); return finish();
     }
     case 'AdapterRequested': {
@@ -163,6 +162,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
         state = { ...state, retainedBytes: state.retainedBytes + bytes, retainedCount: state.retainedCount + (bytes ? 1 : 0) };
         armRequest(event.requestId);
       }
+      if (a.kind === 'clear' && !state.engine.snapshot && state.pending) { state = { ...state, backlog: [...state.backlog, event] }; return finish(); }
       if (a.kind === 'clear' && state.engine.snapshot) {
         const id = (a.input as { id: string }).id;
         // Confirmed replay is a lookup only; never fence a later generation.
@@ -191,7 +191,8 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       const action = a.kind === 'clear' && !('observedInvocation' in (a.input as object)) && state.phase.kind === 'interrupting' ? { ...a, input: { ...(a.input as object), invocationRef: state.phase.interruption.response?.response.ref ?? null, observedInvocation: state.phase.interruption.response?.invoked ?? false } } : a;
       if (state.pending) { state = { ...state, backlog: [...state.backlog, { ...event, action, safetyGeneration: event.safetyGeneration ?? state.safetyGeneration }] }; return finish(); }
       const effectId = `transaction:${event.sequence}` as EffectId;
-      const request = { ...event, action, safetyGeneration: state.safetyGeneration, ...(state.engine.snapshot ? { expectedRevision: state.engine.snapshot.revision } : {}) };
+      // Preserve ingress authority; Persist uses the current generation only for journal admission.
+      const request = { ...event, action, safetyGeneration: event.safetyGeneration ?? state.safetyGeneration, ...(state.engine.snapshot ? { expectedRevision: state.engine.snapshot.revision } : {}) };
       state = { ...state, pending: { effectId, safetyGeneration: state.safetyGeneration } }; engine({ transaction: request });
       armRequest(event.requestId);
       effects.push({ kind: 'Persist', authority: null, effectId, safetyGeneration: state.safetyGeneration, event: request }); return finish();
@@ -204,7 +205,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       effects.push({ kind: 'CancelRequestTimer', requestId: request.requestId });
       state = { ...state, pending: null }; engine({ transaction: null });
       if (event.kind === 'JournalFailed') {
-        if (event.reason === 'stale-admission' && timed) { state = { ...state, backlog: [{ ...request, safetyGeneration: state.safetyGeneration }, ...state.backlog] }; return finish(); }
+        if (event.reason === 'stale-admission' && timed) { state = { ...state, backlog: [request, ...state.backlog] }; return finish(); }
         if (event.reason === 'admission-refused' || event.reason === 'stale-admission') {
           if (request.action.kind === 'clear' && state.phase.kind === 'interrupting' && state.phase.interruption.id === (request.action.input as { id: string }).id) {
             const snapshot = state.engine.snapshot; const ref = snapshot?.response;
@@ -250,7 +251,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
           state = refused.state; effects.push(...refused.effects);
         }
       }
-      const same = event.safetyGeneration === state.safetyGeneration;
+      const same = request.safetyGeneration === state.safetyGeneration;
       const providerFrame = request.action.kind === 'provider' ? realtimeEvent((request.action.input as { frame: VoiceJson }).frame) : null;
       const terminalObserved = providerFrame?.type === 'response.done' && previous.engine.snapshot?.response?.responseId === providerFrame.response.id;
       const createObserved = providerFrame?.type === 'response.created' && previous.engine.snapshot?.response?.responseId === null && r.snapshot.response?.responseId === providerFrame.response.id;
@@ -272,7 +273,7 @@ export function reduceEngine(previous: RealtimeState, event: RealtimeEvent): Rea
       }
       for (const item of r.work) {
         if (!same && item.kind === 'Media') continue;
-        work(request.requestId, item, event.safetyGeneration);
+        work(request.requestId, item, request.safetyGeneration);
       }
       if (request.action.kind === 'policy') { engine({ policies: state.engine.policies.filter(p => p.requestId !== request.requestId) }); nextPolicy(); }
       settle(request.requestId, r.value === null ? undefined : r.value); return finish();

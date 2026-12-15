@@ -62,7 +62,7 @@ test('wrong cutoff, duplicate receipts and superseded finish cannot release a fr
   await f.store.journal.transact(1, state => { state.generations.next = { ...state.generations.g, id: 'next', providerItem: 'next-item' }; return { state, events: [], value: null }; });
   const second = await f.r.connection.clear('second'); assert.deepEqual(second.retirementIds, ['g', 'next']);
   assert.deepEqual(await f.r.connection.clear('first'), first);
-  await f.r.connection.finishInterrupt('first'); await f.done('r', 'cancelled');
+  await assert.rejects(f.r.connection.finishInterrupt('first'), /superseded/); await f.done('r', 'cancelled');
   await f.r.connection.truncate('item', 0, 10); await assert.rejects(f.r.connection.truncate('item', 0, 11), /changed/);
   let released = false; const finish = f.r.connection.finishInterrupt('second').then(() => { released = true; });
   await f.r.receive(truncated('item', 11)); await flush(); assert.equal(released, false);

@@ -299,3 +299,26 @@ regression inventory and both statecharts. The required full serialized test
 suite remains unrun because the designated remote runner was unreachable.
 This is an incomplete integration gate; the lead must run that suite and the
 full verification gate before treating these fixes as qualified for merge.
+
+## Final correctness round C3 (2026-12-15)
+
+All 16 findings reproduced against the reviewed source and merge into 13 fixed
+critical or high roots. C3 covers ingress generations through journal retries,
+renderer credit retirement, physical Deepgram fencing (including takeover and
+half-duplex playback), direct-provider plans, first-command replay hydration,
+finish evidence, policy/deletion promotion barriers, observed reconciliation
+identity, context validation/retry/cancellation, rejected transcription cleanup,
+and correlated completion errors and unknown-effect replay.
+
+The executable inventory binds every C3 source ID without GAP rows. The original
+64 seeds by 128 choices still pass; 16 additional schedules permute queued audio,
+cancel ingress, terminal events, ticks and tool receipts while input policy is
+pending. The renderer chart and its four mutation checks still pass. The recovery
+chart adds conflicting-proof checks; five small admission charts explore 42 states
+and 88 edges and detect 12 deliberately broken admission/evidence transitions.
+These remain offline software checks.
+
+C3 ran directly in the checkout: lint, all type checks, 404 voice tests, and the
+full serialized suite (1,249 tests) passed with no failures, cancellations or
+skips. This completes the serialized suite left unrun by the C2 report above.
+The full `npm run verify` gate remains assigned to the lead.

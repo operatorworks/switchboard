@@ -47,9 +47,10 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   const ack = (id: string, result: VoiceJson) => { const p = s.operations[id]; if (p) { p.status = 'accepted'; p.effect = 'complete'; p.delivery = 'delivered'; p.result = result; notices.push({ kind: 'voice.operation', data: { id, status: 'observed' } }); } };
   const enqueue = (ref: { ref: string; origin: 'input' | 'tool-result' | 'completion' }) => {
     const id = responseKey(epoch, ref.ref); if (s.operations[id]) return;
-    s.operations[id] = { ...op(id, ref), effect: 'none', result: { phase: 'queued', origin: ref.origin } }; l.waiting = ref;
+    s.operations[id] = { ...op(id, ref), effect: 'none', result: { phase: 'queued', origin: ref.origin } }; l.waiting ??= ref;
   };
   const queuedResponse = () => Object.values(s.operations).find(p => p.id.startsWith(`response:${epoch}:`) && p.effect === 'none' && p.status === 'intent' && (p.result as { phase?: string } | null)?.phase === 'queued');
+  const policyPending = () => Object.values(s.operations).some(p => p.id.startsWith(`input-policy:${epoch}:`) && p.effect === 'unknown');
   const createId = () => l.current ? (s.operations[responseKey(epoch, l.current.ref)]?.result as { createId?: string } | null)?.createId ?? null : null;
   const cancel = (id: string) => send(`cancel:${epoch}:${id}`, { id }, { type: 'response.cancel', response_id: id });
   const cancelling = () => { if (l.current) { l.cancelRequested = true; if (l.phase === 'unknown') return; l.phase = 'cancelling'; l.deadline = addProviderDuration(now, durationMs(2000)); setResponseStatus(s.operations[responseKey(epoch, l.current.ref)], 'cancelling'); } };
@@ -99,11 +100,15 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
       case 'capture': work.push({ kind: 'Write', id: null, positive: true, captureRef: x.ref, frame: { type: 'input_audio_buffer.append', audio: x.audio } }); break;
       case 'policy': {
         const item = x.item as string;
+        ack(`input-policy:${epoch}:${item}`, { item });
         if (Object.hasOwn(s.acceptedTurns, item)) break;
         const deletion = s.operations[`delete:${epoch}:${item}`];
         if (deletion && !(deletion.status === 'rejected' && deletion.effect === 'none')) break;
-        if (deletion || x.decision !== 'accepted' || l.waiting) {
+        // While policy blocks an idle lane, reserve its future active slot as well as one waiting slot.
+        const full = l.waiting && (l.phase !== 'idle' || Object.values(s.operations).filter(p => p.id.startsWith(`response:${epoch}:`) && p.status === 'intent' && p.effect === 'none').length >= 2);
+        if (deletion || x.decision !== 'accepted' || full) {
           if (Object.keys(l.deletions).length >= 16) throw new Error('Deletion barrier full; replace provider epoch.');
+          delete l.asr[item];
           l.deletions[item] = addProviderDuration(now, durationMs(2000));
           send(`delete:${epoch}:${item}`, { item }, { type: 'conversation.item.delete', item_id: item });
           notices.push({ kind: 'voice.input.rejected', data: { item, reason: 'overflow' } });
@@ -114,7 +119,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         request('promote'); break;
       }
       case 'promote': {
-        if (l.phase !== 'idle' || l.interrupting || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length) break;
+        if (l.phase !== 'idle' || l.interrupting || l.userSpeaking || l.inputPending || policyPending() || Object.keys(l.deletions).length) break;
         if (!l.waiting && queuedResponse()) l.waiting = JSON.parse(queuedResponse()!.payload) as ResponseRef;
         if (!l.waiting) { const pending = Object.values(s.operations).find(p => p.id.startsWith(`followup:${epoch}:`) && p.effect === 'none');
           if (pending) { pending.effect = 'complete'; enqueue(pending.result as unknown as ResponseRef); } }
@@ -189,7 +194,10 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         if (!l.interrupting || !l.plan?.targets.some(t => t.item === x.item && t.contentIndex === x.index)) throw new VoiceAdmissionError('Truncate is outside the confirmed interrupt plan.');
         send(`truncate:${epoch}:${x.item}:${x.index}`, { item: x.item, contentIndex: x.index, milliseconds: x.ms }, { type: 'conversation.item.truncate', item_id: x.item, content_index: x.index, audio_end_ms: x.ms }); break;
       case 'finish':
-        if (!l.interrupting || l.interruptionId !== x.id) break;
+        if (!l.interrupting || l.interruptionId !== x.id) {
+          if (!(s.operations[interruptKey(x.id)]?.result as unknown as InterruptEvidence | undefined)?.completed) throw new VoiceAdmissionError('Interrupt is unknown or superseded before completion.');
+          break;
+        }
         if (evidence()) evidence()!.finishRequested = true;
         // Unconsumed create authority is positive evidence of no provider effect.
         if (l.current && l.phase !== 'preparing' && !l.invoked && !l.responseId && l.phase !== 'unknown') {
@@ -216,6 +224,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
       case 'reconcile': {
         if (!['not-created', 'active', 'settled'].includes(x.outcome)) throw new VoiceAdmissionError('Invalid reconciliation outcome.');
         if (l.current?.ref !== x.ref || !['unknown', 'preparing', 'creating', 'cancelling'].includes(l.phase)) throw new VoiceAdmissionError('No matching unknown response.');
+        if (l.responseId && (x.outcome === 'not-created' || x.outcome === 'active' && x.responseId !== l.responseId)) throw new VoiceAdmissionError('Reconciliation conflicts with observed response identity.');
         const p = s.operations[responseKey(epoch, x.ref)]!;
         if (x.outcome === 'active') { l.responseId = x.responseId; l.phase = 'active'; l.deadline = null; p.status = 'accepted'; p.effect = 'complete'; p.result = { responseId: x.responseId, status: 'active', origin: l.current!.origin }; bindBuffer(x.responseId); if (l.interrupting || l.cancelRequested) { cancelling(); cancel(x.responseId); } }
         else { p.status = x.outcome === 'settled' ? 'accepted' : 'rejected'; p.effect = x.outcome === 'settled' ? 'complete' : 'none'; p.result = { responseId: l.responseId, status: x.outcome === 'settled' ? 'completed' : 'not-created', origin: l.current.origin }; l.cancelRequested = false; l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; }
@@ -223,12 +232,13 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
       }
       case 'complete':
         value = false;
-        if (l.phase !== 'idle' || l.interrupting || l.waiting || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length || s.connection !== 'ready' || !s.media) break;
+        if (l.phase !== 'idle' || l.interrupting || l.waiting || l.userSpeaking || l.inputPending || policyPending() || Object.keys(l.deletions).length || s.connection !== 'ready' || !s.media) break;
         send(`completion-context:${epoch}:${x.taskRef}:${x.revision}`, { text: x.text }, hostContextItem(`result-${x.taskRef}-${x.revision}`, x.text), true);
         if (work.some(w => w.kind === 'Write' && w.id === `completion-context:${epoch}:${x.taskRef}:${x.revision}`)) s.operations[`completion-context:${epoch}:${x.taskRef}:${x.revision}`]!.result = { narration: x.narrate ? `completion-${x.taskRef}-${x.revision}` : null };
-        value = true; break;
+        value = work.some(w => w.kind === 'Write') || s.operations[`completion-context:${epoch}:${x.taskRef}:${x.revision}`]?.effect === 'complete'; break;
       case 'write-completed': {
-        const p = s.operations[x.id]; if (!p || p.effect === 'complete' || p.status === 'rejected') break;
+        const p = s.operations[x.id]; if (!p || p.effect === 'complete') break;
+        if (p.status !== 'intent') { work.push({ kind: 'Fail', reason: 'Completion context requires reconciliation.' }); break; }
         const narration = (p.result as { narration?: string } | null)?.narration;
         ack(x.id, { sent: true });
         if (narration) { enqueue({ ref: narration, origin: 'completion' }); request('promote'); }
@@ -243,15 +253,15 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
       case 'provider': {
         const e = realtimeEvent(x.frame);
         switch (e.type) {
-          case 'input_audio_buffer.speech_started': case 'input_audio_buffer.speech_stopped': l.userSpeaking = e.type.endsWith('started'); if (l.userSpeaking) { l.inputPending = true; l.inputItem = e.item_id ?? null; l.inputDeadline = null; } else if (l.inputPending) l.inputDeadline = addProviderDuration(now, durationMs(2000)); break;
-          case 'input_audio_buffer.committed': if (l.inputItem === null || l.inputItem === e.item_id) { l.inputPending = false; l.inputItem = null; l.inputDeadline = null; } work.push({ kind: 'Policy', item: e.item_id }); break;
+          case 'input_audio_buffer.speech_started': case 'input_audio_buffer.speech_stopped': l.userSpeaking = e.type.endsWith('started'); if (l.userSpeaking) { l.inputPending = true; l.inputItem = e.item_id ?? null; l.inputDeadline = null; } else if (l.inputPending) { l.inputItem = e.item_id ?? l.inputItem; l.inputDeadline = addProviderDuration(now, durationMs(2000)); } break;
+          case 'input_audio_buffer.committed': if (l.inputItem === null || l.inputItem === e.item_id) { l.inputPending = false; l.inputItem = null; l.inputDeadline = null; } if (!s.operations[`input-policy:${epoch}:${e.item_id}`]) s.operations[`input-policy:${epoch}:${e.item_id}`] = op(`input-policy:${epoch}:${e.item_id}`, { item: e.item_id }); work.push({ kind: 'Policy', item: e.item_id }); break;
           case 'conversation.item.input_audio_transcription.completed': case 'conversation.item.input_audio_transcription.failed': {
             const item = e.item_id; const text = e.type === 'conversation.item.input_audio_transcription.completed' ? e.transcript : '[audio input: transcription failed]';
             if (s.operations[`delete:${epoch}:${item}`]) break;
             if (!Object.hasOwn(s.acceptedTurns, item)) { if (Object.keys(l.asr).length >= 16) throw new Error('Pending ASR full.'); l.asr[item] = text; }
             else { s.acceptedTurns[item] = text; notices.push({ kind: 'voice.transcript.revised', data: { item, text } }); } break;
           }
-          case 'conversation.item.deleted': delete l.deletions[e.item_id]; ack(`delete:${epoch}:${e.item_id}`, { item: e.item_id }); request('promote'); break;
+          case 'conversation.item.deleted': delete l.asr[e.item_id]; delete l.deletions[e.item_id]; ack(`delete:${epoch}:${e.item_id}`, { item: e.item_id }); request('promote'); break;
           case 'response.created': {
             const r = e.response;
             if (l.responseId === r.id) break;

@@ -115,7 +115,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
         captureStamp++; options.stopRenderer(); const plan = await (provider!.finishInterrupt ? provider!.clear(command.operationId) : effect(() => provider!.clear(command.operationId)));
         if (plan) {
           if (plan.interruptionId !== command.operationId || plan.providerEpoch !== (await journal.read()).providerEpoch) throw new VoiceAdmissionError('Mismatched interrupt plan.');
-          retirementIds = plan.retirementIds; providerRetired = true;
+          retirementIds = plan.retirementIds; providerRetired = !!provider!.finishInterrupt;
         }
         const targets = plan?.targets ?? admission.playback.map(g => ({ generationIds: [g.id], item: g.providerItem!, contentIndex: g.contentIndex }));
         if (provider!.capabilities.truncate.available) for (const target of targets) {
@@ -127,7 +127,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
           });
           const truncate = current.operations[`truncate:${plan?.providerEpoch}:${target.item}:${target.contentIndex}`];
           if (!truncate || truncate.status === 'rejected' && truncate.effect === 'none') {
-            if (plan) await provider!.truncate(target.item, target.contentIndex, truncate ? (JSON.parse(truncate.payload) as { milliseconds: number }).milliseconds : Math.min(...cutoffs));
+            if (provider!.finishInterrupt && plan) await provider!.truncate(target.item, target.contentIndex, truncate ? (JSON.parse(truncate.payload) as { milliseconds: number }).milliseconds : Math.min(...cutoffs));
             else await effect(() => provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs)));
           }
         }
@@ -166,7 +166,18 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       const work = captureTail.then(async () => {
         if (!await admission || clock.now() - capturedAt > budgets.captureMs || !eligible(await journal.read())) return false;
         const current = provider; if (!current) return false;
-        try { await withVoiceDeadline(journal.withFence(fence, () => { if (stamp !== captureStamp || blocked) throw new VoiceAdmissionError('Capture retired before write entry.'); return current.capture(pcm, state => stamp === captureStamp && !blocked && clock.now() - capturedAt <= budgets.captureMs && (!state || eligible(state))); }), 2000, clock.schedule); return true; }
+        const epoch = (await journal.read()).providerEpoch;
+        const fresh = () => stamp === captureStamp && !blocked && clock.now() - capturedAt <= budgets.captureMs;
+        const physicalAdmission: import('./contracts.js').VoiceCaptureAdmission = Object.assign(
+          (state?: import('./contracts.js').VoiceReadState) => fresh() && (!state || eligible(state) && state.providerEpoch === epoch),
+          { enter: (write: () => void | Promise<void>) => journal.withFence(fence, state => {
+            if (!fresh() || !eligible(state) || state.providerEpoch !== epoch) throw new VoiceAdmissionError('Capture retired before physical entry.');
+            return write();
+          }) });
+        try { await withVoiceDeadline(journal.withFence(fence, state => {
+          if (!physicalAdmission(state)) throw new VoiceAdmissionError('Capture retired before write entry.');
+          return current.capture(pcm, physicalAdmission);
+        }), 2000, clock.schedule); return true; }
         catch (error) { if (error instanceof VoiceAdmissionError) return false; blocked = true; options.stopRenderer(); throw error; }
       }).finally(() => { captureBytes -= pcm.length; captureCount--; });
       captureTail = work.catch(() => {}); return work;
