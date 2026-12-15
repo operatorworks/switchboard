@@ -1,0 +1,13 @@
+{
+  "00-overview.md": "224ae0126821294f707b534331e0d1b37916b9379e79b21501cee66a2382d93a",
+  "01-types-and-boundaries.md": "6dc5ff5668ad752cb075ee8c5ba8e4033c26919747a60e12af1db417c353b60a",
+  "02-routing-and-commands.md": "92e8b9f56b322d96416afd387a210a4afae6284d806cb10e06333405b70af213",
+  "03-state-limits-and-artifacts.md": "ac725e510232723d1216be1728da8287d71260ad7a5bb4b98c8c73c850808dfe",
+  "04-process-supervision.md": "f0ec6ca43fd7020c003861168f90371e562705bb70193168158da5d605cc9452",
+  "05-cli-shims-and-installation.md": "bcbc56ab0140a1e714ffc8339be156033c281c4f24279181ae2b9693c50525f5",
+  "06-test-parity.md": "4172ca370211ec80bd65e10e34c4b34410a1922df4d5e95e49075c927ff97e3e",
+  "07-release-and-distribution.md": "bab189c28a0fb5435fbf7c0c4108f20781e32016d064727731fe0de1ed68a49a",
+  "08-documentation-and-live-proof.md": "a62d1bda676faf77d00975e310c4d71dfcf3dbe492a2c48152e2dd9277923274",
+  "09-verification-and-review.md": "93933e2fb27918c98def1c5dc7141a93a13ac4c3a1665189563325e24ed5dd6c",
+  "10-execution-handoff.md": "f193ceb8d0cbb4871a96c30d31c3f599c3e76f1808af48e7b82777ae1036b082"
+}

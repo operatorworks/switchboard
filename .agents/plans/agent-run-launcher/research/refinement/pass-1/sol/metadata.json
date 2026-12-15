@@ -1,0 +1,29 @@
+{
+  "seat": "sol",
+  "requested_model": "gpt-6.2-sol",
+  "status": "complete",
+  "started_at": "2026-12-15T03:58:53.854267+00:00",
+  "prompt_sha256": "69f794e6c889144b4ed83ef5a1e7b56480ddad81cd9d4672036f6d6af6d33604",
+  "reported_model": null,
+  "command": [
+    "codex",
+    "exec",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--ephemeral",
+    "-c",
+    "forced_login_method=\"chatgpt\"",
+    "--model",
+    "gpt-6.2-sol",
+    "-c",
+    "model_reasoning_effort=\"high\"",
+    "--json",
+    "--output-last-message",
+    "<phase-output>/answer.md",
+    "-"
+  ],
+  "exit_code": 0,
+  "usage_models": [],
+  "duration_seconds": 298.67,
+  "raw_response_sha256": "a0b39808b18414739ba8363729733867ea4bd6b52650845d21e7ad83c302caa4",
+  "portable_redactions": true
+}

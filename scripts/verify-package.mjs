@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { verifyLauncher } from './verify-launcher.mjs';
 import { assertStandaloneWorklet } from './support/worklet.mjs';
 import { verifyTestkit, testkitInvalidCases } from './verify-testkit.mjs';
 import { verifyObservability } from './verify-observability.mjs';
@@ -36,6 +37,10 @@ try {
   assert.deepEqual(files, [
     'LICENSE',
     'README.md',
+    'bin/agent-run',
+    'docs/launcher.md',
+    'docs/release.md',
+    'docs/launcher-open-questions.md',
     ...buildFiles,
     'docs/architecture/boundaries.md',
     'docs/qualification/cursor-text-runtime.md',
@@ -72,10 +77,14 @@ try {
     './cursor': { types: './dist/cursor/index.d.ts', import: './dist/cursor/index.js' },
     './observability': { types: './dist/observability/index.d.ts', import: './dist/observability/index.js' },
     './baseline': { types: './dist/baseline/index.d.ts', import: './dist/baseline/index.js' },
+    './launcher': { types: './dist/launcher/index.d.ts', import: './dist/launcher/index.js' },
     './host/pi': { types: './dist/host/pi/index.d.ts', import: './dist/host/pi/index.js' },
     ...Object.fromEntries(['voice', 'voice/deepgram', 'voice/openai-realtime', 'voice/browser'].map(path => ['./'+path, { types: './dist/'+path+'/index.d.ts', import: './dist/'+path+'/index.js' }])),
     './voice/browser/worklet': { types: './dist/voice/browser/worklet.d.ts', import: './dist/voice/browser/worklet.js' },
   });
+  assert.deepEqual(installedManifest.bin, { 'agent-run': './bin/agent-run' });
+  assert.doesNotMatch(readFileSync(join(installed, 'dist/index.js'), 'utf8'), /launcher/);
+  assert.doesNotMatch(readFileSync(join(installed, 'dist/index.d.ts'), 'utf8'), /launcher/);
   assert.deepEqual(installedManifest.peerDependencies, { '@ag-ui/core': '1.0.4', '@earendil-works/pi-ai': '1.5.2', '@earendil-works/pi-coding-agent': '1.5.2', '@openai/codex-sdk': '0.169.0', '@anthropic-ai/claude-agent-sdk': '0.3.323', '@cursor/sdk': '1.4.2', '@opentelemetry/api': '1.9.0', zod: '4.6.7' });
   assert.deepEqual(installedManifest.peerDependenciesMeta, { '@ag-ui/core': { optional: true }, '@earendil-works/pi-ai': { optional: true }, '@earendil-works/pi-coding-agent': { optional: true }, '@openai/codex-sdk': { optional: true }, '@anthropic-ai/claude-agent-sdk': { optional: true }, '@cursor/sdk': { optional: true }, '@opentelemetry/api': { optional: true }, zod: { optional: true } });
   assert(!existsSync(join(consumer, 'node_modules/@anthropic-ai/claude-agent-sdk')));
@@ -228,6 +237,7 @@ for (const subpath of ${JSON.stringify([...buildFiles.flatMap((path) => [path, p
   writeFileSync(join(consumer, 'tsconfig.json'), JSON.stringify(consumerConfig));
   const compilerManifest = JSON.parse(readFileSync(join(root, 'node_modules/typescript/package.json'), 'utf8'));
   const compiler = join(root, 'node_modules/typescript', compilerManifest.bin.tsc);
+  verifyLauncher({root,installed,consumer,compiler});
   copyFileSync(join(root, 'tests/voice/types.test.ts'), join(consumer, 'voice-types.test.ts'));
   writeFileSync(join(consumer, 'voice-types.json'), JSON.stringify({ compilerOptions: { ...consumerConfig.compilerOptions, lib: ['ES2022', 'DOM'], types: [] }, files: ['voice-types.test.ts'] }));
   run(process.execPath, [compiler, '-p', 'voice-types.json'], consumer);

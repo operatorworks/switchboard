@@ -1,0 +1,28 @@
+{
+  "seat": "agy",
+  "requested_model": "gemini-4-neon-high",
+  "reported_model": null,
+  "status": "complete",
+  "exit_code": 0,
+  "prompt_sha256": "69f794e6c889144b4ed83ef5a1e7b56480ddad81cd9d4672036f6d6af6d33604",
+  "duration_seconds": 506.39,
+  "transport": "explicit user-authorized Neon substitute; model flag, identity unverified",
+  "command": [
+    "agy",
+    "--dangerously-skip-permissions",
+    "--model",
+    "gemini-4-neon-high",
+    "--effort",
+    "high",
+    "--add-dir",
+    "<checkout>",
+    "--add-dir",
+    "<spec>",
+    "--print-timeout",
+    "900s",
+    "-p",
+    "<packet pointer and recorded-PID safety instruction>"
+  ],
+  "raw_response_sha256": "23e374a1fc2023c03ddadd53bfb9f2555a764d8bdbf2ba0fba08cc2880f241ce",
+  "portable_redactions": true
+}

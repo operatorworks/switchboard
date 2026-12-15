@@ -1,6 +1,6 @@
 {
   "name": "@operatorworks/switchboard",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "TypeScript interfaces and adapters for native agent runtimes",
   "license": "MIT",
@@ -56,6 +56,10 @@
       "types": "./dist/host/pi/index.d.ts",
       "import": "./dist/host/pi/index.js"
     },
+    "./launcher": {
+      "types": "./dist/launcher/index.d.ts",
+      "import": "./dist/launcher/index.js"
+    },
     "./voice": {
       "types": "./dist/voice/index.d.ts",
       "import": "./dist/voice/index.js"
@@ -90,7 +94,11 @@
     "licenses/codex-APACHE-2.0.txt",
     "licenses/codex-NOTICE.txt",
     "THIRD_PARTY_NOTICES.md",
-    "docs/qualification/live-voice.md"
+    "docs/qualification/live-voice.md",
+    "bin",
+    "docs/launcher.md",
+    "docs/release.md",
+    "docs/launcher-open-questions.md"
   ],
   "engines": {
     "node": ">=24.22.3 <25"
@@ -98,10 +106,10 @@
   "packageManager": "npm@11.19.1",
   "scripts": {
     "clean": "node --input-type=module -e 'import { rmSync } from \"node:fs\"; rmSync(\"dist\", { recursive: true, force: true });'",
-    "build": "npm run clean && tsc -p tsconfig.json && npm run build:pi && npm run build:codex && npm run build:claude && npm run build:pi-host && npm run build:claude-host && npm run build:cursor && npm run build:browser",
+    "build": "npm run clean && tsc -p tsconfig.json && npm run build:pi && npm run build:codex && npm run build:claude && npm run build:pi-host && npm run build:claude-host && npm run build:cursor && npm run build:launcher && npm run build:browser",
     "lint": "oxlint --deny-warnings .",
     "check": "tsc -p tsconfig.json --noEmit && npm run check:pi && npm run check:codex && npm run check:claude && npm run check:pi-host && npm run check:claude-host && npm run check:cursor && npm run check:browser",
-    "test": "node --import ./tests/support/native-sdk-tripwire.mjs --test \"tests/**/*.test.mjs\"",
+    "test": "node --import ./tests/support/native-sdk-tripwire.mjs --test --test-concurrency=1 \"tests/**/*.test.mjs\"",
     "verify": "npm run lint && npm run check && npm test && npm run build && npm run verify:package && npm run test:codex-guarded && npm run verify:agui && npm run verify:compiler",
     "test:native-isolated": "node scripts/isolated-native-tests.mjs",
     "test:live-baseline": "node scripts/live-baseline.mjs",
@@ -124,6 +132,8 @@
     "verify:observability:lotel": "node scripts/verify-observability-lotel.mjs",
     "verify:observability:datadog": "node scripts/verify-observability-datadog.mjs",
     "qualify:codex-host-direct": "node scripts/qualify-codex-host-direct.mjs",
+    "build:launcher": "node scripts/build-launcher.mjs",
+    "test:launcher-live": "node scripts/launcher-live.mjs",
     "build:browser": "tsc -p tsconfig.browser.json",
     "check:browser": "tsc -p tsconfig.browser.json --noEmit",
     "test:live:voice": "node --test tests/live/voice.mjs"
@@ -144,7 +154,9 @@
     "@opentelemetry/sdk-trace-node": "2.12.0",
     "@types/node": "24.19.2",
     "ajv": "8.20.0",
+    "esbuild": "0.28.2",
     "oxlint": "1.93.0",
+    "smol-toml": "1.9.1",
     "typescript": "7.0.2",
     "ws": "8.23.0",
     "zod": "4.6.7"
@@ -184,5 +196,8 @@
     "zod": {
       "optional": true
     }
+  },
+  "bin": {
+    "agent-run": "./bin/agent-run"
   }
 }

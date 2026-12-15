@@ -4,6 +4,7 @@ Switchboard supplies reusable interfaces and native adapters for a Node host.
 The foundation supplies public adapter contracts, session envelope validation, bounded event streams, and package verification.
 Native adapters ship for the SDK text lanes. The Codex host adapter is the `./host/codex` entry and is built on the private app-server components below. It does not replace the `./codex` text adapter.
 The private core package has no mandatory runtime dependencies.
+The separate `./launcher` API and `agent-run` bin own standalone CLI task execution; they import no core, adapters or native SDKs. See [launcher](../launcher.md).
 The optional `./agui` integration requires the exact peer `@ag-ui/core@1.0.4`.
 The optional `./testkit` entry supplies controlled qualification scenarios without an AG-UI peer.
 
@@ -41,6 +42,7 @@ Native runtimes may maintain their own session files. Those files do not make Sw
 A local request ID does not establish exactly-once execution.
 Future adapters must expose uncertainty after ambiguous native acceptance so the host can reconcile from supported native evidence.
 The host must not blindly resubmit a message, approval, or continuation after losing its acknowledgement.
+Adapter host launcher ownership remains unchanged; the standalone launcher owns only its own CLI groups.
 Cancellation does not imply rollback. Removing an observer does not imply cancellation.
 
 Direct native authentication and proxy authentication are separate configuration paths.
@@ -67,6 +69,7 @@ The host-facing adapter contract is [host-adapter-contract.md](host-adapter-cont
 
 | Source area | Responsibility | Allowed direction |
 | --- | --- | --- |
+| `src/launcher/` | Separate `./launcher` API and `agent-run` CLI groups | Own modules and bundled assets/parser only; Node builtins external. No inbound root/core/adapter imports |
 | `src/core/` | Public runtime contracts, the host-facing adapter contract, native session references, and bounded event delivery | No native SDK, adapter, or AG-UI dependency |
 | `adapters/claude/src/` | Claude text adapter (`./claude` entry) | May import Claude SDK peers and `node:` builtins. Must not be imported by `src/`. Public declarations must stay SDK-free. Compiled separately by `adapters/claude/tsconfig.json` |
 | `adapters/codex/src/` | Codex text adapter (`./codex` entry) | May import the Codex SDK peer and `node:` builtins. Must not be imported by `src/`. Public declarations must stay SDK-free. Compiled separately by `adapters/codex/tsconfig.json` |

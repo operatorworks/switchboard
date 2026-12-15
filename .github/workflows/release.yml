@@ -1,0 +1,190 @@
+name: Launcher release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing package version with v prefix; build/install dry run only
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'launcher-dry-run' || 'release' }}
+  cancel-in-progress: false
+env:
+  MAKEFLAGS: -j4
+  CARGO_BUILD_JOBS: 4
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+  GOMAXPROCS: 4
+jobs:
+  validate:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+      - run: npm install --global npm@11.19.1
+      - name: Validate annotated candidate, main ancestry, version and live proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          git show-ref --verify refs/remotes/origin/main
+          RELEASES_JSON="$(gh release list --limit 1000 --json tagName,isDraft,isPrerelease)"
+          export RELEASES_JSON
+          node distribution/release-check.mjs
+  ci:
+    needs: validate
+    if: always() && !cancelled() && (needs.validate.result == 'success' || github.event_name == 'workflow_dispatch')
+    uses: ./.github/workflows/ci.yml
+  build:
+    if: always() && !cancelled() && needs.ci.result == 'success'
+    needs: ci
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+      - run: npm install --global npm@11.19.1
+      - name: Verify requested version and bundle candidate
+        env:
+          REQUESTED_VERSION: ${{ inputs.version || github.ref_name }}
+        run: |
+          node --input-type=module -e 'import p from "./package.json" with {type:"json"}; if(process.env.REQUESTED_VERSION!==`v${p.version}`)process.exit(1)'
+          npm ci
+          npm run build
+          node scripts/build-launcher.mjs --standalone
+          node release/agent-run.mjs --help
+          test "$(node release/agent-run.mjs --version)" = "agent-run $REQUESTED_VERSION"
+          npm run verify:package
+      - name: Bind rebuilt artifact to approved proof
+        if: github.event_name == 'push'
+        run: node --input-type=module -e 'import {validateProof} from "./distribution/release-check.mjs"; import p from "./package.json" with {type:"json"};validateProof(process.cwd(),{version:p.version,artifact:"release/agent-run.mjs"})'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: launcher-build
+          path: release/agent-run.mjs
+          if-no-files-found: error
+  package:
+    if: always() && !cancelled() && needs.build.result == 'success'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+      - run: npm install --global npm@11.19.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: launcher-build
+          path: release
+      - run: |
+          node distribution/manifest.mjs
+          cp distribution/install.sh release/install.sh
+          test "$(find release -type f | wc -l)" -eq 3
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-assets
+          path: release/*
+          if-no-files-found: error
+  publish:
+    needs: [validate, package]
+    if: github.event_name == 'push' && needs.validate.result == 'success' && needs.package.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-assets
+          path: release
+      - name: Attach complete asset set before making prerelease public
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --json isDraft > prior.json 2>/dev/null; then
+            test "$(jq -r .isDraft prior.json)" = true
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" --verify-tag --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "agent-run $TAG" release/agent-run.mjs release/agent-run-manifest.json release/install.sh
+          test "$(gh release view "$TAG" --json assets --jq '[.assets[].name] | sort | join(",")')" = 'agent-run-manifest.json,agent-run.mjs,install.sh'
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+  smoke:
+    needs: [package, publish]
+    if: always() && !cancelled() && needs.package.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.publish.result == 'success')
+    strategy:
+      max-parallel: 2
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+      - run: npm install --global npm@11.19.1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-assets
+          path: release
+      - name: Isolated pinned install and stub proof on both Linux architectures
+        env:
+          INSTALL_VERSION: ${{ inputs.version || github.ref_name }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$DRY_RUN" = true ]; then
+            mkdir -p "$RUNNER_TEMP/origin/download/$INSTALL_VERSION"
+            cp release/* "$RUNNER_TEMP/origin/download/$INSTALL_VERSION/"
+            export BASE_URL="file://$RUNNER_TEMP/origin"
+            node distribution/relocate-manifest.mjs "$RUNNER_TEMP/origin/download/$INSTALL_VERSION/agent-run-manifest.json"
+          fi
+          INSTALL_SCRIPT="$PWD/release/install.sh" node distribution/smoke.mjs
+  promote:
+    needs: [validate, publish, smoke]
+    if: github.event_name == 'push' && needs.validate.result == 'success' && needs.publish.result == 'success' && needs.smoke.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+      - run: npm install --global npm@11.19.1
+      - name: Recheck stable ordering and promote after smoke
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release list --limit 1000 --json tagName,isDraft,isPrerelease > releases.json
+          node --input-type=module -e 'import{readFileSync}from"node:fs";import{checkStableOrder}from"./distribution/release-check.mjs";checkStableOrder(JSON.parse(readFileSync("releases.json")),process.env.TAG)'
+          printf 'Previous stable release: ' >> "$GITHUB_STEP_SUMMARY"
+          gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F repo="${GITHUB_REPOSITORY#*/}" -f query='query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){latestRelease{tagName}}}' --jq '.data.repository.latestRelease.tagName // "(none)"' >> "$GITHUB_STEP_SUMMARY"
+          gh release edit "$TAG" --prerelease=false --latest=true
+          export HOME="$RUNNER_TEMP/promote-home" XDG_CONFIG_HOME="$RUNNER_TEMP/promote-config" XDG_DATA_HOME="$RUNNER_TEMP/promote-data" CODEX_HOME="$RUNNER_TEMP/promote-codex" INSTALL_DIR="$RUNNER_TEMP/promote-bin" AGENT_RUN_STATE_DIR="$RUNNER_TEMP/promote-state" AGENT_RUN_NODE="$(command -v node)"
+          mkdir -p "$HOME"
+          for attempt in 1 2 3; do
+            if sh distribution/install.sh && test "$("$INSTALL_DIR/agent-run" --version)" = "agent-run $TAG"; then exit 0; fi
+            sleep 10
+          done
+          echo 'Latest-route verification failed after promotion; owner approval is required for recovery. Previous stable is recorded in job metadata.' >&2
+          exit 1

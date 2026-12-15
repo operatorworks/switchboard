@@ -1,0 +1,126 @@
+# agent-run routing. One alias table, one place for model IDs.
+# A repo can override any key in <repo>/.agents/routing.toml (alias per alias, task per field).
+#
+# Hard rules (enforced by agent-run at load time):
+#   - Fable, Opus and Sonnet run only in claude; Sol and Astra only in codex; Neon only in agy.
+#   - No Grok CLI and no opencode in any chain.
+#   - There are no caps. A limit hit logs to limits.jsonl, sets a cooldown and fails over.
+
+[defaults]
+timeout = "60m"        # whole-run wall-clock budget, failovers included
+stall = "20m"          # no output, no CPU use in the process group and no git change for this long: kill and fail over
+heartbeat = "30s"      # STATUS.md refresh
+reset_guess = "1h"     # cooldown when a limit message has no parseable reset time
+test_timeout = 900     # seconds, at least 1; the test-timeout shim applies this to test commands (sets AGENT_RUN_TEST_TIMEOUT)
+claude_stream = true   # claude runs with --output-format stream-json --verbose so progress is visible; the final
+                       # answer is copied to last.md
+# prompt_footer = "..."  # appended to every prompt; the built-in default asks for timeout on tests
+
+[alias.fable]
+cli = "claude"
+model = "claude-fable-5-2"
+
+[alias.opus]
+cli = "claude"
+model = "opus"
+
+[alias.sonnet]
+cli = "claude"
+model = "sonnet"
+
+[alias.sol]
+cli = "codex"
+model = "gpt-6.2-sol"
+
+[alias.astra]
+cli = "codex"
+model = "gpt-6.2-astra"
+
+[alias.neon]
+cli = "agy"
+model = "gemini-4-neon-high"   # "neon" alone is rejected by agy; use the ID from 'agy models'
+
+# Task types. order = primary then fallbacks. rotate = the entries that take turns as primary
+# (round robin per task); the other entries stay fallbacks. A repo override can turn rotation off with rotate = [].
+# failover = false (optional, per task) makes the first candidate the only one. Unknown keys are an error, so a typo
+# in an override (for example [privacy] alow) cannot silently disable a rule.
+
+[task.research]
+order = ["astra", "fable", "neon"]
+timeout = "45m"
+effort = "high"
+skip_permissions = false          # applies to claude only (drops --dangerously-skip-permissions; --allowedTools restricts it); codex and agy always run unsandboxed
+
+[task.research.extra]
+astra = ["-c", "web_search=live"]
+fable = ["--allowedTools", "WebSearch,WebFetch,Read,Glob,Grep"]
+
+[task.cross-review]
+order = ["astra", "fable", "neon"]
+avoid_writer = true               # pass --writer <alias>; the writer's CLI is skipped
+timeout = "45m"
+effort = "high"
+skip_permissions = false
+
+[task.cross-review.extra]
+astra = ["-c", "web_search=live"]
+fable = ["--allowedTools", "WebSearch,WebFetch,Read,Glob,Grep"]
+
+[task.design]
+order = ["fable", "astra", "neon"]
+timeout = "45m"
+effort = "high"
+
+[task.implement]
+order = ["sol", "neon", "astra"]
+rotate = ["sol", "neon"]          # Codex and agy take turns; astra is only a fallback
+timeout = "90m"
+effort = "high"
+
+[task.fix]
+order = ["sol", "neon", "astra"]
+rotate = ["sol", "neon"]
+timeout = "60m"
+effort = "high"
+
+[task.test-gen]
+order = ["sonnet", "sol", "neon"]
+timeout = "30m"
+
+[task.bulk-audit]
+order = ["sol", "neon", "sonnet"]
+timeout = "60m"
+effort = "high"
+
+[task.write]
+order = ["neon", "fable", "astra"]
+rotate = ["neon", "fable"]
+timeout = "45m"
+
+# Review seats are planned by review-gauntlet. agent-run only resolves, scrubs, times out and logs.
+# A seat never falls back to another family: a same-family substitute degrades the panel.
+[task.review]
+seats = { opus = "opus", sol = "sol", agy = "neon" }
+timeout = "10m"
+stall = "10m"
+
+# Regexes (case-insensitive) for a limit message. They are searched in a failed run's stderr and in the
+# tail of its stdout, so a test log that merely prints "429" or "rate limit" is not a usage limit.
+# The claude one comes from a real message: "You've hit your weekly limit - resets Nov 16, 4pm (UTC)".
+# The codex and agy ones are best guesses; the first entries in limits.jsonl show the real wording.
+[limits]
+claude = 'hit your (?:\w+ )?limit|usage_limit|usage limit reached|5-hour limit reached'
+codex = 'usage limit|hit your (?:\w+ )?limit'
+agy = 'RESOURCE_EXHAUSTED|quota (?:exceeded|exhausted|reached)|usage limit|(?:weekly|five.hour) limit'
+
+# Commands that get a shim. godot and pytest are always wrapped in timeout; cargo, go, npm, yarn, pnpm and
+# bun only for test, nextest, bench, miri and "run test*". Names in wrap_all are wrapped for every call.
+[shims]
+commands = ["godot", "pytest", "cargo", "go", "npm", "yarn", "pnpm", "bun"]
+wrap_all = []
+
+# Per-repo privacy (put it in <repo>/.agents/routing.toml). Example for a repo that must never
+# send data to hosted models:
+#   [privacy]
+#   allow = ["none"]
+# Or allow only some aliases or CLIs:  allow = ["sol", "codex"]

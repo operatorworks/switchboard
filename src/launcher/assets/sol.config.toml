@@ -1,0 +1,2 @@
+# codex -p sol: layered on the caller config.toml
+model = "gpt-6.2-sol"
