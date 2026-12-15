@@ -1,0 +1,135 @@
+#!/bin/sh
+# Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.
+set -eu
+checkout=
+dry=0
+set_codex=0
+replace_source=
+while [ "$#" -gt 0 ]; do
+ case "$1" in
+  --from-checkout) [ "$#" -ge 2 ] || exit 2; checkout=$2; shift 2;;
+  --dry-run) dry=1; shift;;
+  --set-codex-default) set_codex=1; shift;;
+  --replace-source-link) [ "$#" -ge 2 ] || exit 2; replace_source=$2; shift 2;;
+  *) echo 'invalid installer option' >&2; exit 2;;
+ esac
+done
+if [ -n "$checkout" ]; then
+ root=$(cd "$checkout" && pwd -P)
+ [ -f "$root/dist/launcher/cli.js" ] && [ -f "$root/bin/agent-run" ] || { echo 'build checkout first' >&2; exit 1; }
+ export AGENT_RUN_ASSET_ROOT=$root/src/launcher/assets AGENT_RUN_OWNER_ROOT=$root AGENT_RUN_BIN_SOURCE=$root/bin/agent-run
+ set --
+ [ "$dry" = 0 ] || set -- "$@" --dry-run
+ [ "$set_codex" = 0 ] || set -- "$@" --set-codex-default
+ exec sh "$root/src/launcher/assets/local-install.sh" "$@"
+fi
+if [ "$dry" = 1 ]; then echo '[dry-run] would install verified release, routing, profiles and agy shim'; exit 0; fi
+fail() { echo "agent-run install: $1" >&2; exit 1; }
+base=${BASE_URL:-https://github.com/operatorworks/switchboard/releases}
+while [ "${base%/}" != "$base" ]; do base=${base%/}; done
+case "$base" in https://*) protocol=https;; file:///*) protocol=file;; *) fail 'unsupported origin';; esac
+case "$base" in *'"'*|*'\'*|*'
+'*) fail 'invalid origin';; esac
+node_ref=${AGENT_RUN_NODE:-node}
+node_path=$(command -v "$node_ref" 2>/dev/null) || fail 'supported Node required'
+case "$node_path" in /*) ;; *) fail 'absolute Node executable required';; esac
+"$node_path" -e 'const [a,b,c]=process.versions.node.split(".").map(Number);if(process.release.name!=="node"||a!==24||b<22||(b===22&&c<3))process.exit(1)' >/dev/null 2>&1 || fail 'Node >=24.22.3 <25 required'
+version=${INSTALL_VERSION:-latest}
+valid_version() { printf '%s\n' "$1" | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ {ok=1} END {exit !ok}'; }
+if [ "$version" = latest ] || [ -z "$version" ]; then manifest_url=$base/latest/download/agent-run-manifest.json; version=latest
+else valid_version "$version" || fail 'invalid pinned version'; manifest_url=$base/download/$version/agent-run-manifest.json; fi
+fetch() { curl -q -fsSL --globoff --proto "=$protocol" --proto-redir "=$protocol" --connect-timeout 10 --retry 2 --max-time 120 "$1" -o "$2"; }
+sha() {
+ if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+ elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+ elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$1" | awk '{print $NF}'
+ else fail 'SHA256 utility required'; fi
+}
+manifest_tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/agent-run-install.XXXXXX")
+stage=
+link_stage=
+cleanup() { [ -z "$stage" ] || rm -rf "$stage"; [ -z "$link_stage" ] || rm -rf "$link_stage"; rm -rf "$manifest_tmpdir"; }
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+fetch "$manifest_url" "$manifest_tmpdir/manifest" || fail 'manifest download failed'
+# Parse only the complete canonical schema, never the first matching duplicate key.
+awk '
+ NR==1 { if($0!="{")exit 1 }
+ NR==2 { if($0!="  \"schema\": 1,")exit 1 }
+ NR==3 { if($0!~/^  "version": "(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",$/)exit 1 }
+ NR==4 { if($0!~/^  "tag": "v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)",$/)exit 1 }
+ NR==5 { if($0!="  \"assets\": {")exit 1 }
+ NR==6 { if($0!~/^    "node": "[^"\\[:space:]]+"$/)exit 1 }
+ NR==7 { if($0!="  },")exit 1 }
+ NR==8 { if($0!="  \"sha256\": {")exit 1 }
+ NR==9 { if($0!~/^    "node": "[0-9a-f]+"$/ || length($0)!=78)exit 1 }
+ NR==10 { if($0!="  }")exit 1 }
+ NR==11 { if($0!="}")exit 1 }
+ NR>11 {exit 1}
+ END {if(NR!=11)exit 1}
+' "$manifest_tmpdir/manifest" || fail 'invalid manifest schema'
+field() { awk -v row="$1" 'NR==row {split($0,a,"\"");print a[4]}' "$manifest_tmpdir/manifest"; }
+manifest_version=$(field 3)
+tag=$(field 4)
+asset_url=$(field 6)
+digest=$(field 9)
+[ "$tag" = "v$manifest_version" ] || fail 'version mismatch'
+[ "$version" = latest ] || [ "$tag" = "$version" ] || fail 'pinned version mismatch'
+[ "$asset_url" = "$base/download/$tag/agent-run.mjs" ] || fail 'asset origin mismatch'
+[ "${#digest}" = 64 ] || fail 'invalid digest'
+home=${HOME:?HOME required}
+install_dir=${INSTALL_DIR:-$home/.local/bin}
+data=${AGENT_RUN_INSTALL_DATA_DIR:-${XDG_DATA_HOME:-$home/.local/share}/agent-run/releases}
+mkdir -p "$data"
+data=$(cd "$data" && pwd -P)
+stage=$(mktemp -d "$data/.stage.XXXXXX")
+chmod 700 "$stage"
+fetch "$asset_url" "$stage/agent-run.mjs" || fail 'artifact download failed'
+[ "$(sha "$stage/agent-run.mjs")" = "$digest" ] || fail 'checksum mismatch'
+chmod 600 "$stage/agent-run.mjs"
+"$node_path" "$stage/agent-run.mjs" --version > "$stage/version" 2>/dev/null || fail 'artifact version smoke failed'
+[ "$(cat "$stage/version")" = "agent-run $tag" ] || fail 'artifact version mismatch'
+rm -f "$stage/version"
+"$node_path" "$stage/agent-run.mjs" --help >/dev/null 2>&1 || fail 'artifact help smoke failed'
+"$node_path" "$stage/agent-run.mjs" --internal-install-assets "$stage/assets" >/dev/null 2>&1 || fail 'asset materialization failed'
+final=$data/$tag
+shell_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+{
+ echo '#!/bin/sh'
+ echo '# Generated by agent-run: owned release entry.'
+ echo '# Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.'
+ printf 'exec "${AGENT_RUN_NODE:-'; printf '%s' "$node_path" | sed 's/["`$\\]/\\&/g'; printf '}" '
+ shell_quote "$final/agent-run.mjs"; printf ' "$@"\n'
+} > "$stage/agent-run"
+chmod 755 "$stage/agent-run"
+printf '%s\n' "$digest" > "$stage/.agent-run-owned"
+if [ -e "$final" ] || [ -L "$final" ]; then
+ [ ! -L "$final" ] && [ -d "$final" ] && [ -f "$final/.agent-run-owned" ] || fail 'foreign version directory'
+ for file in agent-run.mjs agent-run .agent-run-owned assets/routing.toml assets/agy.sh assets/sol.config.toml assets/astra.config.toml assets/local-install.sh; do
+  [ -f "$final/$file" ] && [ ! -L "$final/$file" ] && cmp -s "$stage/$file" "$final/$file" || fail 'immutable version mismatch'
+ done
+ rm -rf "$stage"; stage=
+else mv "$stage" "$final"; stage=; fi
+# Keep an immutable version once helper links may reference it, even on a later failure.
+export AGENT_RUN_ASSET_ROOT=$final/assets AGENT_RUN_OWNER_ROOT=$data AGENT_RUN_BIN_SOURCE=
+set --
+[ "$set_codex" = 0 ] || set -- --set-codex-default
+sh "$final/assets/local-install.sh" "$@" || fail 'helper failed; verified version retained, prior bin preserved'
+mkdir -p "$install_dir"
+bin=$install_dir/agent-run
+if [ -e "$bin" ] || [ -L "$bin" ]; then
+ [ -L "$bin" ] || fail 'foreign executable preserved'
+ target=$(readlink -f "$bin" 2>/dev/null || true)
+ case "$target" in "$data"/*) ;;
+  *)
+   [ -n "$replace_source" ] || fail 'foreign/source link preserved; explicit transition required'
+   source_root=$(cd "$replace_source" && pwd -P)
+   [ "$target" = "$source_root/bin/agent-run" ] || fail 'source link authorization mismatch';;
+ esac
+fi
+link_stage=$(mktemp -d "$install_dir/.agent-run-link.XXXXXX")
+ln -s "$final/agent-run" "$link_stage/agent-run"
+mv -f "$link_stage/agent-run" "$bin"
+rmdir "$link_stage"; link_stage=
+echo "installed agent-run $tag; add the configured install and shim directories to PATH"
+
