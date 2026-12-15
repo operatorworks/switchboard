@@ -87,7 +87,7 @@ Relative public-barrel imports keep this identity within the aliased artifact.
 Adapters may import any value or type export of `src/core/run-observation.ts` (such as `emitRunStarted`, `jsonString`, `segmentTerminal`, and `RunObservationListener`) from `#switchboard` (separate adapter projects) or from a relative `src/core/run-observation.js` path (`src/adapters/`). They never import `src/agui`, `src/observability`, `src/baseline`, `@ag-ui/core`, or `@opentelemetry/api`.
 
 Native adapters need their own explicit entry points when implemented.
-AG-UI imports only the SDK main entry. Optional Zod and SDK schemas are not integration runtime dependencies.
+Ordinary AG-UI projections import only the SDK main entry and load without Zod. `voiceConversationSnapshot` dynamically imports `@ag-ui/core/schemas` and requires the optional exact Zod peer for authoritative snapshot validation.
 Third-party adapters must use public contracts without importing internal source files.
 Native dependency and package-splitting decisions belong to the adapter tasks.
 
@@ -497,3 +497,18 @@ subagent metadata despite an empty map, so support does not include cross-policy
 conversion. Model context, host SDK accesses and provider transport require
 separate consumer qualification. See the
 [control audit](../qualification/cursor-text-runtime.md).
+
+## Live voice ownership
+
+The isolated `/voice` entry owns reusable lifecycle/media/evidence reducers; `/voice/deepgram` and `/voice/openai-realtime` translate injected provider protocols. Neither creates server routes or reads credentials. `/voice/browser` is compiled separately with DOM libraries and no Node/native/provider imports; root and neutral barrels never import browser runtime files. The browser owns its local sink clock and immediate stop. Provider processing/drain events cannot produce sample-rendered ACKs.
+
+The host owns authority, leases, finite budgets, durable atomic journal transactions, complete materialized conversation snapshots and encoded multiplexed replay. Reducer callbacks are pure and may be retried; provider/native effects run only after intent commits. Unknown intents are inspected, never blindly resent. ACKs have a separate monotonic register and current owner-fence check, permitting authenticated late retired-generation receipts without reopening playback. Native task effects/delivery survive voice Finish and idle closure. The controlled test journal demonstrates this contract without claiming database crash durability.
+
+Realtime host contracts distinguish host timestamps, provider UTC deadlines and process elapsed lifetimes. The provider receives the session-owned host clock through `VoiceConnectContext`; it must not create another shared timestamp anchor. Guarded transactions run a pure retryable reduction followed by one synchronous non-retried commit guard, atomically with state/envelope commit. Fenced writers receive the current read-only snapshot and release the lock before awaiting completion. Hosts must supply the same journal wrapper object to adapter, session and bridge; distinct wrappers cannot share live capabilities. These boundaries are required even without a preparation callback. Private reducer types describe idle, preparing, creating, active and interrupting phases, with reconciliation as a separate hard admission gate.
+
+
+Realtime preparation and terminal tool authority is registered by exact frozen object reference in reducer-owned readonly arrays. Internal routing symbols expose only typed grant, context and call submissions; the bridge authorizes target/arguments before submission, and a copied route passes the actual received object back to the queue. Bindings include the exact journal wrapper, descriptor session, fence, provider epoch, incarnation and attempt/call identity. Guarded commit admission and native writer entry compare those bindings to current durable ownership. Native entry consumes its one-use registration; a persisted receipt cannot recreate it. A refused native boundary records known no-effect, while an exception after native invocation remains unknown.
+
+The schema-2 codec accepts only bounded phase identities, finite provider deadlines, protocol history and checked immutable interrupt membership. It excludes process elapsed origins, preparation proofs, live capabilities and resource handles. Hydration claims a new owner incarnation and gates in-flight response history on reconciliation. Schema 1 has no migration path. The independent model contract uses a stable observation projection with symbolic capability/effect IDs and supplies its own transitions; it cannot use production reduction as its oracle.
+
+All synchronous authority dispatches make decisions only. They cannot launch callbacks or flush effects from commit admission, scope checks or physical writer entry. Clock samples enter events before reduction; retryable grant/context/call reductions read neither clocks nor mutable scope flags. Provider deadline estimation belongs to the pure reducer, while shared timestamps use the single session host anchor. The authoritative interrupt plan separates captured retirement membership from actual truncate targets; sends and completion checks use the same target set.

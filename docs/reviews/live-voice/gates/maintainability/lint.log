@@ -1,0 +1,3 @@
+
+> @operatorworks/switchboard@0.0.0 lint
+> oxlint --deny-warnings .

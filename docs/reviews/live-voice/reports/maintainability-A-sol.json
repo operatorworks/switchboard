@@ -1,0 +1,90 @@
+{
+  "request_id": "74354621b7ebe2d71fa3ed1e5da885fe22ee61d23b08c50c12ce9bdab7e3a90b",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 223,
+      "problem": "A failed automatic connection attempt sets the same blocked flag used for journal faults. The next automatic attempt enters the journal-recovery branch and moves the persisted grace deadline forward, allowing reconnect after the original 30-second window.",
+      "evidence": "resume checks the existing deadline at line 221, replaces it with utcNow() + 30000 in the blocked branch at line 223, and sets blocked for every connect failure at line 228. The failed-factory regression advances past the original deadline immediately after the first failure, before a second attempt can extend it.",
+      "proposed_check": "With the fake clock, lose transport at time zero and fail automatic resumes at 1 and 10 seconds. Assert that the stored deadline is still 30 seconds and that an automatic resume at 31 seconds never invokes the factory.",
+      "remedy": "Establish the grace deadline on transport loss or explicit manual resume. Preserve it on automatic retries and keep routine connection failures out of the journal-fault transition."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 105,
+      "problem": "The interruption path uses renderer queue state to select provider items for truncation. If the browser stops first and its partial stopped ACK commits before the interrupt command, the target is excluded and the command can report success while the unplayed tail remains in provider history.",
+      "evidence": "The command selects only generations with status === 'playing' and offset < issued. playback.ts lines 14\u201316 preserve a terminal ACK status. The later journal read at session.ts line 118 can update the cutoff only for generations already selected.",
+      "proposed_check": "Issue an item-backed generation, commit its stopped ACK at half the issued samples, then submit interrupt-speech. Assert that the fake provider gets one truncate call at the acknowledged offset.",
+      "remedy": "Select truncation targets from the interrupted provider item mappings, including stopped generations with an unplayed tail. Use the latest committed ACK for each target's cutoff."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 170,
+      "problem": "Playback mutations and ACK merges maintain the mic gate separately. When a playing ACK catches up with the issued samples and another chunk is issued for that generation, the journal continues to report listening while capture rejects frames in half-duplex mode.",
+      "evidence": "playback.ts lines 46\u201349 recompute listening after an ACK. advancePlayback at session.ts lines 170\u2013175 changes issued and sourceSamples alone. capture at lines 147\u2013149 independently evaluates offset < issued against the updated range.",
+      "proposed_check": "In half duplex, issue playback, acknowledge the entire current range with status playing, then advance the same generation. Assert that the journal reports listening false and capture rejects the current attachment's frame.",
+      "remedy": "Use one playback gate calculation for capture eligibility and journaled listening. Apply it whenever issued ranges, ACKs, or attachment retirement change scheduled playback."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 205,
+      "problem": "A store failure during transport loss can orphan the provider connection. The transition clears the sole local reference before committing the loss, then skips close when the commit rejects. A later resume can open a replacement while the original provider still holds resources.",
+      "evidence": "transportLost clears provider at line 205, awaits change at lines 206\u2013207, and closes prior at line 208. The blocked-resume path reads the cleared provider at line 222. shutdown already uses finally to run provider cleanup after a failed transition.",
+      "proposed_check": "Give the fixture provider a close counter, inject a before-commit fault, and call transportLost for the current epoch. Assert that the old provider closes once even though the transition rejects.",
+      "remedy": "Put close in guaranteed cleanup whenever a transition takes ownership of the detached provider handle. Reuse the teardown sequence across loss, shutdown, and blocked resume."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/bridge.ts",
+      "line": 85,
+      "problem": "A lost notification after committing a known failed task rewrites its operation status to outcome-unknown while preserving effect none and a failed result. A host inspecting the same receipt gets contradictory answers about whether there is anything left to reconcile.",
+      "evidence": "settle writes rejected for failed with effect none and removes the task from pendingTasks at lines 24\u201326. The shared catch at lines 85\u201389 preserves only accepted complete outcomes and rewrites other statuses.",
+      "proposed_check": "Extend the lost-settlement-notification fixture so execute returns a failed outcome with effect none and the store commits before rejecting. Assert that invoke and the journal both retain the rejected receipt.",
+      "remedy": "Separate execution failure from settlement failure. On ambiguous settlement, preserve the matching committed outcome and transition only an operation still awaiting settlement to unknown."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/bridge.ts",
+      "line": 39,
+      "problem": "Grant creation validates the accepted turn and response operation independently. A host wiring mistake can bind a grant for turn A to turn B's active response, and invocation then authorizes work against B.",
+      "evidence": "Line 39 checks acceptedTurns[g.turn] and existence of operations[g.responseRef] separately. Lines 43\u201344 persist both references, and line 72 uses the supplied responseRef to match the provider response without verifying its input turn.",
+      "proposed_check": "Seed two accepted turns and their response intents in the fake journal. Assert that grant rejects a request for turn A carrying turn B's response reference.",
+      "remedy": "Derive the response operation reference from the accepted turn and epoch, or verify that the referenced response intent belongs to that turn and epoch before recording the grant."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/agent-driver.ts",
+      "line": 41,
+      "problem": "The driver publishes a tool observation before updating interruption eligibility. An observation handler that requests speech interruption synchronously can enter the native interrupt while the driver still considers the segment replaceable.",
+      "evidence": "input.onObservation runs at line 41, effectObserved is set at line 42, and interruptSpeech consults effectObserved at line 58.",
+      "proposed_check": "Hold a qualified replaceable run open, emit a tool-start observation, and call interruptSpeech from its observation handler. Assert zero native interrupt calls.",
+      "remedy": "Apply the internal effect transition before invoking any host observation callback."
+    },
+    {
+      "severity": "important",
+      "path": "adapters/pi-host/src/runtime.ts",
+      "line": 252,
+      "problem": "Progressive assistant text has different terminal handling for a thrown abort and an abort observed after loading. If the request is cancelled after text was emitted and the loader resolves, the early return sends an error with an empty message and skips both text closure and the model boundary.",
+      "evidence": "Lines 238\u2013250 open the text stream and accumulate partial content. Lines 252\u2013255 return an error from a fresh modelMessage. Lines 269\u2013278 close the opened text stream, preserve its content, and emit a boundary on the exception path.",
+      "proposed_check": "Use a synthetic iterator that emits text and aborts the run during its return cleanup after reporting done. Assert one text_end, one model boundary, and an aborted terminal carrying the partial text.",
+      "remedy": "Send both abort paths through a single request finalizer that owns text closure, partial content, and the model-boundary event."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/speech.ts",
+      "line": 16,
+      "problem": "The parser stores only whether it is inside a fence. A triple-backtick line inside a four-backtick fenced block flips the flag, making the following code line eligible for synthesis.",
+      "evidence": "Lines 13\u201319 toggle inFence on any line with an odd count of triple-backtick or triple-tilde matches. The parser retains neither the opening marker nor its length, and the clause matcher at lines 23\u201329 accepts the next unmarked line.",
+      "proposed_check": "Feed a four-backtick fenced block containing an inner triple-backtick line followed by `Private operation! Do not speak.` Assert that the parser emits only prose after the matching four-backtick close.",
+      "remedy": "Track the opening marker and run length. Leave the fenced state only on a closing line with the same marker and at least the opening length."
+    }
+  ],
+  "coverage_gaps": [
+    "The 61 historical planning artifacts are inventoried by path and hash. Their omitted contents leave provenance review open. The supplied canonical plans and implementation source support the Unit A review.",
+    "Provider, browser, AG-UI, and packaging implementation files assigned to Unit B are outside this packet. Their shared call sites and scenario fixtures are visible here. Direct review of those implementations requires Unit B."
+  ]
+}

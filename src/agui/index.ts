@@ -53,3 +53,5 @@ export const aguiProtocol = Object.freeze({
   mapping: 'basic-values-messages-terminals-reasoning-and-subagents',
   planned: 'none',
 });
+export { createVoiceProjection, voiceConversationSnapshot, voiceEnvelope } from './voice.js';
+export type { VoiceFact, MultiplexedVoiceEvent } from './voice.js';

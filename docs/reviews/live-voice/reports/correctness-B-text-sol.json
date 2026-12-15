@@ -1,0 +1,125 @@
+{
+  "request_id": "319d21f86555221306b97e149f38b3e11d5ae88278fc72f2961da526defeda02",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 243,
+      "problem": "If response.create reaches the transport but response.created is lost, the durable lane stays in creating. The host cannot apply authoritative reconciliation to it, including after reconstruction. One later input can wait, and subsequent inputs overflow.",
+      "evidence": "Lines 83\u201390 commit creating before sending. Only the send catch at lines 91\u201393 changes the phase to unknown. tick never expires creating, promote requires idle, and reconcileResponse rejects any phase other than unknown.",
+      "proposed_check": "Let the synthetic send resolve, withhold response.created, reconstruct against the saved journal, and supply authoritative settled proof. Verify that the proof releases the lane and promotes the waiting input without resending the original response.",
+      "remedy": "Track a bounded acknowledgement deadline and let authoritative reconciliation resolve an unacknowledged creating intent, including one recovered from storage."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 202,
+      "problem": "If a delegated task completes and its function output reaches the provider but the local send rejects, the adapter attempts a second function output for the same call that says the task was not executed.",
+      "evidence": "The normal callback in tests/voice/regression.test.mjs:57 invokes the bridge and then deliverFunctionOutput. The delivery intent at session.ts:224 may throw after wire entry. The catch at line 202 treats any onTool rejection as host rejection and sends a second item through the separate no-execution intent at lines 96\u201398.",
+      "proposed_check": "Have the synthetic transport record the first function_call_output and then reject its send. Verify that the task remains complete, delivery remains unknown, and the adapter attempts only one function output for the call.",
+      "remedy": "Report explicit pre-dispatch rejection separately from post-dispatch and delivery faults. Reserve one output identity per call and reconcile ambiguous delivery under that identity."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 219,
+      "problem": "A waiting Realtime turn can start after response cancellation but before WS truncation, so the next response can use the unheard tail. The same ordering permits a sideband clear to reach the provider after the next response starts.",
+      "evidence": "cancel is one ordered job at lines 111\u2013115. response.done independently makes the lane idle and promotes at lines 205\u2013212. interrupt queues truncate only after awaiting clear, and sideband clear sends output_audio_buffer.clear after the cancel job returns. The neutral command at src/voice/session.ts:107\u2013109 also awaits clear before calling truncate.",
+      "proposed_check": "Hold the cancel write, queue response.done with a waiting input, then release the write. Assert that the waiting response cannot be created until the preceding truncation or clear boundary is confirmed.",
+      "remedy": "Set a response-promotion barrier at interruption admission and hold it through the applicable clear or truncation acknowledgement. Keep processing provider events while the barrier is active."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 129,
+      "problem": "A stalled provider write or host callback lets incoming events accumulate in an unbounded promise chain. This bypasses the decoded-audio ceiling and delays tick and ordered cancellation behind the same stall.",
+      "evidence": "Lines 29\u201330 append every submitted job to serial. receive captures raw before validating it inside the job, the audio cap runs at line 177, and response.done awaits onTool at line 201. tick also enters ordered at line 250.",
+      "proposed_check": "Hold a synthetic send open and submit a burst of receive calls without awaiting each one. Require bounded admission and an observable overflow or retirement before releasing the send gate.",
+      "remedy": "Bound retained provider events by bytes and count before enqueueing, and bound external waits so a stuck job cannot indefinitely defer control deadlines."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 155,
+      "problem": "A late ASR result for an overflow-rejected input still enters the journal as a public transcript revision. Conversely, if ASR arrives before the commit event, the adapter publishes the revision but later stores the accepted input as transcription pending.",
+      "evidence": "Lines 138\u2013145 distinguish rejected and accepted items. Lines 155\u2013156 guard the acceptedTurns write but always return voice.transcript.revised with the supplied text. The commit path writes the pending marker without consulting earlier ASR evidence.",
+      "proposed_check": "Extend the synthetic overflow case with a transcript for the rejected item after deletion. Also deliver a completed transcript before a separate accepted commit. Verify that replay excludes the rejected text and the accepted turn retains its transcript.",
+      "remedy": "Retain bounded pending ASR evidence keyed by provider epoch and item. Apply it when the item is accepted, and suppress public transcript revisions for rejected items."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/cascade.ts",
+      "line": 35,
+      "problem": "After an interruption retires Aura, a failed TTS replacement prevents the next durably admitted input from reaching the native agent. An unsettled synthesis group can likewise reject a second turn before it reaches the driver's waiting slot.",
+      "evidence": "speakAgent awaits replaceTts and calls beginGroup before entering the try block or calling driver.run. Aura rejects beginGroup while the previous group is unsettled. The speech-failure preservation test at tests/voice/regression.test.mjs:177\u2013183 injects failure only after native entry.",
+      "proposed_check": "Retire Aura, make replaceTts reject, then call speakAgent with a synthetic text-producing driver. Require one native run, its normal result, and a visible speech gap.",
+      "remedy": "Keep native admission and settlement independent of synthesis setup. Treat a failed or unavailable Aura group as speech omission while continuing the admitted text task."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/aura.ts",
+      "line": 62,
+      "problem": "A stalled final Flush write prevents the advertised processing deadline from starting. A stalled Clear write after the deadline can also keep finish pending and prevent close from running.",
+      "evidence": "finish awaits flush at line 62 before wrapping g.done with withVoiceDeadline at line 66. The deadline catch awaits clear, which awaits prior.send before reaching prior.close in its finally block.",
+      "proposed_check": "Have a synthetic transport resolve Speak and the early Flush, then hold the final Flush open. Advance the injected scheduler and require the old group to settle as omitted and the transport to retire. Repeat with a held Clear write.",
+      "remedy": "Bound the full Flush write and acknowledgement lifecycle. Fence the group on expiry and close the old transport independently of an unresolved Clear write."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/stt.ts",
+      "line": 72,
+      "problem": "At the Nova utterance cap, the adapter sends Finalize without flushing the pending PCM tail or opening the finalization window. A final result marked from_finalize without speech_final never surfaces the capped prefix for confirmation and can remain in segments until the next utterance.",
+      "evidence": "The cap branch sends the control directly. Only finalize at lines 59\u201365 sends the tail and sets finalizeAt. The Nova boundary at line 56 accepts from_finalize only while finalizeAt is non-null. resumeCapture clears capUncertain without clearing segments.",
+      "proposed_check": "Capture Nova PCM including a partial cadence block, advance to the cap, and have the synthetic provider emit an is_final/from_finalize result with speech_final false. Verify the tail precedes Finalize, exactly one uncertain candidate surfaces, and its text stays out of the next turn.",
+      "remedy": "Route the cap through the same bounded finalization path as manual Finalize, carrying the cap uncertainty until that utterance is confirmed or discarded."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/browser/index.ts",
+      "line": 73,
+      "problem": "Changing generations while the worklet port is stalled resets the client queue accounting even though old PCM messages remain queued. A second generation can enqueue another two seconds, exceeding the aggregate client cap and leaving stop commands behind queued audio.",
+      "evidence": "begin assigns pendingEnds to an empty array. enqueue counts only current.issued minus current.offset and the current pendingEnds. The worklet queue cap applies only after audio messages reach its handler.",
+      "proposed_check": "Use a fake port that buffers outbound messages. Enqueue two seconds for one generation, begin a second generation before delivering any messages, and verify the second enqueue cannot exceed the aggregate cap.",
+      "remedy": "Reserve PCM bytes across active and retired generations until the worklet accounts for consumption or discard. Have the worklet acknowledge retirement so the client can safely release those reservations."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/browser/index.ts",
+      "line": 59,
+      "problem": "Capture can reach onCapture before attachment and after disconnect. A capture message queued by the old worklet attachment can also reach onCapture after reattachment with no originating epoch, leaving the host unable to distinguish it from current input.",
+      "evidence": "The capture handler checks closedAt, mute, and playback but never attachment. disconnect clears attachment without stopping capture. The worklet at src/voice/browser/worklet.ts:59\u201364 emits samples and outputActive without an attachment epoch, and the same resampler survives the change.",
+      "proposed_check": "Queue a synthetic capture message under media epoch 1, disconnect, then deliver it both before and after an epoch 2 attachment. Require zero forwarded frames from the retired epoch, including across the resampler boundary.",
+      "remedy": "Gate capture on an active worklet attachment, tag each capture block with its originating epoch, and reject mismatches before resampling. Reset interpolation state at attachment boundaries."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/browser/worklet.ts",
+      "line": 56,
+      "problem": "If a short audio burst drains before the provider finishes the generation, its samples can remain unacknowledged indefinitely. During that pause the half-duplex client still considers output scheduled and discards microphone input.",
+      "evidence": "The worklet sends a playing ACK only after 50 ms of consumed samples and a drain ACK only after finish. The browser sets speaking on enqueue and clears it when an ACK reaches the issued offset. A burst shorter than 50 ms can empty the worklet queue without producing either ACK.",
+      "proposed_check": "Enqueue and render a 20 ms burst, leave the generation open, then pump a microphone block while the output queue is empty. Require an ACK for the consumed burst and capture on the subsequent silent block.",
+      "remedy": "Emit a playing high-water ACK when a nonempty queue becomes empty, keeping terminal drained evidence tied to finish."
+    },
+    {
+      "severity": "important",
+      "path": "src/agui/voice.ts",
+      "line": 18,
+      "problem": "A delayed failure fact can emit RUN_ERROR after RUN_FINISHED on the same voice orchestration source. A consumer validating lifecycle per source then receives two terminal events where the voice contract requires a fresh source.",
+      "evidence": "createVoiceProjection routes run-failed to encodeTerminals, which emits RUN_ERROR. The shared actor at src/agui/basic.ts:341\u2013343 allows fail in the finished phase. The voice plan at .agents/plans/live-voice/05-realtime-tools-and-agui.md:41 requires a fresh active projection after terminal.",
+      "proposed_check": "Feed run-started, successful run-finished, and run-failed through createVoiceProjection. Verify that the third fact emits no events.",
+      "remedy": "Close voice projection admission on its first terminal, preserving the existing failure behavior for other projection callers."
+    },
+    {
+      "severity": "minor",
+      "path": "scripts/verify-package.mjs",
+      "line": 706,
+      "problem": "The canonical AG-UI matrix never sees the emitted voice events. A voice event that passes the TypeScript SDK schema but fails the canonical schema or Python SDK can leave both reported gates green.",
+      "evidence": "verify-package runs the matrix against collected installed events before copying and running the voice suite. tests/voice/agui.test.mjs validates voice output with EventSchema.parse but contributes no events to that collector. The supplied standalone matrix output also reports zero emitted Switchboard events.",
+      "proposed_check": "Inspect the installed matrix input for a voice CUSTOM event and the authoritative voice MESSAGES_SNAPSHOT, and require nonzero voice output in the matrix report.",
+      "remedy": "Collect real installed voice projection output and include it in the canonical matrix invocation."
+    }
+  ],
+  "coverage_gaps": [
+    "The raw historical planning transcripts were omitted. The inventory and complete canonical plans make this omission non-blocking for unit B correctness review. The full generated lockfile was also omitted, with its exact changes supplied."
+  ]
+}

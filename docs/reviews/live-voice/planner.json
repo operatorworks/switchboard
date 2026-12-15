@@ -1,0 +1,27 @@
+{
+  "correctness": [
+    "opus",
+    "sol",
+    "grok"
+  ],
+  "maintainability": [
+    "opus",
+    "sol",
+    "grok"
+  ],
+  "rationale": "The user explicitly requires opus, sol and grok for both passes, and the risk profile independently justifies the three-seat cap. The work spans many boundaries: Pi-host progressive streaming, Deepgram STT/Aura cascade, OpenAI Realtime WS/WebRTC relay and sideband, durable CAS journal intent/effect fencing, owner/media/provider/generation epochs, played-ACK evidence, AG-UI multiplexing, and browser worklet/package isolation. It has concurrency and ordering hazards (serialized chains, abort races, non-awaited iterator.return, tick-driven deletion and tool expiry, response-lane state) and evidence claims that can only be validated against fakes. The 867 passing tests are mostly single-scenario synthetic fixtures, so coverage of fault interleavings is thin. Review unit: use one coherent current-implementation packet with the same packet for all seats in both passes. It should contain all implementation source and tests (~2.3k lines across src/voice, src/agui, src/testkit, adapters/pi-host/src/runtime.ts, scripts/verify-package.mjs, package.json/tsconfig*, docs, README, tests/voice, tests/qualification) plus the nine canonical plan files and gate output. This is small enough for one bounded unit, and doctor latency is under 1s with no inference latency observed yet, so splitting would only add cross-unit seams. If a seat times out on the full packet, fall back to two units that every seat reviews identically: (A) host/session/journal/recovery/playback/contracts/validation/telemetry/pi-host runtime/agent-driver/speech/bridge plus their tests; (B) Deepgram, OpenAI Realtime, AG-UI, browser/worklet, packaging/verify-package plus their tests. Each unit must include contracts.ts, validation.ts and playback.ts, and a short interface note on how session fencing, journal transact/mergePlayedAck, providerEpoch and stopRenderer cross into Realtime, cascade and browser, so cross-unit interactions stay covered. The 61 historical generated research artifacts (~3.3 MB of duplicated packets and CLI transcripts) are not implementation source. They are represented by the canonical plans, the sha256 inventory and the archived full-branch.diff. Their omission is a nonblocking provenance-coverage gap: reviewers should note whether committing them is appropriate for maintainability, but they need not read them. The pass split: correctness focuses on fencing, durable intent before effects, no blind replay, ACK monotonicity, bounded queues, abort and cancellation, and tool-grant eligibility. Maintainability focuses on module boundaries, host-versus-library ownership, public API surface, density and readability of the terse implementation, test oracle quality, and documentation of pending live qualifications.",
+  "escalation_triggers": [
+    "Any seat reports a plausible blind replay of an unknown-outcome provider effect (response.create, function_call_output, truncate, delete, narration) after reconnect or journal recovery",
+    "Any seat finds a fence/epoch bypass where stale owner, media epoch, renderer lease or providerEpoch can commit, emit audio, or ACK",
+    "Played ACK register can regress, be inferred from generated or provider-buffer output, or conflate heard text with generated text",
+    "Realtime tool execution possible for cancelled, incomplete, expired or ungranted calls, or grant consumption not durable before effect",
+    "Unbounded byte/time growth found in queues, cancelledResponses, calls, operations, generationIds or the Pi-host event buffer, or a cap enforced after allocation",
+    "Abort/cancellation race in eventsFromStream or progressive Pi-host text that emits text after abort or double-emits text in emitAssistant",
+    "Seats disagree on severity of any correctness finding, or a finding requires a lead-run repro that fails to reproduce or reproduces",
+    "Any seat claims production store, device or provider qualification is inferred from fakes, or that sideband is client-owned",
+    "Packaging/browser isolation leak: Node Buffer or provider/root code reachable from the browser entry, or non-DOM declarations in browser types",
+    "A seat times out or exceeds latency budget on the single packet: switch all seats to the two-unit split with shared contracts and interface notes, never adding seats",
+    "A seat asserts that the omitted historical research artifacts contain implementation-relevant content contradicting the canonical plans"
+  ],
+  "request_id": "68aeca5dd7862203fe5271d9eff5a2a77734279f38b5df5d9c9183110a255df4"
+}

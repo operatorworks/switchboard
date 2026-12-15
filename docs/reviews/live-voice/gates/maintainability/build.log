@@ -1,0 +1,35 @@
+
+> @operatorworks/switchboard@0.0.0 build
+> npm run clean && tsc -p tsconfig.json && npm run build:pi && npm run build:codex && npm run build:claude && npm run build:pi-host && npm run build:claude-host && npm run build:cursor && npm run build:browser
+
+
+> @operatorworks/switchboard@0.0.0 clean
+> node --input-type=module -e 'import { rmSync } from "node:fs"; rmSync("dist", { recursive: true, force: true });'
+
+
+> @operatorworks/switchboard@0.0.0 build:pi
+> tsc -p adapters/pi/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:codex
+> tsc -p adapters/codex/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:claude
+> tsc -p adapters/claude/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:pi-host
+> tsc -p adapters/pi-host/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:claude-host
+> tsc -p adapters/claude-host/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:cursor
+> tsc -p adapters/cursor/tsconfig.json
+
+
+> @operatorworks/switchboard@0.0.0 build:browser
+> tsc -p tsconfig.browser.json

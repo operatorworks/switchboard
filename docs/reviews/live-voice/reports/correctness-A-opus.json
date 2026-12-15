@@ -1,0 +1,91 @@
+{
+  "request_id": "f255a89d9de15df218e627c48f6158abec961be982af6c55d38af204d2a1b0d8",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 85,
+      "problem": "Interrupt-speech and mute are gated on the global `s.version`. That counter is bumped by every `change()`, including `issuePlayback` and `advancePlayback`, which run once per synthesized chunk while the assistant speaks. Scenario: Aura is streaming chunks and the host calls `advancePlayback` for each one. The user presses Interrupt with the version it last read. By the time the command arrives the version has moved, so the command is rejected as 'Voice control precondition rejected'. The provider is not cleared, the generation is not retired or fenced, and no truncate is sent. The host keeps admitting speech the user asked to stop. Plan 02 requires a 'relevant resource version'; playback ACKs are already deliberately excluded from versioning, but issuance is not.",
+      "evidence": "session.ts:46 `mutate(s); ... s.version++;` (every change); session.ts:157-161 `advancePlayback ... change('voice.playback', ...)`; session.ts:85 `if (blocked || s.version !== command.version || s.connection !== 'ready') throw new VoiceAdmissionError('Voice control precondition rejected.')`. The tests (regression.test.mjs:85, session.test.mjs:25-26) always read the version immediately before the command, with no concurrent advancePlayback.",
+      "proposed_check": "Session fixture: open, attachMedia, issuePlayback(generation). Read v = state.version. Call advancePlayback('g', 2400, 2400). Then command({kind:'interrupt-speech', operationId:'stop', fence:1, version:v}). Expect a rejection today, `f.truncations` empty and the generation still unretired.",
+      "remedy": "Do not bump the control version on playback issuance/advance (keep a separate playback counter), or exempt interrupt-speech/mute from the version precondition and rely on operationId idempotency plus the owner fence."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 208,
+      "problem": "After a journal or capture failure sets `blocked`, `resume()` closes the provider and opens a new one, but it does not increment `providerEpoch`, retire playback, or clear `s.media`. Unlike `transportLost`/`shutdown`, the replacement provider shares the old epoch. Consequences: a late transcript or tool call from the closed connection, tagged with epoch N, still passes `acceptTurn`'s `source.epoch !== s.providerEpoch` check and the bridge's `s.providerEpoch !== call.epoch` check. Unretired generations bound to the old provider's items are later truncated on the new provider. This violates provider-epoch fencing.",
+      "evidence": "session.ts:208-211: `if (blocked && provider) { captureStamp++; await provider.close(); provider = undefined; } blocked = false; ... await connect();`. connect() (58-63) only sets settings/connection; compare transportLost 193-194 `retirePlayback(...); ... s.media = null; s.providerEpoch++` and shutdown 70.",
+      "proposed_check": "Session fixture: open; attachMedia; failNext('before-commit'); a command rejects, setting blocked. Call resume('manual'). Assert `(await journal.read()).providerEpoch === 1` and `acceptTurn({id:'late', text:'x', source:{kind:'provider', epoch:1}})` returns 'accepted'.",
+      "remedy": "When resume replaces an existing provider, commit the same fencing transaction as transportLost (retirePlayback, media=null, providerEpoch++) before connect()."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/bridge.ts",
+      "line": 56,
+      "problem": "User control commands and host-minted bridge records share `s.operations` without namespace separation. The command's `operationId` only has to match `/^[A-Za-z0-9_.:/-]+$/`, so it can be `task:R`, `grant:R`, `call:1:x` or `completion:...`. Scenario: a command `{kind:'mute', operationId:'task:R'}` is committed. Later the bridge admits grant R, computes `id = 'task:R'`, and executes `s.operations[id] = operation`. That silently overwrites the command's durable receipt. A command id `grant:R` committed first makes the later `grant()` fail with 'Grant changed', denying the delegation. This breaks durable receipt integrity.",
+      "evidence": "session.ts:76 `identifier(command.operationId)`, 93-94 `s.operations[op.id] = op`; bridge.ts:24-25 `const id = `grant:${g.requestRef}`; if (s.operations[id]) {... throw new Error('Grant changed.')}`; bridge.ts:56-60 `const id = grant.operation ?? `task:${args.requestRef}`; ... s.operations[id] = operation;` with no existence check.",
+      "proposed_check": "On one test journal, create a session fixture and a bridge. Commit command {kind:'mute', muted:true, operationId:'task:g', ...}. Create the accepted turn/response op, then grant g and invoke. Assert s.operations['task:g'] no longer carries the mute payload.",
+      "remedy": "Prefix command operations (e.g. `cmd:`) or reject reserved prefixes in command(). Have the bridge refuse to create `task:`/`grant:` ids that already exist."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/agent-driver.ts",
+      "line": 46,
+      "problem": "The driver enforces its text bound by throwing from the observation listener. Adapters call listeners through `emitObservation`, which swallows the throw. Scenario: a Pi-host run emits more than `maxTextBytes`. Every later text event throws before `input.onText` and `input.onObservation`, and the throw is discarded. Captions and the projection silently stop receiving text, no omission reason is reported, and the run still completes 'complete' with full text. In addition, `bytes` is incremented before the throw while `texts` is not updated, so the counter drifts upward. Plan 03 requires a visible omission/throttle reason when bounds are exhausted.",
+      "evidence": "agent-driver.ts:45-46 `bytes += ...; if (bytes > max || ...) throw new Error('Agent text exceeds voice bounds.');` precedes `input.onText`/`input.onObservation` at 50-52. run-observation.ts:237-243 `emitObservation ... try { listener(...) } catch { /* A listener exception does not change native work. */ }`; runtime.ts:389 uses emitObservation.",
+      "proposed_check": "Build createAgentDriver({maxTextBytes: 8, execute: (i, obs) => { for (const t of ['aaaa','bbbbbbbb','c']) { try { obs({kind:'text', messageId:'m', mode:'delta', text:t}); } catch {} } return 'ok'; }}). Count onText/onObservation calls, and check that no omission callback exists.",
+      "remedy": "On exceeding the bound, record a terminal 'text-limit' state once and surface it through onText or an explicit omission callback. Keep forwarding non-text observations, and never throw from the listener."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/playback.ts",
+      "line": 14,
+      "problem": "Once a generation is retired, `uncertain` can never clear. `retirePlayback` sets `uncertain = offset < issued`, and `mergePlayedAck` ORs in `g.uncertain`. Scenario: transportLost or attachMedia retires a generation, then the renderer's late final 'drained' ACK at offset == issued arrives inside the 30 s window. The evidence is complete, but the generation and retiredEvidence stay uncertain. Plan 02 says a late ACK may conservatively improve the heard view.",
+      "evidence": "playback.ts:20 `g.uncertain = g.offset < g.issued || g.uncertain;` and :14 `const uncertain = g.uncertain || ...`.",
+      "proposed_check": "Fixture: issuePlayback, transportLost(1), then played(ack(issued, 'drained')). Read generations[id].uncertain and retiredEvidence[id].uncertain; today both are true.",
+      "remedy": "Derive retirement uncertainty from the gap (offset < issued) at merge time rather than latching it. Keep a separate latch only for conflicting-terminal cases."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/session.ts",
+      "line": 133,
+      "problem": "The capture ring byte bound is hard-coded at 48 bytes/ms, which is PCM16 at 24 kHz. Cascade input is PCM16 at 16 kHz (32 bytes/ms), so a 500 ms `captureMs` budget admits 24,000 bytes, about 750 ms of queued capture. This exceeds the plan's 500 ms capture-ring duration bound.",
+      "evidence": "session.ts:133 `raw.length > budgets.captureMs * 48 || captureBytes + raw.length > budgets.captureMs * 48`; plan 02: 'mono PCM16 16 kHz' cascade input, capture ring (500 ms).",
+      "proposed_check": "Static: compute 500*48/32 = 750 ms at 16 kHz. Probe: with a held provider.capture, queue 16 kHz frames until rejection and sum their duration.",
+      "remedy": "Compute the byte cap from the negotiated input rate (captureMs * rate * 2 / 1000)."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/session.ts",
+      "line": 96,
+      "problem": "Interrupt and finish retire playback, and `retirePlayback` sets `speaking=false`, but `listening` is never recomputed. In half-duplex mode `issuePlayback` set `listening=false`, so after an interrupt the durable and projected state still says not listening while `capture()` accepts frames again. The UI mic-gate state is therefore wrong until some later ACK recomputes it.",
+      "evidence": "session.ts:154 `s.listening = aecQualified && !s.muted;`; playback.ts:25 only `state.speaking = false;`; session.ts:96 retirePlayback in admission, with no listening update.",
+      "proposed_check": "Fixture (aecQualified false): issuePlayback, then interrupt. Read state.listening (false) and compare with capture() returning true.",
+      "remedy": "Recompute listening (`!muted && connection==='ready'`) wherever retirePlayback runs."
+    },
+    {
+      "severity": "minor",
+      "path": "adapters/pi-host/src/runtime.ts",
+      "line": 318,
+      "problem": "The streaming path bounds retained events at `maxText * 4` (about 400 KB) and checks each text event against maxText, but never bounds cumulative text at maxText. Scenario: a stream emits 150 KB of text in 10 KB events. All of it is published progressively to the public stream and to speech. exportState then fails `validatePiHostSessionState` (turn.text.length > maxText), and the segment ends 'model-failed' after the oversized answer was already published.",
+      "evidence": "runtime.ts:318 `if (bytes > piHostLimits.maxText * 4 || events.length >= 4096)`, 320 per-event `event.text.length > piHostLimits.maxText`; contract.ts:164 `turn.text.length > piHostLimits.maxText` rejects export.",
+      "proposed_check": "Run the real Pi-host with a stream yielding 15 \u00d7 10,000-char text events. Observe the text observations followed by result.kind==='failed' with the export-schema message.",
+      "remedy": "Track cumulative text length in eventsFromStream and fail before publishing once it would exceed piHostLimits.maxText."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/bridge.ts",
+      "line": 45,
+      "problem": "The `operationRef` inspect branch returns an existing operation, including its stored result, without checking grant revocation, provider epoch (beyond the global check), or that `call.responseId` matches the grant's response. Any later response in the same epoch that knows a requestRef/operationRef pair can read the result. Plan 05 says references remain checked against session/turn/response eligibility.",
+      "evidence": "bridge.ts:45-51 checks only `existing`, `grant?.operation`, targets and payload, then returns `{ fresh: false, operation: existing }`.",
+      "proposed_check": "Grant and invoke with responseId 'r'. Then invoke with responseId 'other', a new callId and operationRef=op.id; it returns the op today.",
+      "remedy": "Apply the same grant.revoked/epoch/responseRef eligibility checks (or an explicit inspect policy) before returning."
+    }
+  ],
+  "coverage_gaps": [
+    "The packet's implementation diff omits the source of src/voice/deepgram/{aura,cascade,stt,index}.ts, src/voice/openai-realtime/{protocol,session,index}.ts, src/voice/browser/{index,worklet}.ts and src/agui/{voice,index}.ts. Tests in this unit call into them (speakAgent, createRealtimeConnection, createBrowserVoiceClient, createVoiceProjection), so the cross-boundary Pi-host\u2192Aura\u2192worklet path and the bridge/Realtime grant interplay could only be reviewed from the session/bridge side.",
+    "package.json, scripts/verify-package.mjs, tsconfig*.json, docs and README changes are listed but not included, so packaging and isolation claims were not reviewed here.",
+    "The 61 historical research artifacts are omitted by design. They are not implementation source, and the omission does not block correctness review."
+  ]
+}

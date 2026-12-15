@@ -1,0 +1,161 @@
+{
+  "request_id": "f255a89d9de15df218e627c48f6158abec961be982af6c55d38af204d2a1b0d8",
+  "findings": [
+    {
+      "severity": "critical",
+      "path": "src/voice/session.ts",
+      "line": 105,
+      "problem": "If a new owner acquires the lease after the old owner's intent commits but before its commit notification arrives, the old owner can still commit provider input or invoke task cancellation. The later receipt transaction detects the stale fence after the effect has been attempted.",
+      "evidence": "Lines 79\u201398 fence the intent transaction. Lines 105\u2013111 call the provider and task-cancel hook directly after that transaction resolves. The same gap exists between admission and options.execute in src/voice/bridge.ts:62\u201365. The contracts require a live fence on journal transactions and supply no equivalent requirement at those effect boundaries.",
+      "proposed_check": "Wrap the fake journal so a command intent commits while its return value is held behind a gate. Acquire the next fence, release the gate, and assert the old provider received zero commit-input writes.",
+      "remedy": "Require an owner-bound effect boundary that coordinates provider and task dispatch with lease revocation. Keep the committed intent available for reconciliation if the lease changes before dispatch."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 208,
+      "problem": "Resume after a command-store fault closes and replaces the provider under the same durable provider epoch. A delayed transcript from the closed provider can admit a new turn once the replacement is ready.",
+      "evidence": "Lines 208\u2013211 close the blocked provider and call connect. Lines 58\u201365 attach the replacement without advancing providerEpoch. Lines 171\u2013179 accept a provider turn when its epoch matches the journal. The existing store-fault Resume test checks capture only.",
+      "proposed_check": "Extend the command-store failure fixture to resume with a different fake provider, then submit a delayed transcript stamped with the original epoch. Assert that the journal rejects it and that a turn from the replacement epoch succeeds.",
+      "remedy": "Record a fresh provider epoch before opening each replacement connection and bind its callbacks to that epoch. Preserve an epoch only for an explicitly reconciled reattachment to the same provider session."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 192,
+      "problem": "If the lost provider's close rejects, the session loses its local provider but remains durably ready with the old epoch and no retry deadline. The normal retry helper returns null and late input from that epoch remains admissible.",
+      "evidence": "Line 192 clears provider and awaits prior.close before lines 193\u2013194 record the reconnect transition and advance the epoch. Lines 197\u2013200 require a recorded reconnect state and deadline to schedule a retry.",
+      "proposed_check": "Make the fake provider close reject, report the current transport lost, and assert that the journal advances the epoch, rejects old input, and offers a retry delay.",
+      "remedy": "Commit the loss transition and invalidate the old epoch before awaiting bounded transport cleanup. Surface cleanup failure without undoing recovery."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 63,
+      "problem": "An automatic reconnect begun just before the grace deadline can finish attaching after the deadline and still become ready. If attachment never settles, queued tick and close calls cannot advance the session.",
+      "evidence": "Line 55 checks the deadlines before reconciliation and provider attachment. Lines 62\u201363 await factory and attachment without a deadline, then set ready and erase reconnectExpiresAt. Lines 39\u201340, 202, and 214\u2013217 serialize Resume, tick, and close on the same chain.",
+      "proposed_check": "Hold the fake attach promise during automatic Resume, advance the clock beyond reconnect expiry, then resolve attach. Assert the provider is closed and ready is never committed. Also verify a held attach cannot indefinitely prevent close.",
+      "remedy": "Bound reconciliation, factory creation, and attachment by the remaining deadline. Revalidate ownership and deadlines before committing ready, and dispose of connections that resolve after expiry."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 78,
+      "problem": "After owner takeover, resubmitting an unchanged command with the current fence cannot return its previous receipt. Both retaining the old fence and updating it cause rejection, leaving a retried caller unable to resolve its existing command through the public command API.",
+      "evidence": "Line 77 rejects the prior fence before lookup. Line 78 excludes only version from the canonical payload, so resubmission with the new fence fails the stored payload comparison at line 82.",
+      "proposed_check": "Commit a fake command, acquire the next fence, reconstruct the session, and retry the same operation ID and command data with the new fence. Assert the stored receipt is returned with zero new writes.",
+      "remedy": "Authorize the current owner separately and exclude the fence and version from the semantic payload used for operation deduplication."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 132,
+      "problem": "A frame already decoded for attachment A can reach capture after attachment B takes over and be relabeled with B's local stamp. The provider receives PCM from the retired attachment.",
+      "evidence": "capture accepts only Uint8Array and assigns the current captureStamp at line 134. Line 137 checks that some media attachment exists. src/voice/media.ts:24\u201331 returns the decoded identity separately from PCM, and capture has no way to compare that original identity with the committed attachment.",
+      "proposed_check": "Decode a synthetic frame for attachment A, hold it, attach B, then deliver the held frame. Assert the capture boundary rejects it before a provider write.",
+      "remedy": "Carry the authenticated source attachment and media epoch into capture admission and compare them with the current attachment when the queued frame is sent."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 135,
+      "problem": "In half-duplex mode, a frame received during playback can sit behind a held capture write and be sent after playback drains or is interrupted. This can forward the speaker echo that half-duplex gating is meant to exclude.",
+      "evidence": "Lines 132\u2013135 queue frames without checking playback. Lines 137\u2013138 check only the playback state at dequeue. Interrupt retires playback at line 96 and the effect at lines 106\u2013110 does not invalidate capture stamps.",
+      "proposed_check": "Hold a fake capture write, issue playback, and enqueue a frame during that playback. Commit a drained ACK, then release the first write. Assert that the frame submitted during playback never reaches the provider.",
+      "remedy": "Bind capture admission to the mic-gate state when a frame arrives and invalidate queued frames across output and mute transitions. Retain the dequeue check for current eligibility."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 30,
+      "problem": "A JavaScript caller can omit required limits and still open a provider connection. Missing capture and host-audio limits also turn the corresponding numeric comparisons into comparisons against NaN, so they cease to reject oversized input.",
+      "evidence": "Line 30 checks only values present in Object.values(budgets). The intake and playback caps at lines 133 and 153 multiply or compare individual properties that may be undefined. The readiness plan requires missing limits to be rejected before provider creation.",
+      "proposed_check": "Remove captureMs, hostAudioMs, or retentionMs from the fixture options one at a time. Assert each configuration rejects before the fake connection factory runs.",
+      "remedy": "Validate each required budget field by name before allowing provider creation, including the applicable integer constraints for byte counts and durations."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/media.ts",
+      "line": 42,
+      "problem": "Empty PCM chunks consume queue entries without spending any byte or duration budget. Repeated empty chunks can grow the host queue without bound, and the session capture chain has the same admission hole.",
+      "evidence": "Lines 42\u201344 accept a zero-length Uint8Array and append a chunk while leaving bytes unchanged. src/voice/session.ts:132\u2013135 likewise adds zero to captureBytes while allocating a queued job.",
+      "proposed_check": "Pass an empty Uint8Array to AudioQueue.push and to session.capture while a fake capture write is held. Assert the empty chunks create neither queue entries nor provider work.",
+      "remedy": "Reject empty PCM before allocation or promise chaining in both entry points."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/playback.ts",
+      "line": 49,
+      "problem": "Retransmitting an already committed ACK appends a new playback event each time, even when offset, status, and uncertainty are identical. Duplicate retries can consume the journal budget and prevent later real progress from being stored.",
+      "evidence": "Lines 41\u201343 merge the register and line 49 always returns a voice.playback event. src/testkit/voice.ts:10\u201320 allocates a new sequence and stores an envelope for every event. The session plan requires duplicate ACKs to be idempotent.",
+      "proposed_check": "Commit an ACK, replay that exact ACK several times at the same fake clock instant, and assert that the high-water and replay cursor remain unchanged after the first commit.",
+      "remedy": "Return a no-op commit whenever the merged evidence and derived playback state are unchanged."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 95,
+      "problem": "Interrupting the second response on an attachment also truncates the first response if it drained normally. A provider rejection for the earlier item stops the loop before the current response is truncated.",
+      "evidence": "Line 95 selects every unretired generation with a provider item, including drained generations. ACK merge updates terminal status without setting retiredAt. Lines 108\u2013109 await each selected truncation serially.",
+      "proposed_check": "Drain one provider-backed generation and start another under the same attachment. Make the fake provider reject truncation of the first item. Assert Interrupt targets only the second item at its durable cutoff.",
+      "remedy": "Select only playback items affected by the interrupt. Preserve terminal evidence for fully drained items without including them in truncation targets."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/bridge.ts",
+      "line": 57,
+      "problem": "A call ID that first returns an existing task through a consumed grant or operationRef is left unbound. If the same call ID later arrives with a different eligible grant in the same provider epoch, it can start new work instead of being rejected as a changed duplicate.",
+      "evidence": "Lines 42\u201344 compare against an existing call record. Lines 51 and 57 return successful lookups without writing one. Line 60 creates a call record only when the invocation starts fresh work.",
+      "proposed_check": "Execute under grant A, use a second call ID to retrieve A's receipt, then present that second call ID under grant B in a later eligible response. Assert rejection and one total execution.",
+      "remedy": "Atomically bind every accepted provider call ID to its response, canonical arguments, and operation, including calls that return an existing receipt."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/bridge.ts",
+      "line": 68,
+      "problem": "An injected agent returning a normal pending result for host approval, or a resolved failure with unknown native write status, is recorded as a completed effect and gets a completion outbox entry.",
+      "evidence": "The execute callback at line 10 returns arbitrary VoiceJson. Lines 65\u201371 mark every resolved value accepted and complete and append a completion record. src/core/host-adapter.ts:138\u2013158 defines pending and failed results as normal return values.",
+      "proposed_check": "Have the fake execute callback resolve with a pending approval result and then, in a separate case, a failed result whose write is outcome-unknown. Assert neither produces a completed effect or a completion outbox entry.",
+      "remedy": "Require an explicit execution receipt with pending, conclusive, and unknown outcomes. Derive durable task status and completion eligibility from that receipt."
+    },
+    {
+      "severity": "important",
+      "path": "adapters/pi-host/src/runtime.ts",
+      "line": 193,
+      "problem": "A malformed tool event followed by valid text opens a progressive SDK text stream but ends the request without closing it. If text appears on both sides of the malformed event, the terminal text event carries only the prefix while the progressive message contains both parts.",
+      "evidence": "Lines 319\u2013323 publish every valid text event during iteration. collectEvents returns immediately on malformed or duplicate tools at lines 163\u2013167. Lines 193\u2013207 decide whether and how to close text using that early-returned collected.text before emitting the error.",
+      "proposed_check": "In the SDK-stub fixture, yield a tool-call with null arguments, then a valid text delta. Assert one matching text_start and text_end before error, equal closing content and emitted deltas, and zero tool starts.",
+      "remedy": "Close progressive streams using the actual emitted message state on every terminal path. Keep tool validation responsible for whether tools may be emitted."
+    },
+    {
+      "severity": "important",
+      "path": "adapters/pi-host/src/runtime.ts",
+      "line": 320,
+      "problem": "Two individually valid text chunks can exceed the published assistant text limit. Pi-host emits both chunks and a successful SDK terminal, then fails the segment when it tries to export the overlong assistant message.",
+      "evidence": "Lines 317\u2013321 enforce a 400,000-byte event budget and a per-delta 100,000-character limit. src/contract.ts within the Pi-host adapter sets maxText to 100,000 and rejects a turn whose cumulative text exceeds it. runtime.ts:516\u2013517 detects that export failure after emitAssistant has already pushed done at line 221.",
+      "proposed_check": "Use the Pi SDK stub to yield two 60,000-character ASCII text events. Assert the overflow is detected before the second delta reaches observers and before any successful SDK terminal.",
+      "remedy": "Track cumulative assistant text length during streaming and enforce the exportable limit before appending or publishing each delta."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/speech.ts",
+      "line": 12,
+      "problem": "A selected response containing a tilde-fenced Markdown code block sends the code to synthesis. The parser can also speak interior lines of multiline JSON after discarding the opening delimiter.",
+      "evidence": "Lines 12\u201317 recognize only the listed characters on the current line and toggle fence state only for triple backticks. Lines 22\u201327 emit otherwise unrecognized lines as prose. The supplied negative fixtures cover backtick fences and single-line JSON.",
+      "proposed_check": "Feed the parser a tilde-fenced block containing a synthetic code line, and separately a multiline JSON object containing a synthetic field. Assert no clause overlaps either block.",
+      "remedy": "Track supported Markdown fence delimiters and structured-block boundaries across deltas. Withhold their contents until a safe closing boundary is established."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/agent-driver.ts",
+      "line": 46,
+      "problem": "When real Pi-host output crosses the voice normalization limit, the delta is dropped from the driver's native observation sink as well as speech. The underlying segment can still report success, leaving a truncated caption or journal projection and no explicit voice omission.",
+      "evidence": "Lines 45\u201352 throw on the voice budget before forwarding input.onObservation. Pi-host routes text through emitObservation at runtime.ts:387\u2013389, and src/core/run-observation.ts:237\u2013243 intentionally swallows listener exceptions. The native result can therefore settle successfully with full text while its observation stream is incomplete.",
+      "proposed_check": "Run the Pi SDK stub through the host driver with a small voice text limit and two text deltas that cross it. Assert the native observer receives both deltas and the speech path receives an explicit omission or fence.",
+      "remedy": "Forward native observations independently of voice normalization and signal a bounded speech omission when the normalization limit is reached."
+    }
+  ],
+  "coverage_gaps": [
+    "The 61 historical planning artifacts are represented by paths, sizes, and hashes. Their contents and historical review dispositions cannot be audited from this packet. The omission does not block correctness review of unit A because its implementation and canonical plans are supplied."
+  ]
+}

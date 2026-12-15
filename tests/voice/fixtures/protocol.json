@@ -1,0 +1,14 @@
+{
+  "retrieved": "2026-12-12",
+  "provenance": "Synthetic protocol messages from current public documentation, no provider requests",
+  "sources": [
+    "https://developers.deepgram.com/reference/text-to-speech/speak-streaming",
+    "https://developers.deepgram.com/reference/speech-to-text/listen-flux",
+    "https://developers.deepgram.com/docs/flux/nova-3-migration",
+    "https://developers.openai.com/api/docs/guides/realtime-conversations",
+    "https://developers.openai.com/api/docs/guides/realtime-server-controls"
+  ],
+  "aura": [{"type":"Speak","text":"Synthetic clause!"},{"type":"Flush"},{"type":"Flushed","sequence_id":0},{"type":"Clear"},{"type":"Cleared","sequence_id":1}],
+  "flux": {"type":"TurnInfo","event":"EndOfTurn","turn_index":0,"sequence_id":1,"audio_window_start":0,"audio_window_end":0.08,"transcript":"Synthetic input"},
+  "realtime": {"type":"input_audio_buffer.committed","item_id":"synthetic-input","previous_item_id":null}
+}

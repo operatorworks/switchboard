@@ -1,0 +1,18 @@
+{
+  "request_id": "75792ff21449cbf30faeb7722343fac5136c3a59f6a5820143e4b60241690f6c",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 222,
+      "problem": "This is in the same interrupt and promotion state machine as earlier rounds. It is a regression introduced by the interruption-identity fix. `clear(interruptionId)` now throws 'Interruption already in progress.' whenever `l.interrupting` is true under a different id. Only `finishInterrupt(sameId)` (or epoch replacement) ever clears `l.interrupting`. But `session.ts` calls `finishInterrupt(command.operationId)` only on the first, fresh run of that `interrupt-speech` command. A replayed `control:<id>` returns the cached operation and never re-enters effects. So once one interrupt does not finish, its id stays in the lane and nothing in the library calls `finishInterrupt` for it again. Several triggers lead there: the truncation ack arrives more than 2 s late (the `finishInterrupt` deadline rejects), the clear or cancel send or the `effect()` deadline fails after the lane update, a truncate effect throws, or the process restarts between `clear` and `finishInterrupt`. Every later interrupt with a new `operationId` then fails at `clear`, so its own `finishInterrupt` is skipped. `finishInterrupt(newId)` also returns silently on an id mismatch. As a result `promote()` is blocked forever by `l.interrupting` and no further response is created until the provider epoch is replaced. Before f86ed3f, a following interrupt reused the in-progress barrier and its `finishInterrupt()` released the lane once truncations were complete. The bug affects relay and sideband mode (sideband only through the send-failure and restart paths).",
+      "evidence": "`clear`: `if (l.interrupting && l.interruptionId !== interruptionId) throw new Error('Interruption already in progress.');`. `finishInterrupt`: `if (l.interruptionId !== interruptionId || !l.interrupting) return { value: null };`. `session.ts:101-104` replays an existing `control:` op without effects. `session.ts:115-120` calls `finishInterrupt` only after `clear`/`truncate` succeed. `promote()` returns null while `l.interrupting`.",
+      "proposed_check": "Probe run (/tmp/sb85probe/p.test.mjs, using `tests/voice/fixtures/realtime.mjs` with a manual timer). Steps: add a playing generation, call `clear('first')` and `truncate('item',0,0)`, let `finishInterrupt('first')` time out by firing the timer, then deliver the late `conversation.item.truncated`, `commit('b')`, `clear('second')`, `finishInterrupt('second')` and `tick()`. Actual output: \"clear second: Interruption already in progress.\" then \"interrupting true id first creates 0\". The lane stays wedged with no `response.create`, even though all truncations are complete.",
+      "remedy": "Let a new interruption supersede a stale one instead of rejecting it. In `clear`, when `l.interrupting` holds a different id, keep the existing `interruptedGenerations` (union them with the current live ones) and replace `interruptionId` with the new id. The new id's `finishInterrupt` then releases the barrier once `truncationsComplete` holds, and the old id's late `finishInterrupt` stays a no-op. Alternatively, release a stale interruption in `tick`/`reconcile` once its truncations are complete."
+    }
+  ],
+  "coverage_gaps": [
+    "The worklet syntax-tree gate (`scripts/support/worklet.mjs`) and the docs and live-harness changes were inspected only statically; they were not run against the shipped asset.",
+    "The full test suite was not re-run. Only one targeted probe was executed."
+  ]
+}

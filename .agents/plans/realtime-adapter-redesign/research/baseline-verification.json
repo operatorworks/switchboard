@@ -1,0 +1,11 @@
+{
+  "revision": "f86ed3f7ceeb5677bfdde909ff22b6e61fbfd04f",
+  "branch": "plan/realtime-adapter-redesign",
+  "serialized_gate": "pass",
+  "repository_tests": 997,
+  "installed_voice_scenarios": 154,
+  "new_redesign_tests": "proposed, not implemented",
+  "live": "not run: required standard process variables absent; existing configuration path requested without credentials",
+  "clock_type_probe": "pass: TypeScript accepts same-domain values and rejects two cross-domain assignments via expect-error",
+  "dependency_symlink_target_sha256": "2cb47c9d0d6fb6db1ddc2a5f7ed8abfd423220c79b66bd0e4c1abc3333f085d9"
+}

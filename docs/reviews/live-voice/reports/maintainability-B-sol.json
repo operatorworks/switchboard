@@ -1,0 +1,89 @@
+{
+  "request_id": "7f6facd7f3d7e768bae1540e63ec26d6284e18f2c8f3f94711ef94a82f522e52",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 190,
+      "problem": "A response can enter cancellation without a deadline and hold the waiting lane indefinitely. This happens when audio overflows on an active response, or when a response ID arrives after cancellation was requested. A maintainer changing cancellation has to keep three transitions and the timeout check in sync.",
+      "evidence": "The explicit cancel at line 118 sets a deadline. The late response.created path at line 190 clears it before sending cancel, and the overflow path at line 202 sets only phase. The tick at line 294 requires a non-null deadline to move cancelling to unknown.",
+      "proposed_check": "Run the existing synthetic cancel-before-create scenario without response.done. Advance the clock past the cancellation bound and check that tick exposes a reconcilable unknown response. Repeat for the audio-overflow path.",
+      "remedy": "Use one cancellation transition that sets the phase and deadline together. Preserve that deadline when response.created supplies the missing response ID."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 265,
+      "problem": "A lost function-output write notification leaves continuation scheduling dependent on whether the host calls deliverFunctionOutput again. A provider acknowledgement alone leaves the continuation absent. A repeated call can queue it while delivery is still unknown.",
+      "evidence": "The intent helper returns normally for every existing matching operation at lines 59\u201365. The follow-up is recorded only after intent returns at lines 267\u2013269. The function_call_output acknowledgement at line 255 records delivery without reconciling the follow-up.",
+      "proposed_check": "Extend the synthetic ambiguous-output case with two variants. In one, send the provider acknowledgement without repeating the host call. In the other, repeat the host call without sending the acknowledgement. Assert one wire output in both variants and a continuation only after positive evidence.",
+      "remedy": "Record the continuation reference with the delivery intent. Let the matching acknowledgement or authoritative reconciliation make that continuation eligible in the same transaction that records delivery."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 233,
+      "problem": "Realtime and the tool bridge make separate decisions about whether a timed-out call may execute. If onTool is delayed before invoking the bridge, the timeout can send a no-execution result while the delayed callback still admits the task.",
+      "evidence": "Lines 233\u2013235 time out the callback and check for call and delivery records before creating the no-execution intent. The timeout does not stop the callback. In src/voice/bridge.ts lines 56\u201379, admission checks the active response and grant without checking the no-execution disposition. The response is marked settled only after the callback loop at lines 245\u2013251.",
+      "proposed_check": "Hold a synthetic onTool callback before bridge invocation, fire its injected deadline, and hold the no-execution send after intent recording. Release the callback and check that the fake executor sees zero entries.",
+      "remedy": "Have bridge admission and no-execution settlement claim mutually exclusive dispositions for the same durable call in a transaction. Use the winning disposition when deciding what result to send."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/stt.ts",
+      "line": 67,
+      "problem": "Nova's confirmed capture window starts at the last turn boundary or zero, even when the first final segment starts later. After reconnect with a partially overlapping capture tail, a legitimate new utterance can be dropped as overlapping prior input. Normal completion and timeout also derive their end offsets from different state.",
+      "evidence": "Line 60 derives the observed segment start. Line 64 uses it for the deduplication key and retains only the maximum end. Line 67 confirms from the separate start cursor to the current event's end, while line 83 confirms from that cursor to segmentEnd.",
+      "proposed_check": "Seed a confirmed range of [0, 1600), reopen at capture sample 800, and send a synthetic Nova final segment covering [800, 1600) relative to the replacement stream. Expect the new absolute range [1600, 2400) to be accepted.",
+      "remedy": "Keep the accumulated Nova text and its observed start and end together. Consume and reset that record through one confirmation path for endpoint, manual finalization, and timeout."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/stt.ts",
+      "line": 70,
+      "problem": "Capture and finalization each mutate the STT aggregate and write directly to the transport. If a cadence write is held when the utterance cap fires, the tail and finalization command can enter the transport before the earlier audio settles. The resulting turn boundary can omit or misorder admitted capture.",
+      "evidence": "The capture loop removes a block before awaiting send at lines 38\u201339. Finalize independently takes the remaining aggregate and sends the tail and command at lines 72\u201375. Tick invokes finalize directly at lines 85\u201386.",
+      "proposed_check": "Hold the first Flux cadence write on an injected transport, leaving a short tail. Advance the clock to the utterance cap and call tick. Verify that the tail and ForceEndTurn enter only after the held write settles, and that a failed write prevents both.",
+      "remedy": "Serialize capture and finalization through one bounded STT writer. Stop admitting capture immediately at the cap and place finalization behind the already admitted audio."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/browser/index.ts",
+      "line": 114,
+      "problem": "A late close from an interrupted WebRTC connection can detach the replacement connection's output when both use the same media element. The retired sink still writes to the shared element on every stop.",
+      "evidence": "The retired check at line 113 guards attach only. Stop always mutes, pauses, and clears srcObject at line 114. Both interrupt and close call it at lines 141\u2013142.",
+      "proposed_check": "Use one fake media element with two fake peers. Attach and interrupt A, attach B, then close A. Check that B's stream remains attached and unmuted.",
+      "remedy": "Make retirement idempotent. Remember the stream installed by each sink and clear the element only while that sink still owns the installed stream."
+    },
+    {
+      "severity": "minor",
+      "path": "src/agui/voice.ts",
+      "line": 26,
+      "problem": "The voice projector derives its terminal state by rereading the caller's fact after the shared projector has accepted a captured copy. A fact wrapper can report a different kind on that second read, leaving the voice source open for a second terminal. The current regression also fails to isolate the terminal rule.",
+      "evidence": "The shared projector encodes capture(fact, scope.bounds) at src/agui/basic.ts line 338 and allows a fail transition from finished at line 342. The voice wrapper rereads fact.kind at line 26. The regression at tests/voice/review-regressions.test.mjs line 118 uses error where a valid run-failed fact requires failure.",
+      "proposed_check": "Use a valid late run-failed fact with failure set to transport-failure. Repeat with a first terminal whose property descriptors contain run-finished while a proxy get trap reports a different kind. Assert that only the first terminal maps.",
+      "remedy": "Close the voice projection immediately after a mapped RUN_FINISHED or RUN_ERROR event. Derive closure from the mapped event and remove the separate terminal flag."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/deepgram/aura.ts",
+      "line": 82,
+      "problem": "Aura exposes two ways to acquire a speech sink with different lifetime semantics. A caller that rereads aura.sink for each delayed callback can send old work into the newly selected group, bypassing the protection provided by the original bound handle.",
+      "evidence": "beginGroup returns sinkFor(group) at lines 76\u201380. The sink getter independently resolves the current group on every read at line 82. The production cascade retains the returned handle, while tests/voice/providers.test.mjs lines 29\u201339 exercise the getter.",
+      "proposed_check": "Trace the supplied getter callers and repeat the existing stale-sink-after-replacement fixture using the handle returned from beginGroup for every submission.",
+      "remedy": "Expose the group-bound handle through beginGroup alone and migrate the getter-based tests."
+    },
+    {
+      "severity": "minor",
+      "path": "scripts/verify-package.mjs",
+      "line": 711,
+      "problem": "Moving a voice import from a test into a shared fixture can break only the installed run. Checkout resolution, installed test rewriting, and the renderer fixture each encode the package layout separately.",
+      "evidence": "The verifier replaces ../../dist/ strings only in top-level test files at lines 711\u2013714. The checkout loader maps dist paths to src at tests/voice/fixtures/source-loader.mjs lines 11\u201319. The renderer fixture compensates separately with a hardcoded installed worklet path at tests/voice/fixtures/renderer.mjs line 6.",
+      "proposed_check": "Trace the same public browser import from a top-level test and from a nested fixture in both runner modes. Compare where each resolves and which files the verifier rewrites.",
+      "remedy": "Use public package specifiers in the shared scenarios and map those specifiers to source in the checkout-only loader. Keep an explicit resolver entry for the private Pi runtime fixture and remove the installed test rewrites."
+    }
+  ],
+  "coverage_gaps": [
+    "The 61 historical planning artifacts are represented by paths, hashes, and sizes. Their contents could not be reviewed independently. The supplied canonical plans and Unit B implementation are sufficient for the maintainability review."
+  ]
+}

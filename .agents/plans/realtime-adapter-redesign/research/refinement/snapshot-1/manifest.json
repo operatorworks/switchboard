@@ -1,0 +1,8 @@
+{
+  "00-overview.md": "733832fd2da4997a178dbd4caf9077ab5ed4c852d26bda5967b249fce2e814a5",
+  "01-types-and-contracts.md": "01ba00b833d9498d2a20505d4ffb0903270bd3985e4d4ca9f81cfe85f8294447",
+  "02-reducer-and-queue.md": "82a195f28b6a8ffaa2c1df1981897cd03dadd3fd0c44fc0b640c4d11bf95684e",
+  "03-lifecycle-and-recovery.md": "ff32df510b53d2adf3e7589d12d0f6875ecb61053cfb36b8f7af74724d914b29",
+  "04-regression-verification.md": "0881ce41f5ac0a7d73f11f408a6daa8aa549d08e6a2a3b7a33b745aec2199e2e",
+  "05-execution-handoff.md": "468957db63a4435550983f42466a4c2972438b80997c61d6fe929035788143f4"
+}

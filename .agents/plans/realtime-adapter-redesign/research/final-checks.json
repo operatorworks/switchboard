@@ -1,0 +1,48 @@
+{
+  "status": "Ready",
+  "source_revision": "f86ed3f7ceeb5677bfdde909ff22b6e61fbfd04f",
+  "branch": "plan/realtime-adapter-redesign",
+  "source_files_rehashed_unchanged": 563,
+  "numbered_documents": 6,
+  "round4_rows": 13,
+  "triage_rows": {
+    "TRIAGE": 22,
+    "TRIAGE2": 8,
+    "TRIAGE3": 9
+  },
+  "historical_root_rows": 109,
+  "application_context_digest": "valid (independent Python and Node)",
+  "document_links_and_tables": "pass",
+  "privacy_and_known_credential_scan": "pass; no values printed",
+  "proposal_seats": [
+    "opus-cli",
+    "sol-cli",
+    "grok-cli"
+  ],
+  "bounded_divergence": [
+    "opus-cli"
+  ],
+  "refinement_pass_1": [
+    "opus-cli",
+    "sol-cli",
+    "grok-cli"
+  ],
+  "focused_followup": [
+    "opus-cli",
+    "sol-cli",
+    "grok-cli"
+  ],
+  "native_replacements": [],
+  "baseline_gate": "all requested serialized stages passed; 997 repository tests, 154 installed voice scenarios",
+  "live": "not run: standard required environment variables absent; bounded integration commands specified",
+  "new_implementation_tests": "proposed, not implemented",
+  "final_reviewed_original_packet_sha256": "eb63897f727ea0b037f7a384f15c1a52edccf160eb8595d9b973aa6907cb0c5f",
+  "final_document_sha256": {
+    "05-execution-handoff.md": "3074e86de5493667989c5abc76c8c0d75a32d3ddcf353351ae90bafc0db0eed1",
+    "00-overview.md": "6bbbb7f89c127990288e62959baaaa6569e11326230146635f3b510f0de569e8",
+    "01-types-and-contracts.md": "82eeeaa1db1634ebdc0fea2d4fd3dfaf304db64f8bdd4b9efcca85da6fe87436",
+    "03-lifecycle-and-recovery.md": "55ab1899ebbe3b4137c3d25f67a07625f0a78f428b11860ff769752a084abf96",
+    "02-reducer-and-queue.md": "7146fd094868ed45ce6c0442467279078ae09cd997a5298be35d811b0c929e2a",
+    "04-regression-verification.md": "2c4a01fa6c6ba95037e25a13d025efe7c059eb1ce592d37dd05a3c17bd5b343e"
+  }
+}
