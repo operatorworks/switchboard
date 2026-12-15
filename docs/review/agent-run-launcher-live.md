@@ -17,9 +17,9 @@ Proof date: 2026-12-15. Raw transcripts and private state are kept outside the r
 {
   "schema": 1,
   "version": "0.1.0",
-  "inputs_sha256": "90d82ac12bbe72d15cd3457bed71eab432fe9347149bc8c9a2675b824effaa85",
-  "candidate_sha": "01286256e3848909cf2f50819dc583cd1d009292",
-  "artifact_sha256": "3f94f8cda464d4acd379d559c10bbbf86f9f4268a86f13f2d7f30a18b6999384",
+  "inputs_sha256": "222461e688db75a552f24893e8499a0767b0d84fd2889f5e11f81c8534e864d5",
+  "candidate_sha": "7a1c0a537a98f7d38c97325dda43bd2183967ebd",
+  "artifact_sha256": "29462d3142a590b6d20963acb28c55ba5a5ef8ef6ea5e5ee8e073f9bd6f0d540",
   "tools": {
     "node": "24.22.3",
     "npm": "11.19.1",
