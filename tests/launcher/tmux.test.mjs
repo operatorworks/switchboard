@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, existsSync } from 'node:fs';
+import { rmSync, existsSync, mkdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { fixtureBuild } from './support/build.mjs';
@@ -25,6 +25,11 @@ const ok = async (s, task = 'fix', args = ['--model', 'sol'], options = {}) => {
 test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix', async (t) => {
   const s = new Sandbox(t, b);
   s.installStub('tmux', text('tests/launcher/support/tmux_stub.sh'));
+  const invalidOut = join(s.dir, 'invalid-out');
+  mkdirSync(join(invalidOut, 'run.log'), { recursive: true });
+  const io = await s.run('fix', ['--tmux'], { out: invalidOut });
+  assert.equal(io.status, 1);
+  assert.match(io.stderr, /io/);
   const r = await ok(s, 'implement', [
     '--tmux',
     '--bot',

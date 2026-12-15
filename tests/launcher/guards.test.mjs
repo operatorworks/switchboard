@@ -43,6 +43,11 @@ test('Guards.test_review_seats_cannot_be_pinned_or_remapped_to_another_family', 
     2,
   );
   assert.equal(s.calls().length, 0);
+  s.override('[task.review.seats]\nopus="opus"');
+  const invalid = await s.run('review', ['--seat', 'toString']);
+  assert.equal(invalid.status, 2);
+  assert.match(invalid.stderr, /seat/);
+  assert.equal(s.calls().length, 0);
   const routing = join(s.dir, 'seatless.toml');
   writeFileSync(
     routing,

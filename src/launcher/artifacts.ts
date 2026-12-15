@@ -155,6 +155,17 @@ export interface Terminal {
   cliExit?: number;
   resetAt?: string;
 }
+export function writeEnd(out: string, terminal: Terminal, environment: Environment): void {
+  atomicWrite(
+    join(out, '.end'),
+    `EXIT=${terminal.code} CLI=${terminal.cli || '-'} MODEL=${terminal.model || '-'}\n${terminal.marker}\n` +
+      (terminal.resetAt
+        ? `reset_at=${terminal.resetAt}\n`
+        : terminal.text
+          ? `reason=${redact(terminal.text, environment).replace(/[\r\n]/g, ' ')}\n`
+          : ''),
+  );
+}
 export function finish(
   p: Prepared,
   terminal: Terminal,
@@ -170,15 +181,7 @@ export function finish(
       model: terminal.model || '-',
       exit: code,
     });
-    atomicWrite(
-      join(p.out, '.end'),
-      `EXIT=${code} CLI=${terminal.cli || '-'} MODEL=${terminal.model || '-'}\n${marker}\n` +
-        (terminal.resetAt
-          ? `reset_at=${terminal.resetAt}\n`
-          : terminal.text
-            ? `reason=${redact(terminal.text, p.env).replace(/[\r\n]/g, ' ')}\n`
-            : ''),
-    );
+    writeEnd(p.out, terminal, p.env);
     written = true;
   } catch {
     code = code === 143 || code === 124 ? code : 1;
@@ -194,10 +197,13 @@ export function finish(
       /* Try to publish the terminal sentinel independently. */
     }
     try {
-      atomicWrite(
-        join(p.out, '.end'),
-        `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=${reason === 'cleanup-unconfirmed' ? terminal.text : 'io'}\n`,
-      );
+      writeEnd(p.out, {
+        ...(terminal.cli ? { cli: terminal.cli } : {}),
+        ...(terminal.model ? { model: terminal.model } : {}),
+        code,
+        marker,
+        text: reason === 'cleanup-unconfirmed' ? terminal.text ?? reason : 'io',
+      }, p.env);
       written = true;
     } catch {
       /* The caller receives evidenceWritten=false. */

@@ -153,7 +153,7 @@ jobs:
             mkdir -p "$RUNNER_TEMP/origin/download/$INSTALL_VERSION"
             cp release/* "$RUNNER_TEMP/origin/download/$INSTALL_VERSION/"
             export BASE_URL="file://$RUNNER_TEMP/origin"
-            BASE_URL="$BASE_URL" node distribution/manifest.mjs release/agent-run.mjs "$RUNNER_TEMP/origin/download/$INSTALL_VERSION/agent-run-manifest.json"
+            node distribution/relocate-manifest.mjs "$RUNNER_TEMP/origin/download/$INSTALL_VERSION/agent-run-manifest.json"
           fi
           INSTALL_SCRIPT="$PWD/release/install.sh" node distribution/smoke.mjs
   promote:

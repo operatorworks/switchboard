@@ -303,14 +303,16 @@ test('TS.routing_and_log_fifos_return_terminal_evidence', async (t) => {
 
 test('TS.settled_group_storage_failure_allows_same_host_recovery', async (t) => {
   const s = new Sandbox(t, b);
-  const out = join(s.dir, 'settlement');
+  const parent = join(s.dir, 'linked-parent');
+  symlinkSync(s.dir, parent);
+  const out = join(parent, 'settlement');
   const input = { task: 'fix', repo: s.repo, prompt: { kind: 'inline', text: 'fixture' }, model: 'sol', out };
   const sidecar = join(out, '.agent-run-lease.sqlite-wal');
   s.stubScript('codex', `ln -s missing "${sidecar}"\n`);
   assert.equal((await b.api.runTask(input, { environment: s.env })).exitCode, 1);
   rmSync(sidecar);
   s.installStub('codex', b.stub);
-  assert.equal((await b.api.runTask(input, { environment: s.env })).exitCode, 0);
+  assert.equal((await b.api.runTask({ ...input, out: join(s.dir, 'settlement') }, { environment: s.env })).exitCode, 0);
 });
 
 test('TS.cancel_before_native_authorization_does_not_wait_for_the_lease_lock', async (t) => {
@@ -339,4 +341,21 @@ test('TS.cancel_before_native_authorization_does_not_wait_for_the_lease_lock', a
     clearTimeout(watchdog);
     lock?.close();
   }
+});
+
+test('TS.unconfirmed_supervisor_and_failed_journal_retain_cleanup_diagnosis', async (t) => {
+  const local = await fixtureBuild(t);
+  const s = new Sandbox(t, local);
+  const result = await local.api.runTask(
+    { task: 'fix', model: 'sol', repo: s.repo, prompt: { kind: 'inline', text: 'fixture' } },
+    { environment: s.env, onEvent(event) {
+      if (event.kind === 'attempt-start') {
+        writeFileSync(local.cli, 'process.exitCode = 1;\n');
+        mkdirSync(join(s.state, 'runs.jsonl'));
+      }
+    } },
+  );
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.reason, 'cleanup-unconfirmed');
+  assert.match(readFileSync(join(result.out, '.end'), 'utf8'), /reason=cleanup-unconfirmed/);
 });

@@ -23,6 +23,7 @@ else {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
+  let executing = false;
   let fallback: { out?: string; reservation?: string; dry?: boolean } = {};
   try {
     const strings = [
@@ -130,6 +131,7 @@ else {
       if (v['dry-run'])
         console.log(JSON.stringify(await planTask(input), null, 2));
       else {
+        executing = true;
         for (const signal of signals) process.on(signal, cancel);
         if (v.tmux) {
           console.log(
@@ -154,17 +156,21 @@ else {
       }
     }
   } catch (error) {
-    console.error(
-      `agent-run: ${controller.signal.aborted ? 'agent-run terminated' : error instanceof LauncherConfigError || error instanceof OutputBusyError ? error.message : 'invalid arguments or configuration'}`,
-    );
-    process.exitCode = controller.signal.aborted
-      ? 143
-      : error instanceof OutputBusyError
-        ? 1
-        : 2;
+    const reason = controller.signal.aborted
+      ? 'cancelled'
+      : !executing || error instanceof LauncherConfigError
+        ? 'config'
+        : 'io';
+    const code = reason === 'cancelled' ? 143 : reason === 'config' ? 2 : 1;
+    const diagnostic = reason === 'cancelled'
+      ? 'agent-run terminated'
+      : error instanceof LauncherConfigError || error instanceof OutputBusyError
+        ? error.message
+        : reason === 'config' ? 'invalid arguments or configuration' : 'io';
+    console.error(`agent-run: ${diagnostic}`);
+    process.exitCode = code;
     if (
       fallback.out &&
-      !fallback.out.startsWith('-') &&
       !fallback.out.includes('\0') &&
       !fallback.dry &&
       !(error instanceof TmuxLaunchError) &&
@@ -172,8 +178,8 @@ else {
     )
       await preflightFailure(
         { out: fallback.out },
-        controller.signal.aborted ? 143 : 2,
-        controller.signal.aborted ? 'cancelled' : 'config',
+        code,
+        reason,
         undefined,
         fallback.reservation,
         controller.signal,

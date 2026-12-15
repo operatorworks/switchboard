@@ -7,6 +7,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  realpathSync,
   readSync,
   renameSync,
   rmSync,
@@ -303,13 +304,15 @@ export async function acquireLease(
   reserve: () => Promise<string>;
   release: (immediate?: boolean) => Promise<void>;
 }> {
+  privateDir(out);
+  const leaseDir = realpathSync(out);
   const token = reservation || randomBytes(24).toString('hex');
   const transact = <T>(
     fn: (db: DatabaseSync) => T,
     abort?: AbortSignal,
     once = immediate,
   ): Promise<T> =>
-    transaction(out, '.agent-run-lease.sqlite', fn, abort, once);
+    transaction(leaseDir, '.agent-run-lease.sqlite', fn, abort, once);
   await transact((db) => {
     db.exec(
       'CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)',
@@ -332,7 +335,7 @@ export async function acquireLease(
         old.pid === process.pid &&
         old.identity === ownerIdentity &&
         groupsDead &&
-        pendingReleases.get(out) === old.token;
+        pendingReleases.get(leaseDir) === old.token;
       if (
         !matching &&
         !retryRelease &&
@@ -359,7 +362,7 @@ export async function acquireLease(
       JSON.stringify(value),
     );
   }, signal);
-  pendingReleases.delete(out);
+  pendingReleases.delete(leaseDir);
   const update = async (
     fn: (record: LeaseRecord) => LeaseRecord | null,
     signal?: AbortSignal,
@@ -399,7 +402,7 @@ export async function acquireLease(
         );
       } catch (error) {
         if (!(error instanceof OutputBusyError))
-          pendingReleases.set(out, token);
+          pendingReleases.set(leaseDir, token);
         throw error;
       }
     },

@@ -4,10 +4,11 @@ import { resolve } from 'node:path';
 export const semver = (value) =>
   typeof value === 'string' &&
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(value);
+export const releaseOrigin = 'https://github.com/operatorworks/switchboard/releases';
 export function manifest({
   version,
   artifact,
-  baseUrl = 'https://github.com/operatorworks/switchboard/releases',
+  baseUrl = releaseOrigin,
 }) {
   if (
     !semver(version) ||

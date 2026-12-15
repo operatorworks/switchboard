@@ -132,14 +132,18 @@ test('TS.nested_shims_delegate_directly_to_the_real_command', (t) => {
   assert.equal(r.stdout, join(s.bin, 'pytest'));
 });
 
-test('TS.clean_exit_survives_deadline_during_confirmed_group_drain', async (t) => {
-  const s = new Sandbox(t, b);
-  s.stubScript('codex', `(trap '' TERM; touch "$STUB_DIR/armed"; exec sleep 15) &
+test('TS.deadline_during_group_drain_preserves_the_native_status', async (t) => {
+  for (const code of [0, 3]) {
+    const s = new Sandbox(t, b);
+    s.stubScript('codex', `(trap '' TERM; touch "$STUB_DIR/armed"; exec sleep 15) &
 while [ ! -f "$STUB_DIR/armed" ]; do sleep 0.02; done
-exit 0
+exit ${code}
 `);
-  const result = await s.run('fix', ['--model', 'sol', '--timeout', '2s']);
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(s.jsonl('runs.jsonl')[0].result, 'ok');
-  assert.match(end(s), /\nDONE\n/);
+    const result = await s.run('fix', ['--model', 'sol', '--timeout', '2s']);
+    assert.equal(result.status, 124, result.stderr);
+    const [row] = s.jsonl('runs.jsonl');
+    assert.equal(row.exit_code, code);
+    assert.equal(row.result, 'timeout');
+    assert.match(end(s), /\nSTOP\nreason=timeout/);
+  }
 });

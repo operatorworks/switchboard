@@ -33,7 +33,7 @@ link() {
     if [ -n "$bin_source" ] || [ "${prior%/*}" != "$owner" ] ||
        [ "$target" != "$prior/assets/${src##*/}" ] || [ ! -f "$target" ] ||
        [ ! -f "$prior/.agent-run-owned" ] || [ -L "$prior/.agent-run-owned" ] ||
-       ! printf '%s\n' "${prior##*/}" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+       ! printf '%s\n' "${prior##*/}" | awk '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ {ok=1} END {exit !(NR==1 && ok)}'; then
       echo 'Skipping foreign symlink' >&2
       [ "$src" != "$bin_source" ] || return 1
       return 0

@@ -310,6 +310,26 @@ test('TS.installer_checksum_origin_and_pin', (t) => {
     assert.equal(readlinkSync(f.bin), target);
   }
 });
+test('TS.local_smoke_checks_the_packaged_digest', (t) => {
+  const f = fixture(t);
+  const path = join(f.dir, 'agent-run-manifest.json');
+  const packaged = manifest({ version, artifact: f.artifact });
+  const relocate = () => spawnSync(process.execPath, ['distribution/relocate-manifest.mjs', path], {
+    env: f.s.env, encoding: 'utf8',
+  });
+  for (const corrupt of [true, false]) {
+    const digest = JSON.parse(packaged).sha256.node;
+    writeFileSync(path, corrupt ? packaged.replace(digest, '0'.repeat(64)) : packaged);
+    const relocated = relocate();
+    assert.equal(relocated.status, 0, relocated.stderr);
+    const installed = f.install();
+    if (corrupt) {
+      assert.notEqual(installed.status, 0);
+      assert.match(installed.stderr, /checksum/);
+    } else assert.equal(installed.status, 0, installed.stderr);
+  }
+});
+
 test('TS.installer_runtime_and_rollback', async (t) => {
   const f = fixture(t);
   const installs = await Promise.all(
@@ -338,7 +358,7 @@ test('TS.installer_runtime_and_rollback', async (t) => {
   });
   assert.equal(rebound.status, 0, rebound.stderr);
   assert.equal(rebound.stdout, `agent-run v${version}\n`);
-  const alternate = '0.2.0';
+  const alternate = version.replace(/\d+$/, (patch) => String(BigInt(patch) + 1n));
   const altDir = join(f.origin, 'download', 'v' + alternate);
   mkdirSync(altDir);
   const altArtifact = join(altDir, 'agent-run.mjs');
@@ -410,6 +430,11 @@ exec /bin/sh "$@"
   rmSync(join(f.s.bin, 'sh'));
   assert.equal(f.install().status, 0);
   const assets = join(versionDir, 'assets');
+  const profile = join(assets, 'astra.config.toml');
+  const original = text(profile);
+  writeFileSync(profile, 'modified');
+  assert.match(f.install().stderr, /immutable version mismatch/);
+  writeFileSync(profile, original);
   renameSync(assets, assets + '.original');
   symlinkSync(assets + '.original', assets);
   assert.notEqual(f.install().status, 0);
@@ -527,6 +552,22 @@ test('TS.installer_refuses_a_linked_root_and_a_linked_ownership_marker', (t) => 
   symlinkSync(wrapper, f.bin);
   assert.notEqual(f.install().status, 0);
   assert.equal(readlinkSync(f.bin), wrapper);
+});
+
+test('TS.installer_preserves_helper_from_non_version_directory', (t) => {
+  const f = fixture(t);
+  const prior = join(f.s.env.AGENT_RUN_INSTALL_DATA_DIR, 'other\nv1.0.0', 'assets');
+  mkdirSync(prior, { recursive: true });
+  writeFileSync(join(prior, '../.agent-run-owned'), '');
+  const target = join(prior, 'routing.toml');
+  writeFileSync(target, 'prior routing');
+  const config = join(f.s.home, '.config/spark-agents');
+  mkdirSync(config, { recursive: true });
+  const link = join(config, 'routing.toml');
+  symlinkSync(target, link);
+  const installed = f.install();
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.equal(readlinkSync(link), target);
 });
 
 test('TS.interrupted_installer_releases_only_its_acquired_lock', async (t) => {

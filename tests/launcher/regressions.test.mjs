@@ -1,4 +1,5 @@
 import { test, before, after } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import {
   copyFileSync,
@@ -162,6 +163,12 @@ test('PassTwo.test_a_bad_argument_with_an_explicit_out_still_leaves_an_end_file'
   const out = join(s.dir, 'o2');
   assert.equal((await s.run('fix', ['--model', 'nope'], { out })).status, 2);
   assert.match(text(join(out, '.end')), /^EXIT=2 .*\nSTOP/);
+  const dashed = spawnSync(process.execPath, s.command('fix', ['--model', 'nope', '--out=-report']), {
+    cwd: s.dir,
+    env: s.env,
+  });
+  assert.equal(dashed.status, 2);
+  assert.match(text(join(s.dir, '-report/.end')), /^EXIT=2 .*\nSTOP/);
   const ignored = join(s.dir, 'ignored');
   assert.equal((await s.run('fix', ['--', '--out', ignored])).status, 2);
   assert(!existsSync(ignored));

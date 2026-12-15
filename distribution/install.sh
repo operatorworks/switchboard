@@ -163,7 +163,8 @@ if [ ! -e "$final" ] && [ ! -L "$final" ] &&
 else
  [ ! -L "$final" ] && [ -d "$final" ] && [ -f "$final/.agent-run-owned" ] || fail 'foreign version directory'
  [ ! -L "$final/assets" ] && [ -d "$final/assets" ] || fail 'foreign assets directory'
- for file in agent-run.mjs agent-run .agent-run-owned assets/routing.toml assets/agy.sh assets/sol.config.toml assets/astra.config.toml assets/local-install.sh; do
+ for staged in "$stage/agent-run.mjs" "$stage/agent-run" "$stage/.agent-run-owned" "$stage"/assets/*; do
+  file=${staged#"$stage/"}
   [ -f "$final/$file" ] && [ ! -L "$final/$file" ] && cmp -s "$stage/$file" "$final/$file" || fail 'immutable version mismatch'
  done
  rm -rf "$stage"; stage=

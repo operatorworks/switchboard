@@ -1,7 +1,7 @@
 import { redact } from './environment.js';
 import { basename, join, resolve } from 'node:path';
 import { acquireLease, atomicWrite } from './state.js';
-import { checkOutput, clearOutput } from './artifacts.js';
+import { checkOutput, clearOutput, writeEnd } from './artifacts.js';
 import { prepare } from './routing.js';
 import { resolveExecutable, LauncherConfigError } from './config.js';
 import { probe, selfEntry } from './process.js';
@@ -115,12 +115,12 @@ export async function launchTmux(
       try {
         const rollback = await acquireLease(p.out, lease.token);
         try {
-          atomicWrite(
-            join(p.out, '.end'),
-            options.signal?.aborted
-              ? 'EXIT=143 CLI=- MODEL=-\nSTOP\nreason=agent-run terminated\n'
-              : 'EXIT=2 CLI=- MODEL=-\nSTOP\nreason=tmux launch failed\n',
-          );
+          const cancelled = options.signal?.aborted;
+          writeEnd(p.out, {
+            code: cancelled ? 143 : 2,
+            marker: 'STOP',
+            text: cancelled ? 'agent-run terminated' : 'tmux launch failed',
+          }, p.env);
         } finally {
           await rollback.release();
         }

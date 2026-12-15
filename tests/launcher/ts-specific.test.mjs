@@ -503,7 +503,7 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
     process.kill(group.pid, 'SIGKILL');
     assert.equal((await parent.result).status, 1);
     const evidence = text(join(lostOut, '.end'));
-    assert.match(evidence, /reason=cleanup-unconfirmed\n$/);
+    assert.match(evidence, /^EXIT=1 CLI=codex MODEL=gpt-6\.2-sol\nSTOP\nreason=cleanup-unconfirmed\n$/);
     const contender = await lost.run(
       'fix',
       ['--model', 'sol', '--timeout', '1s'],

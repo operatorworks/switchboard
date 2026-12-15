@@ -45,6 +45,7 @@ import {
   finish,
   writePrompt,
   writeStatus,
+  writeEnd,
 } from './artifacts.js';
 import type { Terminal } from './artifacts.js';
 import { DEFAULT_SHIMS, makeShims } from './shims.js';
@@ -120,6 +121,12 @@ function observer(
       /* Observers do not own the run. */
     }
   };
+}
+function matchContext(text: string, match: RegExpExecArray): string {
+  return text.slice(
+    Math.max(0, match.index - 80),
+    match.index + match[0].length + 160,
+  );
 }
 function tail(path: string, size: number): { raw: string; excerpt: string } {
   try {
@@ -216,10 +223,11 @@ export async function preflightFailure(
         code = 143;
         reason = 'cancelled';
       }
-      atomicWrite(
-        join(out, '.end'),
-        `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=${reason === 'cancelled' ? 'agent-run terminated' : reason}\n`,
-      );
+      writeEnd(out, {
+        code,
+        marker: 'STOP',
+        text: reason === 'cancelled' ? 'agent-run terminated' : reason,
+      }, environment ?? snapshot());
       written = true;
     }
   } catch {
@@ -276,7 +284,7 @@ export async function runPrepared(
     },
   };
   const terminal = (t: Terminal): RunResult => {
-    if (groups.size || t.reason === 'cleanup-unconfirmed') {
+    if (retain || groups.size || t.reason === 'cleanup-unconfirmed') {
       retain = true;
       t = {
         ...t,
@@ -549,9 +557,11 @@ export async function runPrepared(
             confirmed = result.confirmed;
             rc = result.status ? nativeCode(result.status) : null;
             terminationSignal = result.controllerSignal;
+            const drainedAfterDeadline =
+              confirmed && !groups.size && deadline.signal.aborted;
             kind = signal?.aborted
               ? 'cancelled'
-              : result.kind === 'cancelled' || result.kind === 'timeout'
+              : drainedAfterDeadline || result.kind === 'cancelled' || result.kind === 'timeout'
                 ? 'timeout'
                 : result.kind === 'stall'
                   ? 'stall'
@@ -619,6 +629,7 @@ export async function runPrepared(
               );
           }
           let matched = '';
+          let when: Date | null = null;
           if (kind === 'error') {
             const stderrTail = tail(join(p.out, 'run.err'), 1 << 20);
             const text = stderrTail.raw + '\n' + stdoutTail.raw;
@@ -626,18 +637,14 @@ export async function runPrepared(
             const match = rx ? new RegExp(rx, 'i').exec(text) : null;
             if (match) {
               kind = 'limit';
+              when = parseReset(matchContext(text, match));
               const safe = redact(
                 stderrTail.excerpt + '\n' + stdoutTail.excerpt,
                 p.env,
               );
               const safeMatch = new RegExp(rx!, 'i').exec(safe);
               matched = safeMatch
-                ? safe
-                    .slice(
-                      Math.max(0, safeMatch.index - 80),
-                      safeMatch.index + safeMatch[0].length + 160,
-                    )
-                    .trim()
+                ? matchContext(safe, safeMatch).trim()
                 : '[REDACTED]';
             }
           }
@@ -707,7 +714,6 @@ export async function runPrepared(
             });
           let reset: Date | undefined;
           if (kind === 'limit') {
-            let when = parseReset(matched);
             if (when && +when <= Date.now()) when = null;
             if (
               !when &&

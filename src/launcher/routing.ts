@@ -34,9 +34,9 @@ export function candidates(
     order = [input.model];
     failover = false;
   } else if (t.seats) {
-    const alias = input.seat && t.seats[input.seat];
-    if (!alias) throw new LauncherConfigError('task needs --seat');
-    order = [alias];
+    if (!input.seat || !Object.hasOwn(t.seats, input.seat))
+      throw new LauncherConfigError('task needs --seat');
+    order = [t.seats[input.seat]!];
     failover = false;
   } else {
     order = [...t.order!];

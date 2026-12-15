@@ -185,3 +185,14 @@ test('TS.limit_journal_omits_a_credential_split_at_the_stdout_boundary', async (
   assert.match(excerpt, /usage limit/);
   assert(!excerpt.includes(suffix));
 });
+
+test('TS.limit_reset_at_the_stdout_boundary_survives_excerpt_redaction', async (t) => {
+  const s = new Sandbox(t, b);
+  const message = 'usage limit reached; try again at 2099-01-01T00:00:00Z'.padEnd(2048);
+  s.stubScript('codex', `printf '%s' ' ${message}'\nexit 1\n`);
+  assert.equal((await s.run('fix', ['--model', 'sol'])).status, 75);
+  const [row] = s.jsonl('limits.jsonl');
+  assert.equal(row.matched_text, '[REDACTED]');
+  assert.equal(row.reset_at, '2099-01-01T00:00:00Z');
+  assert.equal(row.reset_guess, false);
+});
