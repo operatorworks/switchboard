@@ -1,16 +1,37 @@
 # Launcher live qualification
 
-Status: PENDING. This implementation session deliberately performs no live provider proof and no review gauntlet. Release/adoption is blocked until the follow-up session completes two independent review passes and then all four proof cases on the final candidate inputs.
+Status: PASS. All four live proof cases passed on the final candidate after three correctness rounds and the maintainability pass.
 
-Use Node 24.22.3/npm 11.19.1, concurrency1, an explicit frozen routing fixture, and the built artifact whose input identity matches the candidate. The driver refuses CI and skips without AGENT_RUN_LIVE=1. Run after the final fixes and version selection:
+Environment: Linux aarch64, Node 24.22.3, npm 11.19.1. The built package artifact `dist/launcher/cli.js` was used; its SHA-256 is recorded below and matched the artifact the driver reported for every case.
 
-```sh
-env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --cli claude --model sonnet
-env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --cli codex --model sol
-env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --cli agy --model neon
-env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --stub-failover
+| Case | Command | Result |
+| --- | --- | --- |
+| claude/sonnet | `env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --cli claude --model sonnet` | PASS launcher live claude exit=0 marker=DONE last=LAUNCHER_OK |
+| codex/sol | `env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --cli codex --model sol` | PASS launcher live codex exit=0 marker=DONE last=LAUNCHER_OK |
+| agy/neon | `env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --cli agy --model neon` | PASS launcher live agy exit=0 marker=DONE output=LAUNCHER_OK |
+| stub failover | `env -u CLAUDE_CODE_OAUTH_TOKEN DD_INSTRUMENT_SERVICE_WITH_APM=false AGENT_RUN_LIVE=1 node scripts/launcher-live.mjs --stub-failover` | PASS launcher stub-failover attempts=codex:limit,agy:ok cooldown=codex marker=DONE exit=0 |
+
+Proof date: 2026-12-15. Raw transcripts and private state are kept outside the repository.
+
+```json
+{
+  "schema": 1,
+  "version": "0.1.0",
+  "inputs_sha256": "90d82ac12bbe72d15cd3457bed71eab432fe9347149bc8c9a2675b824effaa85",
+  "candidate_sha": "01286256e3848909cf2f50819dc583cd1d009292",
+  "artifact_sha256": "3f94f8cda464d4acd379d559c10bbbf86f9f4268a86f13f2d7f30a18b6999384",
+  "tools": {
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "claude": "2.1.337",
+    "codex": "0.177.0",
+    "agy": "1.5.31"
+  },
+  "checks": {
+    "claude": "PASS",
+    "codex": "PASS",
+    "agy": "PASS",
+    "stub-failover": "PASS"
+  }
+}
 ```
-
-Record date, observed candidate SHA, architecture, normalized Node/npm/CLI versions, alias/model, exact normalized command, marker/exit and sanitized acceptance line. Keep raw transcripts/state private. Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded. Never list, attach to or kill unrelated tmux sessions. No sudo. At most four build/test jobs. Do not print secrets.
-
-The final page must contain exactly one fenced JSON proof record: schema1, version, inputs_sha256, candidate_sha, artifact_sha256, tools containing node/npm/claude/codex/agy versions, and checks containing claude/codex/agy/stub-failover with PASS values. No record is fabricated here. `distribution/release-check.mjs` rejects this pending page and stale fingerprints/digests. The input fingerprint excludes this page, permitting a proof-only commit. A real auth/quota failure stays BLOCKED/NOT RUN with a retry gate, never PASS.
