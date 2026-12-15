@@ -8,6 +8,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -18,6 +19,7 @@ import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DatabaseSync } from 'node:sqlite';
+import { liveGroup } from './activity.js';
 import type { LauncherCli } from './types.js';
 export const iso = (date: Date = new Date()): string =>
   date.toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -200,8 +202,9 @@ export async function appendJsonl(
       const length = fstatSync(fd).size;
       try {
         if (length) {
-          const bytes = readFileSync(fd);
-          if (bytes.at(-1) !== 10)
+          const byte = Buffer.alloc(1);
+          readSync(fd, byte, 0, 1, length - 1);
+          if (byte[0] !== 10)
             throw new Error('incomplete JSONL tail; owner repair required');
         }
         const bytes = Buffer.from(JSON.stringify(record) + '\n');
@@ -282,7 +285,7 @@ export async function acquireLease(
         (typeof processIdentity(old.pid) === 'string' &&
           processIdentity(old.pid) !== old.identity);
       const groupsDead = old.groups.every(
-        (g) => processIdentity(g.pid) === null,
+        (g) => processIdentity(g.pid) === null && liveGroup(g.pid) === false,
       );
       if (
         !matching &&

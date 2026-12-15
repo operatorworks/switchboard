@@ -7,7 +7,7 @@ bin_source=${AGENT_RUN_BIN_SOURCE:-}
 dry=0
 set_codex=0
 for arg in "$@"; do case "$arg" in --dry-run) dry=1;; --set-codex-default) set_codex=1;; *) echo 'invalid helper option' >&2; exit 2;; esac; done
-home=${HOME:?HOME required}
+home=${HOME:-$(cd ~ && pwd -P)}
 install_dir=${INSTALL_DIR:-$home/.local/bin}
 config_dir=${XDG_CONFIG_HOME:-$home/.config}
 shim_dir=${AGENT_RUN_SHIM_DIR:-$home/.local/shims}

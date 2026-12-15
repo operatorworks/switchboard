@@ -3,6 +3,7 @@ import {
   accessSync,
   constants,
   existsSync,
+  lstatSync,
   readFileSync,
   realpathSync,
   statSync,
@@ -382,6 +383,15 @@ interface Ceiling {
 const policies = new WeakMap<Routing, readonly Ceiling[]>();
 export const ceilingsFor = (cfg: Routing): readonly Ceiling[] =>
   policies.get(cfg) ?? [];
+function configExists(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw new LauncherConfigError('cannot inspect routing file');
+  }
+}
 async function loadRoutingUnchecked(
   options: LoadRoutingOptions,
 ): Promise<Routing> {
@@ -397,7 +407,7 @@ async function loadRoutingUnchecked(
   ];
   const basePath = explicit
     ? resolve(explicit)
-    : choices.find((p) => existsSync(p));
+    : choices.find((p) => configExists(p));
   const read = (path: string): Table => {
     try {
       return parseRouting(readFileSync(path, 'utf8'), redact(path, env));
@@ -417,7 +427,7 @@ async function loadRoutingUnchecked(
   retain();
   for (const dir of [...new Set([root, repo])]) {
     const path = join(dir, '.agents/routing.toml');
-    if (!existsSync(path)) continue;
+    if (!configExists(path)) continue;
     const layer = read(path);
     checkLayer(layer, redact(path, env), true);
     raw = mergeConfig(raw, layer);

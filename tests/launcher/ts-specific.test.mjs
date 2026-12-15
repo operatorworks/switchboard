@@ -23,6 +23,7 @@ before(async () => {
     'environment',
     'artifacts',
     'limits',
+    'activity',
   ]);
 });
 after(() => rmSync(b.dir, { recursive: true, force: true }));
@@ -358,6 +359,49 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
   assert(!existsSync(join(out, '.end')));
   active.kill('SIGTERM');
   assert.equal((await active.result).status, 143);
+  // Record the full owned group before intentionally losing its anchor.
+  const lost = new Sandbox(t, b);
+  lost.stubScript(
+    'codex',
+    'echo $$ > "$STUB_DIR/native.pid"\ntrap "" TERM\nsleep 60\n',
+  );
+  const lostOut = join(lost.dir, 'lost-anchor');
+  const parent = lost.start('fix', ['--model', 'sol'], { out: lostOut });
+  assert(await lost.waitFor(() => existsSync(join(lost.stub, 'native.pid'))));
+  await sleep(100);
+  const lease = await b.helpers.transaction(
+    lostOut,
+    '.agent-run-lease.sqlite',
+    (db) =>
+      JSON.parse(db.prepare('SELECT value FROM lease WHERE id=1').get().value),
+  );
+  const group = lease.groups[0];
+  assert(group);
+  const members = b.helpers.groupMembers(group.pid);
+  assert(members?.length > 1);
+  try {
+    process.kill(group.pid, 'SIGKILL');
+    assert.equal((await parent.result).status, 1);
+    const evidence = text(join(lostOut, '.end'));
+    assert.match(evidence, /cleanup=unconfirmed/);
+    const contender = await lost.run(
+      'fix',
+      ['--model', 'sol', '--timeout', '1s'],
+      { out: lostOut },
+    );
+    assert.equal(contender.status, 1);
+    assert.equal(text(join(lostOut, '.end')), evidence);
+  } finally {
+    for (const member of members)
+      if (
+        b.helpers.processIdentity(member.pid) === member.identity &&
+        alive(member.pid)
+      )
+        process.kill(member.pid, 'SIGKILL');
+    assert(
+      await lost.waitFor(() => members.every((member) => !alive(member.pid))),
+    );
+  }
 });
 test('TS.sigint_and_exit_collisions', async (t) => {
   const s = new Sandbox(t, b);

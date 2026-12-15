@@ -182,9 +182,7 @@ export function finish(p: Prepared, terminal: Terminal): RunResult {
       /* The caller receives evidenceWritten=false. */
     }
   }
-  return {
-    marker,
-    exitCode: code,
+  const base = {
     runId: p.runId,
     out: redact(p.out, p.env),
     ...(terminal.cli ? { cli: terminal.cli } : {}),
@@ -195,4 +193,9 @@ export function finish(p: Prepared, terminal: Terminal): RunResult {
     evidenceWritten: written,
     artifacts: artifacts(p.out, p.env),
   };
+  if (marker === 'DONE' && code === 0)
+    return { ...base, marker: 'DONE', exitCode: 0 };
+  if (marker === 'BLOCKED' && (code === 75 || code === 78))
+    return { ...base, marker: 'BLOCKED', exitCode: code };
+  return { ...base, marker: 'STOP', exitCode: code };
 }

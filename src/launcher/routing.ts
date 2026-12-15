@@ -84,6 +84,9 @@ export async function prepare(
   options: LauncherOptions = {},
 ) {
   const env = snapshot(options.environment);
+  const [major, minor, patch] = process.versions.node.split('.').map(Number);
+  if (major !== 24 || minor! < 22 || (minor === 22 && patch! < 3))
+    throw new LauncherConfigError('unsupported Node version');
   if (
     process.platform === 'win32' ||
     process.release.name !== 'node' ||

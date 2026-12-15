@@ -116,9 +116,7 @@ export type RunReason =
   | 'io'
   | 'internal'
   | 'cleanup-unconfirmed';
-export interface RunResult {
-  readonly marker: 'DONE' | 'BLOCKED' | 'STOP';
-  readonly exitCode: number;
+export interface RunResultBase {
   readonly runId?: string;
   readonly out?: string;
   readonly cli?: LauncherCli;
@@ -129,3 +127,10 @@ export interface RunResult {
   readonly evidenceWritten: boolean;
   readonly artifacts: Readonly<Record<string, ArtifactRef>>;
 }
+
+export type RunResult = RunResultBase &
+  (
+    | { readonly marker: 'DONE'; readonly exitCode: 0 }
+    | { readonly marker: 'BLOCKED'; readonly exitCode: 75 | 78 }
+    | { readonly marker: 'STOP'; readonly exitCode: number }
+  );

@@ -88,7 +88,7 @@ function zoned(
 ): Date | null {
   if (!valid(y, m, d, h, min)) return null;
   const wall = Date.UTC(y, m - 1, d, h, min);
-  if (!zone) return new Date(wall + now.getTimezoneOffset() * 60000);
+  if (!zone) return new Date(wall + new Date().getTimezoneOffset() * 60000);
   const offsets = [
     ...new Set(
       [-2, -1, 0, 1, 2].map((days) =>
@@ -142,7 +142,12 @@ export function parseReset(text: string, now: Date = new Date()): Date | null {
       seconds +=
         +n[1]! *
         { d: 86400, h: 3600, m: 60, s: 1 }[n[2]![0]!.toLowerCase() as 'd']!;
-    if (seconds > 0) return new Date(+now + seconds * 1000);
+    if (
+      seconds > 0 &&
+      Number.isFinite(seconds) &&
+      Number.isFinite(+now + seconds * 1000)
+    )
+      return new Date(+now + seconds * 1000);
   }
   const c =
     /(?:resets?|try again)(?: at)? +(\d{1,2})(?::(\d\d))? ?([ap]m)(?: *\(([^)]+)\))?/i.exec(
