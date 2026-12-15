@@ -3,10 +3,59 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-
 import { fixtureBuild } from './support/build.mjs';
 import { Sandbox, text } from './support/sandbox.mjs';
-let b; before(async()=>{ b=await fixtureBuild({after(){}},['config','state','limits','shims','environment','run']); }); after(()=>rmSync(b.dir,{recursive:true,force:true}));
-const ok=async(s,task='fix',args=['--model','sol'],options={})=>{const r=await s.run(task,args,options);assert.equal(r.status,0,r.stderr);return r;};
-test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix',async t=>{const s=new Sandbox(t,b);s.installStub('tmux',text('tests/launcher/support/tmux_stub.sh'));const r=await ok(s,'implement',['--tmux','--bot','fixture','--timeout','30m']);const info=JSON.parse(r.stdout);assert(info.tmux_session.startsWith('agentrun-repo-implement-'));assert(info.tmux_session.endsWith(info.run_id));const lines=text(join(s.stub,'tmux.calls')).trim().split('\n');assert.equal(lines.length,1);assert(lines[0].startsWith(`new-session -d -s ${info.tmux_session} `));assert(lines[0].includes(`--run-id ${info.run_id}`));assert(lines[0].includes('AGENT_RUN_STATE_DIR='));assert(!lines[0].includes('--tmux'));assert.equal(s.calls().length,0);});
-test('Tmux.test_the_inner_run_inside_tmux_exports_the_same_run_id',async t=>{const s=new Sandbox(t,b);await ok(s,'fix',['--model','sol','--run-id','fixed-id-1']);assert.equal(s.calls('codex')[0].AGENT_RUN_ID,'fixed-id-1');assert.equal(s.jsonl('runs.jsonl')[0].run_id,'fixed-id-1');});
+let b;
+before(async () => {
+  b = await fixtureBuild({ after() {} }, [
+    'config',
+    'state',
+    'limits',
+    'shims',
+    'environment',
+    'run',
+  ]);
+});
+after(() => rmSync(b.dir, { recursive: true, force: true }));
+const ok = async (s, task = 'fix', args = ['--model', 'sol'], options = {}) => {
+  const r = await s.run(task, args, options);
+  assert.equal(r.status, 0, r.stderr);
+  return r;
+};
+test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix', async (t) => {
+  const s = new Sandbox(t, b);
+  s.installStub('tmux', text('tests/launcher/support/tmux_stub.sh'));
+  const r = await ok(s, 'implement', [
+    '--tmux',
+    '--bot',
+    'fixture',
+    '--timeout',
+    '30m',
+  ]);
+  const info = JSON.parse(r.stdout);
+  assert(info.tmux_session.startsWith('agentrun-repo-implement-'));
+  assert(info.tmux_session.endsWith(info.run_id));
+  const lines = text(join(s.stub, 'tmux.calls')).trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert(lines[0].startsWith(`new-session -d -s ${info.tmux_session} `));
+  assert(lines[0].includes(`--run-id ${info.run_id}`));
+  assert(lines[0].includes('AGENT_RUN_STATE_DIR='));
+  assert(!lines[0].includes('--tmux'));
+  assert.equal(s.calls().length, 0);
+  s.installStub(
+    'tmux',
+    '#!/bin/sh\n# Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.\nfor command do :; done\nAGENT_RUN_SERVER_SECRET=server-private-canary sh -c "$command"\n',
+  );
+  s.stubScript(
+    'codex',
+    `printenv AGENT_RUN_SERVER_SECRET > ${JSON.stringify(join(s.stub, 'server-secret'))} || true\n`,
+  );
+  await ok(s, 'fix', ['--tmux', '--model', 'sol']);
+  assert.equal(text(join(s.stub, 'server-secret')), '');
+});
+test('Tmux.test_the_inner_run_inside_tmux_exports_the_same_run_id', async (t) => {
+  const s = new Sandbox(t, b);
+  await ok(s, 'fix', ['--model', 'sol', '--run-id', 'fixed-id-1']);
+  assert.equal(s.calls('codex')[0].AGENT_RUN_ID, 'fixed-id-1');
+  assert.equal(s.jsonl('runs.jsonl')[0].run_id, 'fixed-id-1');
+});

@@ -1,84 +1,341 @@
-import { chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync, constants } from 'node:fs';
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  ftruncateSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+  constants,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import type { LauncherCli } from './types.js';
-export const iso = (date: Date = new Date()): string => date.toISOString().replace(/\.\d{3}Z$/,'Z');
-export function noSymlink(path: string): void { try { if (lstatSync(path).isSymbolicLink()) throw new Error('unsafe managed symlink'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; } }
-export function privateDir(path: string): void { noSymlink(path); mkdirSync(path,{ recursive:true, mode:0o700 }); }
-export function atomicWrite(path: string, text: string): void {
-  privateDir(dirname(path)); noSymlink(path);
-  const tmp = join(dirname(path),`.agent-run-${process.pid}-${randomBytes(8).toString('hex')}.tmp`);
-  try { writeFileSync(tmp,text,{flag:'wx',mode:0o600}); renameSync(tmp,path); } finally { rmSync(tmp,{force:true}); }
+export const iso = (date: Date = new Date()): string =>
+  date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+export function noSymlink(path: string): void {
+  try {
+    if (lstatSync(path).isSymbolicLink())
+      throw new Error('unsafe managed symlink');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
 }
-export function readJson(path: string): unknown { try { noSymlink(path); return JSON.parse(readFileSync(path,'utf8')); } catch (error) { if (error instanceof SyntaxError || ['ENOENT'].includes((error as NodeJS.ErrnoException).code || '')) return undefined; throw error; } }
-export async function transaction<T>(dir: string, name: string, fn: (db: DatabaseSync) => T, signal?: AbortSignal): Promise<T> {
-  privateDir(dir); const path = join(dir,name);
-  for (const suffix of ['','-journal','-wal','-shm']) noSymlink(path+suffix);
+export function privateDir(path: string): void {
+  noSymlink(path);
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+}
+export function atomicWrite(path: string, text: string): void {
+  privateDir(dirname(path));
+  noSymlink(path);
+  const tmp = join(
+    dirname(path),
+    `.agent-run-${process.pid}-${randomBytes(8).toString('hex')}.tmp`,
+  );
+  try {
+    writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 });
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+export function readJson(path: string): unknown {
+  try {
+    noSymlink(path);
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    if (
+      error instanceof SyntaxError ||
+      ['ENOENT'].includes((error as NodeJS.ErrnoException).code || '')
+    )
+      return undefined;
+    throw error;
+  }
+}
+export async function transaction<T>(
+  dir: string,
+  name: string,
+  fn: (db: DatabaseSync) => T,
+  signal?: AbortSignal,
+): Promise<T> {
+  privateDir(dir);
+  const path = join(dir, name);
+  for (const suffix of ['', '-journal', '-wal', '-shm'])
+    noSymlink(path + suffix);
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(path,{timeout:0}); chmodSync(path,0o600);
+  const db = new DatabaseSync(path, { timeout: 0 });
+  chmodSync(path, 0o600);
   const started = performance.now();
   try {
     while (true) {
       signal?.throwIfAborted();
-      try { db.exec('BEGIN IMMEDIATE'); break; } catch (error) { if (!/busy|locked/i.test(String(error)) || performance.now()-started>10000) throw new Error('coordination unavailable'); await sleep(25+Math.random()*25,undefined,signal ? {signal} : {}); }
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        break;
+      } catch (error) {
+        if (
+          !/busy|locked/i.test(String(error)) ||
+          performance.now() - started > 10000
+        )
+          throw new Error('coordination unavailable');
+        await sleep(
+          25 + Math.random() * 25,
+          undefined,
+          signal ? { signal } : {},
+        );
+      }
     }
-    try { signal?.throwIfAborted(); const result=fn(db); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; }
-  } finally { db.close(); for (const suffix of ['-journal','-wal','-shm']) if (existsSync(path+suffix)) chmodSync(path+suffix,0o600); }
+    try {
+      signal?.throwIfAborted();
+      const result = fn(db);
+      db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  } finally {
+    db.close();
+    for (const suffix of ['-journal', '-wal', '-shm'])
+      if (existsSync(path + suffix)) chmodSync(path + suffix, 0o600);
+  }
 }
-const coordinate = <T>(state: string, fn: () => T, signal?: AbortSignal): Promise<T> => transaction(state,'.agent-run-coordination.sqlite',fn,signal);
-export async function nextCounter(state: string, task: string, advance = true, signal?: AbortSignal): Promise<number> {
-  const get = (): { data: Record<string,unknown>; count: number } => {
-    const raw = readJson(join(state,'rotation.json')); const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string,unknown> : {};
-    const v = data[task]; return {data,count:typeof v === 'number' && Number.isSafeInteger(v) && v>=0 ? v : 0};
+const coordinate = <T>(
+  state: string,
+  fn: () => T,
+  signal?: AbortSignal,
+): Promise<T> =>
+  transaction(state, '.agent-run-coordination.sqlite', fn, signal);
+export async function nextCounter(
+  state: string,
+  task: string,
+  advance = true,
+  signal?: AbortSignal,
+): Promise<number> {
+  const get = (): { data: Record<string, unknown>; count: number } => {
+    const raw = readJson(join(state, 'rotation.json'));
+    const data =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    const v = data[task];
+    return {
+      data,
+      count: typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0,
+    };
   };
   if (!advance) return get().count;
-  return coordinate(state,() => { const {data,count}=get(); if (count >= Number.MAX_SAFE_INTEGER) throw new Error('rotation exhausted'); data[task]=count+1; atomicWrite(join(state,'rotation.json'),JSON.stringify(data)+'\n'); return count; },signal);
+  return coordinate(
+    state,
+    () => {
+      const { data, count } = get();
+      if (count >= Number.MAX_SAFE_INTEGER)
+        throw new Error('rotation exhausted');
+      data[task] = count + 1;
+      atomicWrite(join(state, 'rotation.json'), JSON.stringify(data) + '\n');
+      return count;
+    },
+    signal,
+  );
 }
-export function readCooldown(state: string, cli: LauncherCli, now = Date.now()): Date | null {
-  const raw = readJson(join(state,'cooldown',`${cli}.json`));
-  const reset = raw && typeof raw === 'object' && 'reset_at' in raw && typeof raw.reset_at === 'string' ? Date.parse(raw.reset_at) : NaN;
-  return Number.isFinite(reset) && reset>now ? new Date(reset) : null;
+export function readCooldown(
+  state: string,
+  cli: LauncherCli,
+  now = Date.now(),
+): Date | null {
+  const raw = readJson(join(state, 'cooldown', `${cli}.json`));
+  const reset =
+    raw &&
+    typeof raw === 'object' &&
+    'reset_at' in raw &&
+    typeof raw.reset_at === 'string'
+      ? Date.parse(raw.reset_at)
+      : NaN;
+  return Number.isFinite(reset) && reset > now ? new Date(reset) : null;
 }
-export async function setCooldown(state: string, cli: LauncherCli, until: Date, info: { model?: string; run_id?: string; set_at?: string }, signal?: AbortSignal): Promise<Date> {
-  return coordinate(state,() => { const current=readCooldown(state,cli); if (current && current>until) return current; privateDir(join(state,'cooldown')); atomicWrite(join(state,'cooldown',`${cli}.json`),JSON.stringify({reset_at:iso(until),...info})+'\n'); return until; },signal);
+export async function setCooldown(
+  state: string,
+  cli: LauncherCli,
+  until: Date,
+  info: { model?: string; run_id?: string; set_at?: string },
+  signal?: AbortSignal,
+): Promise<Date> {
+  return coordinate(
+    state,
+    () => {
+      const current = readCooldown(state, cli);
+      if (current && current > until) return current;
+      privateDir(join(state, 'cooldown'));
+      atomicWrite(
+        join(state, 'cooldown', `${cli}.json`),
+        JSON.stringify({ reset_at: iso(until), ...info }) + '\n',
+      );
+      return until;
+    },
+    signal,
+  );
 }
-export async function appendJsonl(path: string, record: object, signal?: AbortSignal): Promise<void> {
-  await coordinate(dirname(path),() => {
-    noSymlink(path); const fd=openSync(path,constants.O_CREAT|constants.O_RDWR|constants.O_NOFOLLOW,0o600); const length=fstatSync(fd).size;
-    try {
-      if (length) { const bytes=readFileSync(fd); if (bytes.at(-1)!==10) throw new Error('incomplete JSONL tail; owner repair required'); }
-      const bytes=Buffer.from(JSON.stringify(record)+'\n'); if (bytes.length>2**21) throw new Error('record too large');
-      try { let written=0; while (written<bytes.length) written+=writeSync(fd,bytes,written,bytes.length-written,length+written); } catch { ftruncateSync(fd,length); throw new Error('record write failed'); }
-    } finally { closeSync(fd); }
-  },signal);
+export async function appendJsonl(
+  path: string,
+  record: object,
+  signal?: AbortSignal,
+): Promise<void> {
+  await coordinate(
+    dirname(path),
+    () => {
+      noSymlink(path);
+      const fd = openSync(
+        path,
+        constants.O_CREAT | constants.O_RDWR | constants.O_NOFOLLOW,
+        0o600,
+      );
+      const length = fstatSync(fd).size;
+      try {
+        if (length) {
+          const bytes = readFileSync(fd);
+          if (bytes.at(-1) !== 10)
+            throw new Error('incomplete JSONL tail; owner repair required');
+        }
+        const bytes = Buffer.from(JSON.stringify(record) + '\n');
+        if (bytes.length > 2 ** 21) throw new Error('record too large');
+        try {
+          let written = 0;
+          while (written < bytes.length)
+            written += writeSync(
+              fd,
+              bytes,
+              written,
+              bytes.length - written,
+              length + written,
+            );
+        } catch {
+          ftruncateSync(fd, length);
+          throw new Error('record write failed');
+        }
+      } finally {
+        closeSync(fd);
+      }
+    },
+    signal,
+  );
 }
 export function processIdentity(pid: number): string | null | undefined {
-  try { const s=readFileSync(`/proc/${pid}/stat`,'utf8'); return s.slice(s.lastIndexOf(')')+2).trim().split(/\s+/)[19]; }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined; }
+  try {
+    const s = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return s
+      .slice(s.lastIndexOf(')') + 2)
+      .trim()
+      .split(/\s+/)[19];
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? null
+      : undefined;
+  }
 }
-export interface GroupRecord { pid: number; identity: string }
-interface LeaseRecord { token: string; pid: number; identity: string; kind: 'active' | 'reserved'; expires: number; groups: GroupRecord[] }
+export interface GroupRecord {
+  pid: number;
+  identity: string;
+}
+interface LeaseRecord {
+  token: string;
+  pid: number;
+  identity: string;
+  kind: 'active' | 'reserved';
+  expires: number;
+  groups: GroupRecord[];
+}
 export class OutputBusyError extends Error {}
-export async function acquireLease(out: string, reservation?: string): Promise<{ token: string; updateGroups: (groups: GroupRecord[]) => Promise<void>; reserve: () => Promise<string>; release: () => Promise<void> }> {
-  const token=reservation || randomBytes(24).toString('hex');
-  const transact = <T>(fn: (db: DatabaseSync) => T): Promise<T> => transaction(out,'.agent-run-lease.sqlite',fn);
-  await transact(db => {
-    db.exec('CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)');
-    const row=db.prepare('SELECT value FROM lease WHERE id=1').get();
+export async function acquireLease(
+  out: string,
+  reservation?: string,
+): Promise<{
+  token: string;
+  updateGroups: (groups: GroupRecord[]) => Promise<void>;
+  reserve: () => Promise<string>;
+  release: () => Promise<void>;
+}> {
+  const token = reservation || randomBytes(24).toString('hex');
+  const transact = <T>(fn: (db: DatabaseSync) => T): Promise<T> =>
+    transaction(out, '.agent-run-lease.sqlite', fn);
+  await transact((db) => {
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)',
+    );
+    const row = db.prepare('SELECT value FROM lease WHERE id=1').get();
     if (row) {
-      const old=JSON.parse(String(row.value)) as LeaseRecord;
-      const matching = reservation && old.token===reservation && old.kind==='reserved' && old.expires>Date.now();
-      const dead = processIdentity(old.pid) === null || (typeof processIdentity(old.pid)==='string' && processIdentity(old.pid)!==old.identity);
-      const groupsDead=old.groups.every(g => processIdentity(g.pid) === null);
-      if (!matching && (!(old.kind==='reserved' && old.expires<Date.now()) && (!dead || !groupsDead))) throw new OutputBusyError('output is owned');
-      if (reservation && !matching) throw new OutputBusyError('invalid output reservation');
-    } else if (reservation) throw new OutputBusyError('missing output reservation');
-    const identity=processIdentity(process.pid); if (!identity) throw new Error('owner identity unavailable');
-    const value: LeaseRecord={token,pid:process.pid,identity,kind:'active',expires:0,groups:[]};
-    db.prepare('INSERT OR REPLACE INTO lease(id,value) VALUES(1,?)').run(JSON.stringify(value));
+      const old = JSON.parse(String(row.value)) as LeaseRecord;
+      const matching =
+        reservation &&
+        old.token === reservation &&
+        old.kind === 'reserved' &&
+        old.expires > Date.now();
+      const dead =
+        processIdentity(old.pid) === null ||
+        (typeof processIdentity(old.pid) === 'string' &&
+          processIdentity(old.pid) !== old.identity);
+      const groupsDead = old.groups.every(
+        (g) => processIdentity(g.pid) === null,
+      );
+      if (
+        !matching &&
+        !(old.kind === 'reserved' && old.expires < Date.now()) &&
+        (!dead || !groupsDead)
+      )
+        throw new OutputBusyError('output is owned');
+      if (reservation && !matching)
+        throw new OutputBusyError('invalid output reservation');
+    } else if (reservation)
+      throw new OutputBusyError('missing output reservation');
+    const identity = processIdentity(process.pid);
+    if (!identity) throw new Error('owner identity unavailable');
+    const value: LeaseRecord = {
+      token,
+      pid: process.pid,
+      identity,
+      kind: 'active',
+      expires: 0,
+      groups: [],
+    };
+    db.prepare('INSERT OR REPLACE INTO lease(id,value) VALUES(1,?)').run(
+      JSON.stringify(value),
+    );
   });
-  const update = async (fn: (record: LeaseRecord) => LeaseRecord | null): Promise<void> => { await transact(db => { const row=db.prepare('SELECT value FROM lease WHERE id=1').get(); if (!row) return; const record=JSON.parse(String(row.value)) as LeaseRecord; if (record.token!==token) throw new OutputBusyError('output ownership changed'); const next=fn(record); if (next) db.prepare('UPDATE lease SET value=? WHERE id=1').run(JSON.stringify(next)); else db.prepare('DELETE FROM lease WHERE id=1').run(); }); };
-  return {token,updateGroups: groups=>update(r=>({...r,groups})),reserve:async()=>{await update(r=>({...r,kind:'reserved',expires:Date.now()+60000})); return token;},release:()=>update(r=>r.groups.length ? r : null)};
+  const update = async (
+    fn: (record: LeaseRecord) => LeaseRecord | null,
+  ): Promise<void> => {
+    await transact((db) => {
+      const row = db.prepare('SELECT value FROM lease WHERE id=1').get();
+      if (!row) return;
+      const record = JSON.parse(String(row.value)) as LeaseRecord;
+      if (record.token !== token)
+        throw new OutputBusyError('output ownership changed');
+      const next = fn(record);
+      if (next)
+        db.prepare('UPDATE lease SET value=? WHERE id=1').run(
+          JSON.stringify(next),
+        );
+      else db.prepare('DELETE FROM lease WHERE id=1').run();
+    });
+  };
+  return {
+    token,
+    updateGroups: (groups) => update((r) => ({ ...r, groups })),
+    reserve: async () => {
+      await update((r) => ({
+        ...r,
+        kind: 'reserved',
+        expires: Date.now() + 60000,
+      }));
+      return token;
+    },
+    release: () => update((r) => (r.groups.length ? r : null)),
+  };
 }

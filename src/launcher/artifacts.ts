@@ -1,39 +1,198 @@
-import { copyFileSync, existsSync, lstatSync, readdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite, iso, noSymlink, privateDir } from './state.js';
-import { redact } from './environment.js';
+import type { Environment } from './environment.js';
+import { redact, snapshot } from './environment.js';
 import type { Prepared } from './routing.js';
-import type { ArtifactRef, LauncherCli, RunReason, RunResult } from './types.js';
-export const SAFETY = 'Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.';
-export const FOOTER = "Rules for any test or build you run: use timeout --foreground -k 10 900 (or less) for Godot, pytest, cargo test, go test and similar commands. The phrase timeout 900 is guidance; use --foreground to retain process-group ownership. Never leave a command running with no time limit.";
-const managed = ['prompt.md','prompt.in','run.log','run.err','STATUS.md','.end','last.md','shims','.agent-run-lease.sqlite','.agent-run-lease.sqlite-journal','.agent-run-lease.sqlite-wal','.agent-run-lease.sqlite-shm'];
+import type {
+  ArtifactRef,
+  LauncherCli,
+  RunReason,
+  RunResult,
+} from './types.js';
+export const SAFETY =
+  'Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.';
+export const FOOTER =
+  'Rules for any test or build you run: use timeout --foreground -k 10 900 (or less) for Godot, pytest, cargo test, go test and similar commands. The phrase timeout 900 is guidance; use --foreground to retain process-group ownership. Never leave a command running with no time limit.';
+const managed = [
+  'prompt.md',
+  'prompt.in',
+  'run.log',
+  'run.err',
+  'STATUS.md',
+  '.end',
+  'last.md',
+  'shims',
+  '.agent-run-lease.sqlite',
+  '.agent-run-lease.sqlite-journal',
+  '.agent-run-lease.sqlite-wal',
+  '.agent-run-lease.sqlite-shm',
+];
 export function checkOutput(out: string): void {
   noSymlink(out);
-  for (const name of managed) noSymlink(join(out,name));
-  if (existsSync(out)) for (const name of readdirSync(out)) if (/^run\.\d/.test(name)) noSymlink(join(out,name));
+  for (const name of managed) noSymlink(join(out, name));
+  if (existsSync(out))
+    for (const name of readdirSync(out))
+      if (/^run\.\d/.test(name)) noSymlink(join(out, name));
 }
 export function clearOutput(out: string): void {
-  checkOutput(out); privateDir(out);
-  for (const name of readdirSync(out)) if (['.end','last.md','run.log','run.err'].includes(name) || /^run\.\d/.test(name)) {
-    const path=join(out,name); if (!lstatSync(path).isFile()) throw new Error('invalid managed artifact'); rmSync(path);
+  checkOutput(out);
+  privateDir(out);
+  for (const name of readdirSync(out))
+    if (
+      ['.end', 'last.md', 'run.log', 'run.err'].includes(name) ||
+      /^run\.\d/.test(name)
+    ) {
+      const path = join(out, name);
+      if (!lstatSync(path).isFile())
+        throw new Error('invalid managed artifact');
+      rmSync(path);
+    }
+}
+export function writePrompt(p: Prepared): void {
+  atomicWrite(
+    join(p.out, 'prompt.md'),
+    p.prompt.replace(/\n+$/, '') +
+      '\n\n---\n' +
+      (p.cfg.defaults.prompt_footer ?? FOOTER) +
+      '\n' +
+      SAFETY +
+      '\n',
+  );
+}
+export function writeStatus(
+  p: Prepared,
+  state: string,
+  extra: Record<string, string | number> = {},
+): void {
+  const fields: Record<string, string | number> = {
+    run: p.runId,
+    bot: p.bot,
+    task: p.input.task,
+    repo: p.repo,
+    state,
+    started: p.started ?? iso(),
+    heartbeat: iso(),
+    timeout: `${Math.trunc(p.timeout)}s`,
+    stall: `${Math.trunc(p.stall)}s`,
+    ...extra,
+  };
+  atomicWrite(
+    join(p.out, 'STATUS.md'),
+    '# agent-run status\n\n' +
+      Object.entries(fields)
+        .map(
+          ([key, value]) =>
+            `- ${key.replaceAll('_', ' ')}: ${redact(String(value), p.env).replace(/[\r\n]/g, ' ')}`,
+        )
+        .join('\n') +
+      '\n',
+  );
+}
+export function archive(out: string, attempt: number, alias: string): void {
+  for (const [from, to] of [
+    ['run.log', `run.${attempt}.${alias}.log`],
+    ['run.err', `run.${attempt}.${alias}.err`],
+    ['last.md', `run.${attempt}.${alias}.last.md`],
+  ]) {
+    const src = join(out, from!);
+    if (existsSync(src)) {
+      noSymlink(src);
+      const dest = join(out, to!);
+      noSymlink(dest);
+      copyFileSync(src, dest);
+    }
   }
 }
-export function writePrompt(p: Prepared): void { atomicWrite(join(p.out,'prompt.md'),p.prompt.replace(/\n+$/,'')+'\n\n---\n'+(p.cfg.defaults.prompt_footer ?? FOOTER)+'\n'+SAFETY+'\n'); }
-export function writeStatus(p: Prepared, state: string, extra: Record<string,string|number> = {}): void {
-  const fields: Record<string,string|number> = {run:p.runId,bot:p.bot,task:p.input.task,repo:p.repo,state,started:p.started ?? iso(),heartbeat:iso(),timeout:`${Math.trunc(p.timeout)}s`,stall:`${Math.trunc(p.stall)}s`,...extra};
-  atomicWrite(join(p.out,'STATUS.md'),'# agent-run status\n\n'+Object.entries(fields).map(([key,value])=>`- ${key.replaceAll('_',' ')}: ${redact(String(value),p.env).replace(/[\r\n]/g,' ')}`).join('\n')+'\n');
+export function artifacts(
+  out?: string,
+  environment?: Environment,
+): Record<string, ArtifactRef> {
+  if (!out) return {};
+  return Object.fromEntries(
+    [
+      ['prompt', 'prompt.md'],
+      ['status', 'STATUS.md'],
+      ['end', '.end'],
+      ['stdout', 'run.log'],
+      ['stderr', 'run.err'],
+      ['last', 'last.md'],
+    ].map(([key, file]) => {
+      const path = join(out, file!);
+      const present = existsSync(path);
+      return [
+        key,
+        {
+          path: redact(path, environment ?? snapshot()),
+          present,
+          writeStatus: present ? 'written' : 'absent',
+        },
+      ];
+    }),
+  );
 }
-export function archive(out: string, attempt: number, alias: string): void { for (const [from,to] of [['run.log',`run.${attempt}.${alias}.log`],['run.err',`run.${attempt}.${alias}.err`],['last.md',`run.${attempt}.${alias}.last.md`]]) { const src=join(out,from!); if (existsSync(src)) { noSymlink(src); const dest=join(out,to!); noSymlink(dest); copyFileSync(src,dest); } } }
-export function artifacts(out?: string): Record<string,ArtifactRef> { if (!out) return {}; return Object.fromEntries([['prompt','prompt.md'],['status','STATUS.md'],['end','.end'],['stdout','run.log'],['stderr','run.err'],['last','last.md']].map(([key,file])=>{const path=join(out,file!);const present=existsSync(path);return [key,{path,present,writeStatus:present?'written':'absent'}];})); }
-export interface Terminal { code: number; marker: RunResult['marker']; reason?: RunReason; text?: string; cli?: LauncherCli; model?: string; cliExit?: number; resetAt?: string }
+export interface Terminal {
+  code: number;
+  marker: RunResult['marker'];
+  reason?: RunReason;
+  text?: string;
+  cli?: LauncherCli;
+  model?: string;
+  cliExit?: number;
+  resetAt?: string;
+}
 export function finish(p: Prepared, terminal: Terminal): RunResult {
-  let code=terminal.code; let marker=terminal.marker; let reason=terminal.reason; let written=false;
+  let code = terminal.code;
+  let marker = terminal.marker;
+  let reason = terminal.reason;
+  let written = false;
   try {
-    writeStatus(p,marker,{cli:terminal.cli||'-',model:terminal.model||'-',exit:code});
-    atomicWrite(join(p.out,'.end'),`EXIT=${code} CLI=${terminal.cli||'-'} MODEL=${terminal.model||'-'}\n${marker}\n`+(terminal.resetAt?`reset_at=${terminal.resetAt}\n`:terminal.text?`reason=${redact(terminal.text,p.env).replace(/[\r\n]/g,' ')}\n`:'')); written=true;
+    writeStatus(p, marker, {
+      cli: terminal.cli || '-',
+      model: terminal.model || '-',
+      exit: code,
+    });
+    atomicWrite(
+      join(p.out, '.end'),
+      `EXIT=${code} CLI=${terminal.cli || '-'} MODEL=${terminal.model || '-'}\n${marker}\n` +
+        (terminal.resetAt
+          ? `reset_at=${terminal.resetAt}\n`
+          : terminal.text
+            ? `reason=${redact(terminal.text, p.env).replace(/[\r\n]/g, ' ')}\n`
+            : ''),
+    );
+    written = true;
   } catch {
-    code=code===143||code===124?code:1; marker='STOP'; reason='io';
-    try { atomicWrite(join(p.out,'.end'),`EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=io\n`); written=true; } catch { /* The caller receives evidenceWritten=false. */ }
+    code = code === 143 || code === 124 ? code : 1;
+    marker = 'STOP';
+    reason = 'io';
+    try {
+      atomicWrite(
+        join(p.out, '.end'),
+        `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=io\n`,
+      );
+      written = true;
+    } catch {
+      /* The caller receives evidenceWritten=false. */
+    }
   }
-  return {marker,exitCode:code,runId:p.runId,out:p.out,...(terminal.cli?{cli:terminal.cli}:{}),...(terminal.model?{model:terminal.model}:{}),...(reason?{reason}:{}),...(terminal.cliExit!==undefined?{cliExit:terminal.cliExit}:{}),...(terminal.resetAt?{resetAt:terminal.resetAt}:{}),evidenceWritten:written,artifacts:artifacts(p.out)};
+  return {
+    marker,
+    exitCode: code,
+    runId: p.runId,
+    out: redact(p.out, p.env),
+    ...(terminal.cli ? { cli: terminal.cli } : {}),
+    ...(terminal.model ? { model: terminal.model } : {}),
+    ...(reason ? { reason } : {}),
+    ...(terminal.cliExit !== undefined ? { cliExit: terminal.cliExit } : {}),
+    ...(terminal.resetAt ? { resetAt: terminal.resetAt } : {}),
+    evidenceWritten: written,
+    artifacts: artifacts(p.out, p.env),
+  };
 }
