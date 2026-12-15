@@ -4,7 +4,7 @@
 
 Claude, Codex, Cursor, and Pi each have their own SDK, their own event shapes, and their own idea of what a "session" is. Switchboard puts a small, strict, dependency-free layer in front of them. It gives you typed adapter contracts, session references you can validate, bounded event streams, an AG-UI projection for your frontend, and OpenTelemetry GenAI spans for your tracing backend.
 
-> **Status:** a private, pre-release package (`@operatorworks/switchboard@private source package`, `"private": true`). It is not published to npm. Node `>=24.22.3 <25`, ESM only. The Claude and Codex adapters are explicitly **unqualified**, and the Pi adapter still needs separate live provider qualification. See [Honest status](#honest-status).
+> **Status:** a private package; launcher release versions are separate from adapter qualification. `@operatorworks/switchboard` keeps `"private": true` and is not published to npm. Node `>=24.22.3 <25`, ESM only. The Claude and Codex adapters are explicitly **unqualified**, and the Pi adapter still needs separate live provider qualification. See [Honest status](#honest-status).
 
 ## What makes it different
 
@@ -48,6 +48,7 @@ Everything is a subpath export of one package. Import only what you need.
 | `/agui` | Projection of observed facts into pinned AG-UI 1.0 output | `@ag-ui/core@1.0.4` |
 | `/observability` | Records observed agent, model-request, and tool boundaries as OpenTelemetry GenAI spans | `@opentelemetry/api@1.9.0` |
 | `/baseline` | `createRunBaseline`: feed it a segment's `RunObservation`s and get AG-UI events and GenAI spans from the same evidence | both of the above |
+| `/launcher` | Local CLI task launcher: `runTask`, `loadRouting`, `planTask` and `agent-run` bin | none |
 | `/testkit` | Reusable qualification `contracts` and a reference `createFakeFixture` | none |
 | `/pi` | `createPiRuntime`: Pi SDK text and image sessions on OpenCode Go (caller supplies the model id) | `@earendil-works/pi-ai@1.5.2`, `@earendil-works/pi-coding-agent@1.5.2` |
 | `/codex` | `createCodexRuntime`: text chat over a ChatGPT subscription via the Codex CLI | `@openai/codex-sdk@0.169.0` (and Codex CLI 0.169.0 on `PATH`) |
@@ -122,7 +123,7 @@ For the Codex, Claude, and Cursor runtimes, the options and the uncertain-dispat
 
 ## Honest status
 
-- **Private and pre-release.** `private source package`, `"private": true`. This is a foundation, not a released library.
+- **Private and pre-release.** The package keeps `"private": true`; launcher versions do not attest adapter qualification.
 - **Claude and Codex adapters are unqualified.** Per the project's own docs, they have not been qualified as native integrations.
 - **Pi** has local SDK tests with provider HTTP stubbed. A live subscription still needs separate qualification.
 - **Cursor and the host adapters** make no native-qualification claim in this README. Treat them as unqualified too unless their [qualification notes](docs/qualification/) say otherwise.

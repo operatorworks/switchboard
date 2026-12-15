@@ -3,7 +3,8 @@
 The detailed contract notes for every Switchboard entry, adapter, and development check. Start with the [README](../README.md) for an overview.
 
 Switchboard is a Node-hosted TypeScript library for native agent interfaces and adapters.
-This foundation contains one private ESM package, `@operatorworks/switchboard@private package`.
+This foundation contains one private ESM package, `@operatorworks/switchboard`.
+Its separate `./launcher` API and `agent-run` bin launch local CLI tasks with no SDK peer.
 Its root module exports adapter contracts, native session envelopes, validation helpers, and bounded event streams.
 The optional `./agui` entry projects observed facts into pinned AG-UI 1.0 output.
 The optional `./pi` entry runs Pi SDK text and image sessions on OpenCode Go. The caller supplies the model id. The provider remains OpenCode Go, and an id missing from the bundled offline catalog is rejected.

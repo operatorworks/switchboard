@@ -42,6 +42,7 @@ Native runtimes may maintain their own session files. Those files do not make Sw
 A local request ID does not establish exactly-once execution.
 Future adapters must expose uncertainty after ambiguous native acceptance so the host can reconcile from supported native evidence.
 The host must not blindly resubmit a message, approval, or continuation after losing its acknowledgement.
+Adapter host launcher ownership remains unchanged; the standalone launcher owns only its own CLI groups.
 Cancellation does not imply rollback. Removing an observer does not imply cancellation.
 
 Direct native authentication and proxy authentication are separate configuration paths.
@@ -68,6 +69,7 @@ The host-facing adapter contract is [host-adapter-contract.md](host-adapter-cont
 
 | Source area | Responsibility | Allowed direction |
 | --- | --- | --- |
+| `src/launcher/` | Separate `./launcher` API and `agent-run` CLI groups | Own modules and bundled assets/parser only; Node builtins external. No inbound root/core/adapter imports |
 | `src/core/` | Public runtime contracts, the host-facing adapter contract, native session references, and bounded event delivery | No native SDK, adapter, or AG-UI dependency |
 | `adapters/claude/src/` | Claude text adapter (`./claude` entry) | May import Claude SDK peers and `node:` builtins. Must not be imported by `src/`. Public declarations must stay SDK-free. Compiled separately by `adapters/claude/tsconfig.json` |
 | `adapters/codex/src/` | Codex text adapter (`./codex` entry) | May import the Codex SDK peer and `node:` builtins. Must not be imported by `src/`. Public declarations must stay SDK-free. Compiled separately by `adapters/codex/tsconfig.json` |
@@ -498,5 +500,3 @@ subagent metadata despite an empty map, so support does not include cross-policy
 conversion. Model context, host SDK accesses and provider transport require
 separate consumer qualification. See the
 [control audit](../qualification/cursor-text-runtime.md).
-
-Launcher source ownership: `src/launcher/` imports only its own modules and bundled parser/assets, with only Node builtins external after bundling. Root, core and adapters never import it. Adapter host launcher ownership remains unchanged; the standalone launcher owns only its own CLI groups.
