@@ -9,6 +9,7 @@ import {
   readlinkSync,
   rmSync,
   symlinkSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -67,11 +68,14 @@ test('Installer.test_codex_default_is_only_touched_on_request_and_only_the_stale
   const cfg = join(s.home, '.codex/config.toml');
   mkdirSync(join(s.home, '.codex'));
   const original =
-    'model = "gpt-6.1-sol"\nmodel_reasoning_effort = "medium"\n[projects."/fixture"]\nmodel = "gpt-6.1-sol"\n';
+    'array = [\n [1, 2],\n]\nmodel = "gpt-6.1-sol"\nmodel_reasoning_effort = "medium"\n[projects."/fixture"]\nmodel = "gpt-6.1-sol"';
   writeFileSync(cfg, original);
   assert.equal(install(s).status, 0);
   assert.equal(text(cfg), original);
+  const before = statSync(cfg);
   assert.equal(install(s, ['--set-codex-default']).status, 0);
+  assert.notEqual(statSync(cfg).ino, before.ino);
+  assert.equal(statSync(cfg).mode, before.mode);
   assert.equal(text(cfg), original.replace('gpt-6.1-sol', 'gpt-6.2-sol'));
   assert.equal(text(cfg + '.bak-agent-run'), original);
 });

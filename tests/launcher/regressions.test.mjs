@@ -166,10 +166,16 @@ test('PassTwo.test_a_bad_argument_with_an_explicit_out_still_leaves_an_end_file'
   assert.equal((await s.run('fix', ['--', '--out', ignored])).status, 2);
   assert(!existsSync(ignored));
   assert.equal((await s.run('fix', ['--prompt', '--out', ignored])).status, 2);
-  assert(!existsSync(ignored));
+  assert.match(text(join(ignored, '.end')), /^EXIT=2 /);
+  assert.equal(
+    (await s.run('fix', ['--model', '--dry-run'], { out: join(s.dir, 'dry') }))
+      .status,
+    2,
+  );
+  assert(!existsSync(join(s.dir, 'dry')));
   assert.match((await s.run('fix', ['--cli', ''])).stderr, /agent-run:/);
   assert.equal(
-    (await s.run('fix', ['--prompt', '--version', '--model', 'sol'])).status,
+    (await s.run('fix', ['--prompt=--version', '--model', 'sol'])).status,
     0,
   );
   assert.equal(s.calls('codex').length, 1);

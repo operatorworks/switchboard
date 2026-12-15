@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite';
 import { spawnSync } from 'node:child_process';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -114,6 +116,63 @@ test('TS.api_abort_and_observer_isolation', async (t) => {
     (await b.api.runTask(input, { environment: s.env })).exitCode,
     0,
   );
+  const leaseWal = join(input.out, '.agent-run-lease.sqlite-wal');
+  const committed = await b.api.runTask(input, {
+    environment: s.env,
+    onEvent(event) {
+      if (event.kind === 'finished')
+        symlinkSync(join(s.dir, 'unused'), leaseWal);
+    },
+  });
+  assert.equal(committed.exitCode, 0);
+  assert.equal(committed.evidenceWritten, true);
+  assert.match(readFileSync(join(input.out, '.end'), 'utf8'), /\nDONE\n/);
+  rmSync(leaseWal);
+  s.stubScript('codex', `mkdir "${input.out}/.end"\n`);
+  const failedEnd = await b.api.runTask(input, { environment: s.env });
+  assert.equal(failedEnd.exitCode, 1);
+  assert.equal(failedEnd.evidenceWritten, false);
+  assert.match(
+    readFileSync(join(input.out, 'STATUS.md'), 'utf8'),
+    /state: STOP/,
+  );
+  rmSync(join(input.out, '.end'), { recursive: true });
+  s.installStub('codex', b.stub);
+  const db = new DatabaseSync(join(input.out, '.agent-run-lease.sqlite'));
+  db.exec('BEGIN EXCLUSIVE');
+  try {
+    const abort = AbortSignal.timeout(700);
+    const stopped = await b.api.runTask(input, {
+      environment: s.env,
+      signal: abort,
+    });
+    assert.equal(stopped.exitCode, 143);
+    assert.deepEqual(stopped.artifacts, {});
+  } finally {
+    db.close();
+  }
+  const coordination = new DatabaseSync(
+    join(s.state, '.agent-run-coordination.sqlite'),
+  );
+  try {
+    const timeout = await b.api.runTask(
+      { ...input, timeout: '2s' },
+      {
+        environment: s.env,
+        onEvent(event) {
+          if (event.kind === 'attempt-end')
+            coordination.exec('BEGIN EXCLUSIVE');
+        },
+      },
+    );
+    assert.equal(timeout.exitCode, 124);
+    assert.match(
+      readFileSync(join(input.out, '.end'), 'utf8'),
+      /reason=run timeout budget used/,
+    );
+  } finally {
+    coordination.close();
+  }
   for (const onEvent of [
     () => {
       throw new Error('private observer error');

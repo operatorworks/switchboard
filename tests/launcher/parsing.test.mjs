@@ -18,7 +18,14 @@ test('Parsing.test_real_claude_message', () =>
     ),
     '2026-11-16T16:00',
   ));
-test('Parsing.test_year_wraps_and_zones', () => {
+test('Parsing.test_year_wraps_and_zones', (t) => {
+  t.mock.method(Date.prototype, 'getTimezoneOffset', function () {
+    return this.getUTCMonth() === 6 ? 240 : 300;
+  });
+  assert.equal(
+    at('resets Jul 1, 2026 11:45pm', new Date('2026-07-01T03:30:00Z')),
+    '2026-07-02T03:45',
+  );
   assert.equal(
     at('resets Jan 2, 4pm (UTC)', new Date('2026-12-30T12:00:00Z')),
     '2027-01-02T16:00',
@@ -32,6 +39,9 @@ test('Parsing.test_other_shapes', () => {
     ['retry in 2 hours 30 minutes', '2026-12-14T14:30'],
     ['resets 4pm (UTC)', '2026-12-14T16:00'],
     ['resets 9am (UTC)', '2026-12-15T09:00'],
+    ['resets 0pm (UTC)', null],
+    ['resets 13pm (UTC)', null],
+    ['try again in 999999999999 days', null],
     ['something went wrong', null],
   ])
     assert.equal(at(s), want);

@@ -140,9 +140,14 @@ test('TS.manifest_format_and_version', (t) => {
   });
   assert.equal(admission.status, 17);
   const summary = join(s.dir, 'summary');
-  s.installStub('gh', `#!/bin/sh\nprintf '%s\\n' '[{"tagName":"v0.0.9"}]'\n`);
+  s.installStub(
+    'gh',
+    `#!/bin/sh
+case "$*" in *latestRelease*) echo v0.0.9;; *) exit 17;; esac
+`,
+  );
   const recovery = script(
-    'gh release list --exclude-drafts',
+    'gh api graphql',
     'gh release edit "$TAG" --prerelease=false',
   );
   assert.equal(
@@ -153,13 +158,21 @@ test('TS.manifest_format_and_version', (t) => {
     0,
   );
   assert.match(text(summary), /v0\.0\.9/);
-  assert.match(
-    workflow,
-    /build:\n\s+if: always\(\) && needs\.ci\.result == 'success'/,
+  s.installStub('gh', '#!/bin/sh\nexit 17\n');
+  assert.equal(
+    spawnSync('bash', ['-ec', recovery], {
+      cwd: s.dir,
+      env: { ...s.env, GITHUB_STEP_SUMMARY: summary },
+    }).status,
+    17,
   );
   assert.match(
     workflow,
-    /package:\n\s+if: always\(\) && needs\.build\.result == 'success'/,
+    /build:\n\s+if: always\(\) && !cancelled\(\) && needs\.ci\.result == 'success'/,
+  );
+  assert.match(
+    workflow,
+    /package:\n\s+if: always\(\) && !cancelled\(\) && needs\.build\.result == 'success'/,
   );
 
   writeFileSync(
@@ -244,7 +257,22 @@ test('TS.manifest_format_and_version', (t) => {
       '```json\n' + JSON.stringify(proof) + '\n```',
     );
   page();
-  assert(validateProof(s.repo, { version, artifact: f.artifact }));
+  assert.throws(
+    () => validateProof(s.repo, { version, artifact: f.artifact }),
+    /embedded build identity/,
+  );
+  const proofArtifact = join(s.dir, 'proof.mjs');
+  writeFileSync(
+    proofArtifact,
+    'console.log(JSON.stringify(' +
+      JSON.stringify({ version, inputs_sha256: proof.inputs_sha256 }) +
+      '))',
+  );
+  proof.artifact_sha256 = createHash('sha256')
+    .update(text(proofArtifact))
+    .digest('hex');
+  page();
+  assert(validateProof(s.repo, { version, artifact: proofArtifact }));
   proof.checks.agy = 'PENDING';
   page();
   assert.throws(() => validateProof(s.repo, { version }));
@@ -306,6 +334,77 @@ test('TS.installer_runtime_and_rollback', async (t) => {
   });
   assert.equal(rebound.status, 0, rebound.stderr);
   assert.equal(rebound.stdout, `agent-run v${version}\n`);
+  const alternate = '0.2.0';
+  const altDir = join(f.origin, 'download', 'v' + alternate);
+  mkdirSync(altDir);
+  const altArtifact = join(altDir, 'agent-run.mjs');
+  writeFileSync(
+    altArtifact,
+    `
+    import {execFileSync} from 'node:child_process';
+    if(process.argv[2]==='--version') console.log('agent-run v${alternate}');
+    else execFileSync(process.execPath,[${JSON.stringify(b.cli)},...process.argv.slice(2)],{stdio:'inherit'});
+  `,
+  );
+  writeFileSync(
+    join(altDir, 'agent-run-manifest.json'),
+    manifest({
+      version: alternate,
+      artifact: altArtifact,
+      baseUrl: f.s.env.BASE_URL,
+    }),
+  );
+  const paused = join(f.s.stub, 'paused');
+  const resume = join(f.s.stub, 'resume');
+  f.s.installStub(
+    'sh',
+    `#!/bin/sh
+case "$1" in */v${version}/assets/local-install.sh)
+  /bin/sh "$@" || exit 1
+  touch "${paused}"
+  for i in $(seq 1 100); do [ ! -f "${resume}" ] || exit 0; sleep 0.1; done
+  exit 1;;
+esac
+exec /bin/sh "$@"
+`,
+  );
+  const installPin = (tag) =>
+    new Promise((resolve, reject) => {
+      const child = spawn('/bin/sh', ['distribution/install.sh'], {
+        env: { ...f.s.env, INSTALL_VERSION: tag },
+        stdio: 'ignore',
+      });
+      child.once('error', reject);
+      child.once('exit', resolve);
+    });
+  const first = installPin('v' + version);
+  assert(await f.s.waitFor(() => existsSync(paused)));
+  const second = installPin('v' + alternate);
+  try {
+    assert(
+      await f.s.waitFor(
+        () =>
+          readdirSync(f.s.env.AGENT_RUN_INSTALL_DATA_DIR).some(
+            (n) =>
+              n.startsWith('.stage.') &&
+              existsSync(
+                join(f.s.env.AGENT_RUN_INSTALL_DATA_DIR, n, '.agent-run-owned'),
+              ),
+          ) ||
+          existsSync(join(f.s.env.AGENT_RUN_INSTALL_DATA_DIR, 'v' + alternate)),
+      ),
+    );
+  } finally {
+    writeFileSync(resume, '');
+  }
+  assert.deepEqual(await Promise.all([first, second]), [0, 0]);
+  const active = readlinkSync(f.bin).slice(0, -'/agent-run'.length);
+  assert.equal(
+    readlinkSync(join(f.s.home, '.config/spark-agents/routing.toml')),
+    join(active, 'assets/routing.toml'),
+  );
+  rmSync(join(f.s.bin, 'sh'));
+  assert.equal(f.install().status, 0);
   const assets = join(versionDir, 'assets');
   renameSync(assets, assets + '.original');
   symlinkSync(assets + '.original', assets);
@@ -361,7 +460,21 @@ test('TS.installer_runtime_and_rollback', async (t) => {
   writeFileSync(join(source, 'bin/agent-run'), 'source wrapper');
   symlinkSync(join(source, 'bin/agent-run'), f.bin);
   assert.notEqual(f.install().status, 0);
+  const routing = join(f.s.home, '.config/spark-agents/routing.toml');
+  rmSync(routing);
+  const checkoutAssets = join(source, 'src/launcher/assets');
+  mkdirSync(checkoutAssets, { recursive: true });
+  writeFileSync(join(checkoutAssets, 'routing.toml'), 'source settings');
+  symlinkSync(join(checkoutAssets, 'routing.toml'), routing);
+  assert.notEqual(f.install(['--replace-source-link', source]).status, 0);
+  assert.equal(readlinkSync(f.bin), join(source, 'bin/agent-run'));
+  assert.equal(readlinkSync(routing), join(checkoutAssets, 'routing.toml'));
+  rmSync(routing);
+  const foreignRouting = join(folder, 'routing.toml');
+  writeFileSync(foreignRouting, 'caller settings');
+  symlinkSync(foreignRouting, routing);
   assert.equal(f.install(['--replace-source-link', source]).status, 0);
+  assert.equal(readlinkSync(routing), foreignRouting);
   assert.equal(readlinkSync(f.bin), target);
 });
 test('TS.release_install_dry_run', (t) => {
@@ -380,10 +493,12 @@ test('TS.release_install_dry_run', (t) => {
   ])
     assert(r.stdout.includes(path));
   assert.equal(f.install(['--from-checkout', '']).status, 2);
+  assert.equal(f.install(['--replace-source-link', '--dry-run']).status, 2);
   assert.match(
     f.install(['--dry-run'], { INSTALL_VERSION: 'v0.1.0\nextraneous' }).stderr,
     /invalid pinned version/,
   );
+  assert.equal(f.install(['--dry-run'], { HOME: '' }).status, 0);
   assert(!existsSync(f.bin));
   assert(!existsSync(join(f.s.home, 'releases')));
   assert(!existsSync(join(f.s.home, '.config')));

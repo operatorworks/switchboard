@@ -21,6 +21,8 @@ else if (args[0] === '--internal-build-identity')
   );
 else {
   const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
   let fallback: { out?: string; reservation?: string; dry?: boolean } = {};
   try {
     const strings = [
@@ -53,7 +55,7 @@ else {
       'version',
     ])
       options[name] = { type: 'boolean' };
-    // Consume string values before interpreting flags, including in the error path.
+    // Keep missing values explicit so fallback evidence sees subsequent options.
     const normalized: string[] = [];
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!;
@@ -61,15 +63,14 @@ else {
         normalized.push(...args.slice(i));
         break;
       }
-      if (
-        arg.startsWith('--') &&
-        strings.includes(arg.slice(2)) &&
-        i + 1 < args.length &&
-        args[i + 1] !== '--' &&
-        (arg !== '--out' || !args[i + 1]!.startsWith('-'))
-      )
-        normalized.push(arg + '=' + args[++i]);
-      else normalized.push(arg);
+      if (arg.startsWith('--') && strings.includes(arg.slice(2))) {
+        const value = args[i + 1];
+        normalized.push(
+          arg +
+            '=' +
+            (value === undefined || value.startsWith('-') ? '' : args[++i]),
+        );
+      } else normalized.push(arg);
     }
     const parsing = { args: normalized, options, allowPositionals: true };
     const loose = parseArgs({ ...parsing, strict: false }).values;
@@ -80,14 +81,19 @@ else {
         : {}),
       dry: loose['dry-run'] === true,
     };
-    const { values: v, positionals } = parseArgs(parsing);
+    const {
+      values: v,
+      positionals,
+      tokens,
+    } = parseArgs({ ...parsing, tokens: true });
+    if (tokens.some((t) => t.kind === 'option' && t.value === ''))
+      throw new Error();
     if (v.version) console.log(`agent-run v${LAUNCHER_VERSION}`);
     else if (v.help)
       console.log(
         'agent-run <task> --repo <path> --prompt-file <file> [--model alias] [--seat opus|sol|agy] [--cli claude|codex|agy] [--timeout 60m] [--stall 20m] [--out dir] [--routing file] [--dry-run] [--tmux] [--worktree] [--wait|--no-wait] [--max-wait 6h] [--bot name] [--writer alias] [--brief file] [--prompt text]',
       );
     else {
-      if (strings.some((name) => v[name] === '')) throw new Error();
       if (positionals.length !== 1 || typeof v.repo !== 'string')
         throw new Error();
       const input: RunTaskInput = {
@@ -114,38 +120,36 @@ else {
         ),
         ...(v.seat ? { seat: v.seat as ReviewSeat } : {}),
         ...(v.cli ? { cli: v.cli as LauncherCli } : {}),
-        wait: !v['no-wait'],
+        wait:
+          tokens
+            .filter((t) => t.kind === 'option')
+            .filter((t) => t.name === 'wait' || t.name === 'no-wait')
+            .at(-1)?.rawName !== '--no-wait',
         worktree: !!v.worktree,
       };
       if (v['dry-run'])
         console.log(JSON.stringify(await planTask(input), null, 2));
       else {
-        const cancel = () => controller.abort();
-        const signals = ['SIGTERM', 'SIGHUP', 'SIGINT'] as const;
         for (const signal of signals) process.on(signal, cancel);
-        try {
-          if (v.tmux) {
-            console.log(
-              JSON.stringify(
-                await launchTmux(input, { signal: controller.signal }),
-              ),
+        if (v.tmux) {
+          console.log(
+            JSON.stringify(
+              await launchTmux(input, { signal: controller.signal }),
+            ),
+          );
+          process.exitCode = 0;
+        } else {
+          const options = { signal: controller.signal };
+          const result = await runPrepared(
+            await prepare(input, options),
+            options,
+            fallback.reservation,
+          );
+          process.exitCode = result.exitCode;
+          if (result.exitCode)
+            console.error(
+              `agent-run: ${result.reason ?? result.marker}${result.evidenceWritten ? '' : ' (no terminal evidence)'}`,
             );
-            process.exitCode = 0;
-          } else {
-            const options = { signal: controller.signal };
-            const result = await runPrepared(
-              await prepare(input, options),
-              options,
-              fallback.reservation,
-            );
-            process.exitCode = result.exitCode;
-            if (result.exitCode)
-              console.error(
-                `agent-run: ${result.reason ?? result.marker}${result.evidenceWritten ? '' : ' (no terminal evidence)'}`,
-              );
-          }
-        } finally {
-          for (const signal of signals) process.removeListener(signal, cancel);
         }
       }
     }
@@ -172,6 +176,10 @@ else {
         controller.signal.aborted ? 'cancelled' : 'config',
         undefined,
         fallback.reservation,
+        controller.signal,
       );
+    if (controller.signal.aborted) process.exitCode = 143;
+  } finally {
+    for (const signal of signals) process.removeListener(signal, cancel);
   }
 }

@@ -47,6 +47,20 @@ export function validateProof(root, { version, artifact } = {}) {
       proof.artifact_sha256
   )
     throw new Error('artifact proof mismatch');
+  if (artifact) {
+    const identity = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [resolve(artifact), '--internal-build-identity'],
+        { encoding: 'utf8', timeout: 10000 },
+      ),
+    );
+    if (
+      identity.version !== version ||
+      identity.inputs_sha256 !== proof.inputs_sha256
+    )
+      throw new Error('embedded build identity mismatch');
+  }
   return proof;
 }
 export function checkStableOrder(published, tag) {

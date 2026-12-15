@@ -49,7 +49,7 @@ export async function supervise(): Promise<void> {
         groupMembers(process.pid)?.filter(
           (m) => m.pid !== process.pid && m.state !== 'Z' && m.state !== 'X',
         );
-      if (members()?.length === 0) {
+      if ((!started || nativeDone) && members()?.length === 0) {
         send({ type: 'drained' });
         released = true;
         process.disconnect?.();
@@ -58,7 +58,7 @@ export async function supervise(): Promise<void> {
       process.kill(0, 'SIGTERM');
       const until = performance.now() + (nativeDone ? 2000 : 5000);
       while (performance.now() < until) {
-        if (members()?.length === 0) {
+        if ((!started || nativeDone) && members()?.length === 0) {
           send({ type: 'drained' });
           released = true;
           process.disconnect?.();

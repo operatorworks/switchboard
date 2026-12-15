@@ -51,8 +51,18 @@ export function atomicWrite(path: string, text: string): void {
 }
 export function readJson(path: string): unknown {
   try {
-    noSymlink(path);
-    return JSON.parse(readFileSync(path, 'utf8'));
+    noSymlink(dirname(path));
+    const fd = openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      if (!fstatSync(fd).isFile())
+        throw new Error('invalid managed state file');
+      return JSON.parse(readFileSync(fd, 'utf8'));
+    } finally {
+      closeSync(fd);
+    }
   } catch (error) {
     if (
       error instanceof SyntaxError ||
@@ -67,6 +77,7 @@ export async function transaction<T>(
   name: string,
   fn: (db: DatabaseSync) => T,
   signal?: AbortSignal,
+  immediate = false,
 ): Promise<T> {
   privateDir(dir);
   const path = join(dir, name);
@@ -84,6 +95,7 @@ export async function transaction<T>(
         break;
       } catch (error) {
         if (
+          immediate ||
           !/busy|locked/i.test(String(error)) ||
           performance.now() - started > 10000
         )
@@ -112,8 +124,9 @@ const coordinate = <T>(
   state: string,
   fn: () => T,
   signal?: AbortSignal,
+  immediate = false,
 ): Promise<T> =>
-  transaction(state, '.agent-run-coordination.sqlite', fn, signal);
+  transaction(state, '.agent-run-coordination.sqlite', fn, signal, immediate);
 export async function nextCounter(
   state: string,
   task: string,
@@ -225,7 +238,8 @@ export async function appendJsonl(
         closeSync(fd);
       }
     },
-    signal,
+    signal?.aborted ? undefined : signal,
+    signal?.aborted,
   );
 }
 export function processIdentity(pid: number): string | null | undefined {
@@ -253,10 +267,14 @@ interface LeaseRecord {
   expires: number;
   groups: GroupRecord[];
 }
+// Only this host can retry one of its own failed empty-lease releases.
+const pendingReleases = new Map<string, string>();
 export class OutputBusyError extends Error {}
 export async function acquireLease(
   out: string,
   reservation?: string,
+  signal?: AbortSignal,
+  immediate = false,
 ): Promise<{
   token: string;
   updateGroups: (groups: GroupRecord[]) => Promise<void>;
@@ -264,8 +282,11 @@ export async function acquireLease(
   release: () => Promise<void>;
 }> {
   const token = reservation || randomBytes(24).toString('hex');
-  const transact = <T>(fn: (db: DatabaseSync) => T): Promise<T> =>
-    transaction(out, '.agent-run-lease.sqlite', fn);
+  const transact = <T>(
+    fn: (db: DatabaseSync) => T,
+    abort?: AbortSignal,
+  ): Promise<T> =>
+    transaction(out, '.agent-run-lease.sqlite', fn, abort, immediate);
   await transact((db) => {
     db.exec(
       'CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)',
@@ -288,8 +309,15 @@ export async function acquireLease(
           ? liveGroup(g.pid) === false
           : typeof identity === 'string' && identity !== g.identity;
       });
+      const retryRelease =
+        old.kind === 'active' &&
+        old.pid === process.pid &&
+        old.identity === ownerIdentity &&
+        !old.groups.length &&
+        pendingReleases.get(out) === old.token;
       if (
         !matching &&
+        !retryRelease &&
         (old.kind === 'reserved'
           ? old.expires > Date.now()
           : !dead || !groupsDead)
@@ -312,13 +340,14 @@ export async function acquireLease(
     db.prepare('INSERT OR REPLACE INTO lease(id,value) VALUES(1,?)').run(
       JSON.stringify(value),
     );
-  });
+  }, signal);
+  pendingReleases.delete(out);
   const update = async (
     fn: (record: LeaseRecord) => LeaseRecord | null,
   ): Promise<void> => {
     await transact((db) => {
       const row = db.prepare('SELECT value FROM lease WHERE id=1').get();
-      if (!row) return;
+      if (!row) throw new OutputBusyError('output ownership changed');
       const record = JSON.parse(String(row.value)) as LeaseRecord;
       if (record.token !== token)
         throw new OutputBusyError('output ownership changed');
@@ -341,6 +370,14 @@ export async function acquireLease(
       }));
       return token;
     },
-    release: () => update((r) => (r.groups.length ? r : null)),
+    release: async () => {
+      try {
+        await update((r) => (r.groups.length ? r : null));
+      } catch (error) {
+        if (!(error instanceof OutputBusyError))
+          pendingReleases.set(out, token);
+        throw error;
+      }
+    },
   };
 }

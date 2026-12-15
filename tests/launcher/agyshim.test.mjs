@@ -14,13 +14,17 @@ import { spawnSync } from 'node:child_process';
 function agy(t) {
   const dir = mkdtempSync(join(tmpdir(), 'agy-shim-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const p of ['real', 'shims']) mkdirSync(join(dir, p));
+  for (const p of ['real', 'shims', 'alias']) mkdirSync(join(dir, p));
   writeFileSync(join(dir, 'real/agy'), '#!/bin/sh\necho "$@"\n');
   chmodSync(join(dir, 'real/agy'), 0o755);
   symlinkSync(resolve('src/launcher/assets/agy.sh'), join(dir, 'shims/agy'));
+  symlinkSync(resolve('src/launcher/assets/agy.sh'), join(dir, 'alias/agy'));
   return (args, env = {}) =>
     spawnSync('agy', args, {
-      env: { PATH: `${dir}/shims:${dir}/real:/usr/bin:/bin`, ...env },
+      env: {
+        PATH: `${dir}/shims:${dir}/alias:${dir}/real:/usr/bin:/bin`,
+        ...env,
+      },
       encoding: 'utf8',
       timeout: 5000,
     }).stdout.trim();

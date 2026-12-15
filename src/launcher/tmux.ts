@@ -22,7 +22,7 @@ export async function launchTmux(
   const tmux = resolveExecutable('tmux', p.cfg, p.env);
   if (!tmux) throw new LauncherConfigError('tmux unavailable');
   checkOutput(p.out);
-  const lease = await acquireLease(p.out);
+  const lease = await acquireLease(p.out, undefined, options.signal);
   let reserved = false;
   try {
     clearOutput(p.out);
@@ -30,7 +30,7 @@ export async function launchTmux(
     const token = await lease.reserve();
     reserved = true;
     const name =
-      `agentrun-${slug(basename(p.repo))}-${slug(input.task)}-${p.runId}`.replaceAll(
+      `agentrun-${slug(redact(basename(p.repo), p.env))}-${slug(input.task)}-${p.runId}`.replaceAll(
         '.',
         '-',
       );
@@ -83,9 +83,15 @@ export async function launchTmux(
     ];
     const envPairs = allowed
       .filter((k) => p.env[k] !== undefined && k !== 'AGENT_RUN_STATE_DIR')
-      .map(
-        (k) =>
-          `${k}=${['AGENT_RUN_ROUTING', 'XDG_CONFIG_HOME', 'HOME', 'CODEX_HOME'].includes(k) && p.env[k] ? resolve(p.env[k]!) : p.env[k]}`,
+      .map((k) =>
+        k === 'PATH'
+          ? 'PATH=' +
+            p.env
+              .PATH!.split(':')
+              .filter(Boolean)
+              .map((d) => resolve(d))
+              .join(':')
+          : `${k}=${['AGENT_RUN_ROUTING', 'XDG_CONFIG_HOME', 'HOME', 'CODEX_HOME'].includes(k) && p.env[k] ? resolve(p.env[k]!) : p.env[k]}`,
       );
     envPairs.push(
       `AGENT_RUN_STATE_DIR=${p.state}`,
@@ -108,7 +114,9 @@ export async function launchTmux(
         try {
           atomicWrite(
             join(p.out, '.end'),
-            'EXIT=2 CLI=- MODEL=-\nSTOP\nreason=tmux launch failed\n',
+            options.signal?.aborted
+              ? 'EXIT=143 CLI=- MODEL=-\nSTOP\nreason=agent-run terminated\n'
+              : 'EXIT=2 CLI=- MODEL=-\nSTOP\nreason=tmux launch failed\n',
           );
         } finally {
           await rollback.release();

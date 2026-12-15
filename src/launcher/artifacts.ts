@@ -191,11 +191,20 @@ export function finish(
   } catch {
     code = code === 143 || code === 124 ? code : 1;
     marker = 'STOP';
-    reason = 'io';
+    reason = terminal.reason === 'cleanup-unconfirmed' ? terminal.reason : 'io';
+    try {
+      writeStatus(p, marker, {
+        cli: terminal.cli || '-',
+        model: terminal.model || '-',
+        exit: code,
+      });
+    } catch {
+      /* Try to publish the terminal sentinel independently. */
+    }
     try {
       atomicWrite(
         join(p.out, '.end'),
-        `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=io\n`,
+        `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=${reason === 'cleanup-unconfirmed' ? terminal.text : 'io'}\n`,
       );
       written = true;
     } catch {

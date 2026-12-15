@@ -41,6 +41,17 @@ sleep 60
     1,
   );
   assert(!alive(+text(join(s.stub, 'orphan.pid'))));
+  const trapped = join(s.dir, 'trapped');
+  s.stubScript('codex', 'trap "" TERM\nexec sleep 60\n');
+  assert.equal(
+    (await s.run('fix', ['--model', 'sol', '--stall', '2s'], { out: trapped }))
+      .status,
+    1,
+  );
+  const row = s.jsonl('runs.jsonl').at(-1);
+  assert.equal(row.exit_code, null);
+  assert.equal(row.termination_signal, 'SIGKILL');
+  assert.match(text(join(trapped, 'run.log')), /EXIT=- \(codex\)/);
   // Only the owned native supervisor loses enumeration. The controller can still verify drainage.
   const preload = join(s.dir, 'unknown-members.cjs');
   writeFileSync(
@@ -99,7 +110,7 @@ test('Teardown.test_sigterm_while_waiting_for_a_reset_still_writes_end', async (
   const out = join(s.dir, 'waitout');
   const p = s.start(
     'review',
-    ['--seat', 'opus', '--wait', '--max-wait', '100h'],
+    ['--seat', 'opus', '--no-wait', '--wait', '--max-wait', '100h'],
     { out },
   );
   assert(
@@ -125,6 +136,8 @@ test('Teardown.test_sighup_kills_the_child_and_writes_end', async (t) => {
   assert.equal((await p.result).status, 143);
   assert.match(text(join(out, '.end')), /STOP/);
   assert(!alive(pid));
+  assert.equal(s.jsonl('runs.jsonl').at(-1).exit_code, 143);
+  assert.match(text(join(out, 'run.log')), /EXIT=143 \(codex\)/);
 });
 test('Teardown.test_an_old_end_file_does_not_survive_into_a_new_run', async (t) => {
   const s = new Sandbox(t, b);

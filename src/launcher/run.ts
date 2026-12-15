@@ -3,6 +3,7 @@ import {
   openSync,
   closeSync,
   readFileSync,
+  realpathSync,
   readSync,
   rmSync,
   statSync,
@@ -191,6 +192,7 @@ export async function preflightFailure(
   reason: Terminal['reason'] = 'config',
   environment?: Environment,
   reservation?: string,
+  signal?: AbortSignal,
 ): Promise<RunResult> {
   let lease: Awaited<ReturnType<typeof acquireLease>> | undefined;
   const out = input.out ? resolve(input.out) : undefined;
@@ -198,7 +200,11 @@ export async function preflightFailure(
   try {
     if (out) {
       checkOutput(out);
-      lease = await acquireLease(out, reservation);
+      lease = await acquireLease(out, reservation, undefined, true);
+      if (signal?.aborted) {
+        code = 143;
+        reason = 'cancelled';
+      }
       atomicWrite(
         join(out, '.end'),
         `EXIT=${code} CLI=- MODEL=-\nSTOP\nreason=${reason === 'cancelled' ? 'agent-run terminated' : reason}\n`,
@@ -210,8 +216,8 @@ export async function preflightFailure(
   } finally {
     try {
       await lease?.release();
-    } catch {
-      written = false;
+    } catch (error) {
+      if (error instanceof OutputBusyError) written = false;
     }
   }
   return {
@@ -220,7 +226,7 @@ export async function preflightFailure(
     reason,
     evidenceWritten: written,
     ...(out ? { out: redact(out, environment ?? snapshot()) } : {}),
-    artifacts: artifacts(out, environment, written),
+    artifacts: lease ? artifacts(out, environment, written) : {},
   };
 }
 export async function runPrepared(
@@ -233,6 +239,7 @@ export async function runPrepared(
   let last: { cli: LauncherCli; model: string } | undefined;
   const emit = observer(options, p.runId);
   const signal = options.signal;
+  const deadline = new AbortController();
   const groups = new Map<number, GroupRecord>();
   const archives: string[] = [];
   let updates = Promise.resolve();
@@ -274,9 +281,10 @@ export async function runPrepared(
   async function executeOwned(): Promise<RunResult> {
     try {
       checkOutput(p.out);
-      lease = await acquireLease(p.out, reservation);
+      lease = await acquireLease(p.out, reservation, signal);
       signal?.throwIfAborted();
       clearOutput(p.out);
+      const outputRoot = realpathSync(p.out);
       writePrompt(p);
       makeShims(join(p.out, 'shims'), [
         ...new Set([
@@ -286,7 +294,7 @@ export async function runPrepared(
       ]);
       signal?.throwIfAborted();
       const git = resolveExecutable('git', p.cfg, p.env)!;
-      if (p.input.worktree) {
+      if (p.order.length && p.input.worktree) {
         if (existsSync(join(p.out, 'worktree')))
           throw new LauncherConfigError('worktree path occupied');
         const r = await probe(
@@ -349,7 +357,6 @@ export async function runPrepared(
         p.order = candidates(p.cfg, p.input, counter).order;
       }
       const started = performance.now();
-      const deadline = new AbortController();
       let timeoutTimer: ReturnType<typeof setTimeout>;
       const armDeadline = (): void => {
         const remaining = p.timeout * 1000 - (performance.now() - started);
@@ -397,7 +404,7 @@ export async function runPrepared(
           if (executable) {
             previousDigest = await gitDigest(
               p.cwd,
-              p.out,
+              outputRoot,
               git,
               discoveryEnv(p.env),
               combined,
@@ -416,7 +423,7 @@ export async function runPrepared(
                 text: signal?.aborted
                   ? 'agent-run terminated'
                   : deadline.signal.aborted
-                    ? 'timeout'
+                    ? 'run timeout budget used'
                     : 'cleanup-unconfirmed',
                 ...last,
               });
@@ -454,6 +461,8 @@ export async function runPrepared(
           let seconds = 0;
           let confirmed = true;
           let terminationSignal: string | undefined;
+          const sampling = new AbortController();
+          const sampleSignal = AbortSignal.any([combined, sampling.signal]);
           let pendingDigest: Promise<void> | undefined;
           let digestChanged = false;
           let lastGit = 0;
@@ -466,10 +475,10 @@ export async function runPrepared(
               lastGit = performance.now();
               pendingDigest = gitDigest(
                 p.cwd,
-                p.out,
+                outputRoot,
                 git,
                 discoveryEnv(p.env),
-                combined,
+                sampleSignal,
                 ownership,
                 location,
               )
@@ -493,6 +502,7 @@ export async function runPrepared(
           if (executable) {
             lastGit = performance.now();
             argv[0] = executable;
+            let attemptTimedOut = false;
             const result = await ownedProcess({
               argv,
               cwd: p.cwd,
@@ -515,6 +525,8 @@ export async function runPrepared(
                 }),
               heartbeatSeconds: duration(p.cfg.defaults.heartbeat ?? 30),
             }).finally(async () => {
+              attemptTimedOut = deadline.signal.aborted;
+              sampling.abort();
               await pendingDigest;
             });
             seconds = result.duration;
@@ -523,7 +535,7 @@ export async function runPrepared(
             terminationSignal = result.controllerSignal;
             kind = signal?.aborted
               ? 'cancelled'
-              : deadline.signal.aborted || result.kind === 'timeout'
+              : attemptTimedOut || result.kind === 'timeout'
                 ? 'timeout'
                 : result.kind === 'stall'
                   ? 'stall'
@@ -595,36 +607,41 @@ export async function runPrepared(
             const match = rx ? new RegExp(rx, 'i').exec(text) : null;
             if (match) {
               kind = 'limit';
-              matched = redact(
-                text
-                  .slice(
-                    Math.max(0, match.index - 80),
-                    match.index + match[0].length + 160,
-                  )
-                  .trim(),
-                p.env,
-              );
+              const safe = redact(text, p.env);
+              const safeMatch = new RegExp(rx!, 'i').exec(safe);
+              matched = safeMatch
+                ? safe
+                    .slice(
+                      Math.max(0, safeMatch.index - 80),
+                      safeMatch.index + safeMatch[0].length + 160,
+                    )
+                    .trim()
+                : '[REDACTED]';
             }
           }
           kinds.push(kind);
           emit('attempt-end', spec.cli, attempt);
-          await appendJsonl(join(p.state, 'runs.jsonl'), {
-            ts: iso(),
-            bot: p.bot,
-            task: p.input.task,
-            cli: spec.cli,
-            alias,
-            model: spec.model,
-            repo: redact(p.repo, p.env),
-            run_id: p.runId,
-            attempt,
-            exit_code: rc,
-            duration_s: Math.round(seconds * 100) / 100,
-            result: kind === 'cancelled' ? 'error' : kind,
-            ...(rc === null && terminationSignal
-              ? { termination_signal: terminationSignal }
-              : {}),
-          });
+          await appendJsonl(
+            join(p.state, 'runs.jsonl'),
+            {
+              ts: iso(),
+              bot: p.bot,
+              task: p.input.task,
+              cli: spec.cli,
+              alias,
+              model: spec.model,
+              repo: redact(p.repo, p.env),
+              run_id: p.runId,
+              attempt,
+              exit_code: rc,
+              duration_s: Math.round(seconds * 100) / 100,
+              result: kind === 'cancelled' ? 'error' : kind,
+              ...(rc === null && terminationSignal
+                ? { termination_signal: terminationSignal }
+                : {}),
+            },
+            combined,
+          );
           archives.push(...archive(p.out, attempt, alias));
           if (!confirmed || groups.size) {
             const code = signal?.aborted ? 143 : kind === 'timeout' ? 124 : 1;
@@ -641,6 +658,14 @@ export async function runPrepared(
               marker: 'STOP',
               reason: 'cancelled',
               text: 'agent-run terminated',
+              ...last,
+            });
+          if (performance.now() - started >= p.timeout * 1000 && kind !== 'timeout')
+            return terminal({
+              code: 124,
+              marker: 'STOP',
+              reason: 'timeout',
+              text: 'run timeout budget used',
               ...last,
             });
           if (kind === 'ok')
@@ -701,24 +726,34 @@ export async function runPrepared(
             when ??= new Date(
               Date.now() + duration(p.cfg.defaults.reset_guess ?? '1h') * 1000,
             );
-            reset = await setCooldown(p.state, spec.cli, when, {
-              model: spec.model,
-              run_id: p.runId,
-              set_at: iso(),
-            });
-            await appendJsonl(join(p.state, 'limits.jsonl'), {
-              ts: iso(),
-              bot: p.bot,
-              task: p.input.task,
-              cli: spec.cli,
-              model: spec.model,
-              repo: redact(p.repo, p.env),
-              run_id: p.runId,
-              exit_code: rc,
-              reset_at: iso(when),
-              reset_guess: guess,
-              matched_text: matched.slice(0, 400),
-            });
+            reset = await setCooldown(
+              p.state,
+              spec.cli,
+              when,
+              {
+                model: spec.model,
+                run_id: p.runId,
+                set_at: iso(),
+              },
+              combined,
+            );
+            await appendJsonl(
+              join(p.state, 'limits.jsonl'),
+              {
+                ts: iso(),
+                bot: p.bot,
+                task: p.input.task,
+                cli: spec.cli,
+                model: spec.model,
+                repo: redact(p.repo, p.env),
+                run_id: p.runId,
+                exit_code: rc,
+                reset_at: iso(when),
+                reset_guess: guess,
+                matched_text: matched.slice(0, 400),
+              },
+              combined,
+            );
             emit('limit', spec.cli, attempt);
           }
           if (signal?.aborted)
@@ -794,11 +829,24 @@ export async function runPrepared(
       if (!lease)
         return preflightFailure(
           p.input,
-          error instanceof LauncherConfigError ? 2 : 1,
-          error instanceof LauncherConfigError ? 'config' : 'io',
+          signal?.aborted ? 143 : error instanceof LauncherConfigError ? 2 : 1,
+          signal?.aborted
+            ? 'cancelled'
+            : error instanceof LauncherConfigError
+              ? 'config'
+              : 'io',
           p.env,
           reservation,
+          signal,
         );
+      if (deadline.signal.aborted && !signal?.aborted)
+        return terminal({
+          code: 124,
+          marker: 'STOP',
+          reason: 'timeout',
+          text: 'run timeout budget used',
+          ...last,
+        });
       return terminal({
         code: signal?.aborted
           ? 143
@@ -825,7 +873,11 @@ export async function runPrepared(
     try {
       await updates.catch(() => lease!.updateGroups([...groups.values()]));
       await lease.release();
-    } catch {
+    } catch (error) {
+      // A storage failure cannot revoke an already published terminal decision.
+      // A replaced lease, however, means the evidence now belongs to another run.
+      if (!(error instanceof OutputBusyError) && result.evidenceWritten)
+        return result;
       return {
         ...result,
         marker: 'STOP',
@@ -861,6 +913,8 @@ export async function runTask(
           ? 'config'
           : 'io',
       options.environment,
+      undefined,
+      options.signal,
     );
   }
   return runPrepared(p, options);

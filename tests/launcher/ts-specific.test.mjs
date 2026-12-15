@@ -344,6 +344,16 @@ test('TS.concurrent_cooldown', async (t) => {
     JSON.stringify({ reset_at: '2099-02-30T00:00:00Z' }),
   );
   assert.equal(b.helpers.readCooldown(s.state, 'codex'), null);
+  const foreign = join(s.dir, 'foreign-cooldown');
+  mkdirSync(foreign);
+  const isolated = join(s.dir, 'isolated');
+  mkdirSync(isolated);
+  symlinkSync(foreign, join(isolated, 'cooldown'));
+  assert.throws(() => b.helpers.readCooldown(isolated, 'codex'));
+  const fifo = join(s.state, 'rotation.json');
+  assert.equal(spawnSync('mkfifo', [fifo], { env: s.env }).status, 0);
+  assert.equal((await s.run('implement', ['--dry-run'])).status, 2);
+  rmSync(fifo);
   const holder = worker(
     s,
     `await h.transaction(${JSON.stringify(s.state)},'.agent-run-coordination.sqlite',()=>{console.log('locked');const until=Date.now()+1500;while(Date.now()<until){};});`,
@@ -409,6 +419,12 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
   writeFileSync(path, text(path) + 'torn');
   await assert.rejects(b.helpers.appendJsonl(path, { bad: true }));
   assert(text(path).endsWith('torn'));
+  const removed = join(s.dir, 'removed');
+  const staleLease = await b.helpers.acquireLease(removed);
+  await b.helpers.transaction(removed, '.agent-run-lease.sqlite', (db) =>
+    db.exec('DELETE FROM lease'),
+  );
+  await assert.rejects(staleLease.release(), /ownership changed/);
   const recycled = join(s.dir, 'recycled');
   await b.helpers.acquireLease(recycled);
   await b.helpers.transaction(recycled, '.agent-run-lease.sqlite', (db) => {
@@ -482,6 +498,8 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
   const members = b.helpers.groupMembers(group.pid);
   assert(members?.length > 1);
   try {
+    rmSync(join(lostOut, 'STATUS.md'));
+    mkdirSync(join(lostOut, 'STATUS.md'));
     process.kill(group.pid, 'SIGKILL');
     assert.equal((await parent.result).status, 1);
     const evidence = text(join(lostOut, '.end'));
@@ -595,7 +613,9 @@ test('TS.secret_canary_and_safe_prompts', async (t) => {
   const s = new Sandbox(t, b);
   const canary = 'long-private-canary-8a2cf';
   const env = { ANTHROPIC_API_KEY: canary };
-  const secretOut = join(s.dir, canary);
+  const secretOut = join(s.dir, 'out-' + canary);
+  const secretRepo = join(s.dir, canary);
+  s.git(['init', '-q', secretRepo]);
   const held = await b.helpers.acquireLease(secretOut);
   try {
     const busy = await b.api.runTask(
@@ -622,12 +642,17 @@ test('TS.secret_canary_and_safe_prompts', async (t) => {
     await held.release();
   }
   s.installStub('tmux', text('tests/launcher/support/tmux_stub.sh'));
-  const handoff = await s.run('fix', ['--tmux'], { out: secretOut, env });
+  const handoff = await s.run('fix', ['--tmux'], {
+    out: secretOut,
+    repo: secretRepo,
+    env,
+  });
   assert.equal(handoff.status, 0);
   assert(!handoff.stdout.includes(canary));
+  assert(!JSON.parse(handoff.stdout).tmux_session.includes(canary));
   s.stubScript(
     'codex',
-    'echo "usage limit reached $ANTHROPIC_API_KEY; try again in 2 hours" >&2\nexit 1\n',
+    'printf "%s%70s" "$ANTHROPIC_API_KEY" "" >&2\necho "usage limit reached $ANTHROPIC_API_KEY; try again in 2 hours" >&2\nexit 1\n',
   );
   const r = await s.run('fix', ['--model', 'sol'], { env });
   assert.equal(r.status, 75);
@@ -635,6 +660,7 @@ test('TS.secret_canary_and_safe_prompts', async (t) => {
     assert(!text(join(s.state, name)).includes(canary));
   for (const name of ['STATUS.md', '.end'])
     assert(!text(join(s.singleOut(), name)).includes(canary));
+  assert(!text(join(s.state, 'limits.jsonl')).includes(canary.slice(-8)));
   assert(!r.stderr.includes(canary));
   const p = await s.plan('fix', [], {
     env: { ...env, AGENT_RUN_STATE_DIR: join(s.dir, canary) },

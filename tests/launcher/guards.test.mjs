@@ -28,7 +28,12 @@ test('Guards.test_a_repo_subdirectory_still_picks_up_the_repos_privacy_override'
   s.override('[privacy]\nallow=["none"]');
   const sub = join(s.repo, 'sub/deep');
   mkdirSync(sub, { recursive: true });
-  assert.equal((await s.run('fix', [], { repo: sub })).status, 78);
+  const out = join(s.dir, 'blocked');
+  assert.equal(
+    (await s.run('fix', ['--worktree'], { repo: sub, out })).status,
+    78,
+  );
+  assert(!existsSync(join(out, 'worktree')));
   assert.equal(s.calls().length, 0);
 });
 test('Guards.test_review_seats_cannot_be_pinned_or_remapped_to_another_family', async (t) => {
@@ -38,6 +43,15 @@ test('Guards.test_review_seats_cannot_be_pinned_or_remapped_to_another_family', 
     2,
   );
   assert.equal(s.calls().length, 0);
+  const routing = join(s.dir, 'seatless.toml');
+  writeFileSync(
+    routing,
+    '[alias.sol]\ncli="codex"\nmodel="gpt-6.2-sol"\n[task.review]\norder=["sol"]\n',
+  );
+  assert.equal(
+    (await s.run('review', ['--routing', routing, '--dry-run'])).status,
+    2,
+  );
   s.override('[task.review.seats]\nopus="neon"');
   const r = await s.run('review', ['--seat', 'opus', '--dry-run']);
   assert.equal(r.status, 2);
@@ -58,6 +72,10 @@ commands=["${victim}"]`);
   writeFileSync(join(shims, 'pytest'), 'real file\n');
   assert.throws(() => b.helpers.makeShims(shims, ['pytest']));
   assert.equal(text(join(shims, 'pytest')), 'real file\n');
+  const out = join(s.dir, 'collision');
+  mkdirSync(join(out, 'shims/agent-run-shim'), { recursive: true });
+  s.override('[shims]\ncommands=[]');
+  assert.equal((await s.run('fix', [], { out })).status, 2);
 });
 test('Guards.test_test_timeout_must_be_positive', async (t) => {
   const s = new Sandbox(t, b);

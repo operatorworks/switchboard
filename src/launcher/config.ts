@@ -250,9 +250,11 @@ export function validateConfig(raw: unknown): Routing {
   for (const a of Object.values(aliases))
     if (!a.cli || !a.model || !FAMILY[a.cli].test(a.model))
       fail('model must run through its own CLI');
-  for (const t of Object.values(
+  for (const [name, t] of Object.entries(
     (cfg.task ?? {}) as Record<string, TaskRouting>,
   )) {
+    if (name === 'review' && !Object.keys(t.seats ?? {}).length)
+      fail('review needs fixed seats');
     const refs = [
       ...(t.order ?? []),
       ...(t.rotate ?? []),

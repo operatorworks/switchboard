@@ -42,10 +42,10 @@ jobs:
           node distribution/release-check.mjs
   ci:
     needs: validate
-    if: always() && (needs.validate.result == 'success' || github.event_name == 'workflow_dispatch')
+    if: always() && !cancelled() && (needs.validate.result == 'success' || github.event_name == 'workflow_dispatch')
     uses: ./.github/workflows/ci.yml
   build:
-    if: always() && needs.ci.result == 'success'
+    if: always() && !cancelled() && needs.ci.result == 'success'
     needs: ci
     runs-on: ubuntu-24.04
     steps:
@@ -65,7 +65,7 @@ jobs:
           npm run build
           node scripts/build-launcher.mjs --standalone
           node release/agent-run.mjs --help
-          node release/agent-run.mjs --version
+          test "$(node release/agent-run.mjs --version)" = "agent-run $REQUESTED_VERSION"
           npm run verify:package
       - name: Bind rebuilt artifact to approved proof
         if: github.event_name == 'push'
@@ -76,7 +76,7 @@ jobs:
           path: release/agent-run.mjs
           if-no-files-found: error
   package:
-    if: always() && needs.build.result == 'success'
+    if: always() && !cancelled() && needs.build.result == 'success'
     needs: build
     runs-on: ubuntu-24.04
     steps:
@@ -126,7 +126,7 @@ jobs:
           gh release edit "$TAG" --draft=false --prerelease --latest=false
   smoke:
     needs: [package, publish]
-    if: always() && needs.package.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.publish.result == 'success')
+    if: always() && !cancelled() && needs.package.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.publish.result == 'success')
     strategy:
       max-parallel: 2
       matrix:
@@ -178,7 +178,7 @@ jobs:
           gh release list --limit 1000 --json tagName,isDraft,isPrerelease > releases.json
           node --input-type=module -e 'import{readFileSync}from"node:fs";import{checkStableOrder}from"./distribution/release-check.mjs";checkStableOrder(JSON.parse(readFileSync("releases.json")),process.env.TAG)'
           printf 'Previous stable release: ' >> "$GITHUB_STEP_SUMMARY"
-          gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName >> "$GITHUB_STEP_SUMMARY"
+          gh api graphql -F owner="${GITHUB_REPOSITORY%/*}" -F repo="${GITHUB_REPOSITORY#*/}" -f query='query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){latestRelease{tagName}}}' --jq '.data.repository.latestRelease.tagName // "(none)"' >> "$GITHUB_STEP_SUMMARY"
           gh release edit "$TAG" --prerelease=false --latest=true
           export HOME="$RUNNER_TEMP/promote-home" XDG_CONFIG_HOME="$RUNNER_TEMP/promote-config" XDG_DATA_HOME="$RUNNER_TEMP/promote-data" CODEX_HOME="$RUNNER_TEMP/promote-codex" INSTALL_DIR="$RUNNER_TEMP/promote-bin" AGENT_RUN_STATE_DIR="$RUNNER_TEMP/promote-state" AGENT_RUN_NODE="$(command -v node)"
           mkdir -p "$HOME"

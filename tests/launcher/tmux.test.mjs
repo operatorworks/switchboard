@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { fixtureBuild } from './support/build.mjs';
 import { Sandbox, text } from './support/sandbox.mjs';
@@ -52,6 +52,15 @@ test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix', async (t) => {
     2,
   );
   assert.match(text(evidence), /reason=config/);
+  s.installStub('tmux', '#!/bin/sh\ntouch "$STUB_DIR/ready"\nexec sleep 30\n');
+  const handoff = s.start('fix', ['--tmux'], { out: info.out });
+  assert(await s.waitFor(() => existsSync(join(s.stub, 'ready'))));
+  handoff.kill('SIGTERM');
+  assert.equal((await handoff.result).status, 143);
+  assert.match(
+    text(evidence),
+    /^EXIT=143 .*\nSTOP\nreason=agent-run terminated\n$/,
+  );
   s.installStub('tmux', '#!/bin/sh\nexit 1\n');
   assert.equal((await s.run('fix', ['--tmux'], { out: info.out })).status, 2);
   assert.match(text(evidence), /reason=tmux launch failed/);
@@ -64,7 +73,10 @@ test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix', async (t) => {
     `printenv AGENT_RUN_SERVER_SECRET > ${JSON.stringify(join(s.stub, 'server-secret'))} || true\n`,
   );
   await ok(s, 'fix', ['--tmux', '--model', 'sol'], {
-    env: { AGENT_RUN_ROUTING: '' },
+    env: {
+      AGENT_RUN_ROUTING: '',
+      PATH: relative(process.cwd(), s.bin) + ':/usr/bin:/bin',
+    },
   });
   assert.equal(text(join(s.stub, 'server-secret')), '');
 });

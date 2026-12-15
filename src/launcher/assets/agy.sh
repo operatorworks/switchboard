@@ -5,9 +5,20 @@
 here=$(cd "$(dirname "$0")" && pwd -P)
 real=
 IFS=:
+# Search the suffix following the invoked shim, including when several releases are on PATH.
+search=$PATH:
+suffix=$PATH
 for d in $PATH; do
+  search=${search#*:}
+  if [ -n "$d" ] && [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$here" ]; then
+    suffix=$search
+    break
+  fi
+done
+for d in $suffix; do
   [ -n "$d" ] || continue
   [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$here" ] && continue
+  [ "$d/agy" -ef "$0" ] && continue
   if [ -f "$d/agy" ] && [ -x "$d/agy" ]; then real="$d/agy"; break; fi
 done
 unset IFS

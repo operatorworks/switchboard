@@ -88,7 +88,7 @@ function zoned(
 ): Date | null {
   if (!valid(y, m, d, h, min)) return null;
   const wall = Date.UTC(y, m - 1, d, h, min);
-  if (!zone) return new Date(wall + new Date().getTimezoneOffset() * 60000);
+  if (!zone) return new Date(wall + now.getTimezoneOffset() * 60000);
   const offsets = [
     ...new Set(
       [-2, -1, 0, 1, 2].map((days) =>
@@ -109,7 +109,11 @@ function zoned(
   return new Date(wall - offset(new Date(wall - 86400000), zone));
 }
 const hour = (n: string, ampm?: string): number =>
-  ampm ? (+n % 12) + (ampm.toLowerCase() === 'pm' ? 12 : 0) : +n;
+  !ampm
+    ? +n
+    : +n < 1 || +n > 12
+      ? -1
+      : (+n % 12) + (ampm.toLowerCase() === 'pm' ? 12 : 0);
 export function parseReset(text: string, now: Date = new Date()): Date | null {
   for (const m of text.matchAll(
     /\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?/g,
@@ -145,7 +149,7 @@ export function parseReset(text: string, now: Date = new Date()): Date | null {
     if (
       seconds > 0 &&
       Number.isFinite(seconds) &&
-      Number.isFinite(+now + seconds * 1000)
+      Number.isFinite(+new Date(+now + seconds * 1000))
     )
       return new Date(+now + seconds * 1000);
   }
