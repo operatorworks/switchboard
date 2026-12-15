@@ -81,8 +81,8 @@ export function realtimeEvent(raw: unknown): RealtimeProviderEvent {
     case 'output_audio_buffer.started': case 'output_audio_buffer.stopped': case 'output_audio_buffer.cleared': return { type, response_id: identifier(e.response_id as string) };
     case 'error': {
       const input = object(e.error); const error: { code?: string; event_id?: string } = {};
-      if (input.code !== undefined) error.code = text(input.code, 256);
-      if (input.event_id !== undefined) error.event_id = identifier(input.event_id as string);
+      if (input.code !== undefined && input.code !== null) error.code = text(input.code, 256);
+      if (input.event_id !== undefined && input.event_id !== null) error.event_id = identifier(input.event_id as string);
       return { type, error };
     }
     default: return { type: 'unknown', providerType: type };

@@ -2185,5 +2185,27 @@ export const regressionMap = [
         "test": "parked context expires with effect none and does not gain an interrupt grace period"
       }
     ]
+  },
+  {
+    "source": "redesign-c1#agy-12",
+    "id": "C1-nullable-error",
+    "observation": "nullable error preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-protocol.test.mjs",
+        "test": "nullable provider error fields produce a provider gap"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-11",
+    "id": "C1-nullable-error",
+    "observation": "nullable error preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-protocol.test.mjs",
+        "test": "nullable provider error fields produce a provider gap"
+      }
+    ]
   }
 ];
