@@ -1,0 +1,69 @@
+{
+  "request_id": "75792ff21449cbf30faeb7722343fac5136c3a59f6a5820143e4b60241690f6c",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 125,
+      "problem": "In the same interrupt state machine, interrupting after a relay playback generation has fully drained can block every subsequent response. The provider waits for a truncate acknowledgement that the session will never request.",
+      "evidence": "Realtime clear captures every unretired generation at line 223. The new truncationsComplete check requires a completed truncate for every captured generation with a provider item. The session at src/voice/session.ts:104 only requests truncation for generations with outstanding samples and explicitly skips drained generations.",
+      "proposed_check": "Ran a source probe that issued a 24-sample generation, acknowledged all 24 samples as drained, sent interrupt-speech, and committed the next input. The control returned outcome-unknown, the write log contained only session.update, and the next input remained waiting behind interrupting=true.",
+      "remedy": "Use the same captured truncation plan for the session's sends and the provider's completion check. Keep the retirement list separate so fully rendered playback can still be retired."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 326,
+      "problem": "In the same interrupt state machine, a response acknowledgement already queued ahead of clear can reopen audio and caption delivery after clear has stopped the renderer.",
+      "evidence": "Clear sets fenced immediately, but queues the durable interrupt update at line 220. An earlier response.created handler can still see interrupting=false and assign fenced=false at line 326. The audio and caption handlers at lines 330 and 341 consult fenced without checking interruptRequests.",
+      "proposed_check": "Ran a source probe that held response.create transport completion, queued the matching response.created and one audio and caption delta, called clear, then released completion. The observed order was response.create, stopped, onAudio, onCaption, response.cancel.",
+      "remedy": "Treat a pending clear as an interruption when handling response.created and keep the media callbacks fenced until the queued clear establishes the durable barrier."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 182,
+      "problem": "In the same creation state machine, the acknowledgement deadline can expire early after ownership changes between synchronous transport admission and completion of the transport promise.",
+      "evidence": "Line 174 persists a provisional deadline before fenced writer entry. Lines 178–181 record the actual admission time only in memory, and line 182 persists it after awaiting transport completion. A new owner reads the provisional deadline and uses it in tick at line 441.",
+      "proposed_check": "Ran a source probe that held writer entry until 1950 ms, admitted response.create while its completion promise stayed pending, acquired a new journal fence, and ticked the recovered connection at 2025 ms. The stored deadline was 2000 ms and recovery reported response-create-unknown just 75 ms after admission. The full window would have ended at 3950 ms.",
+      "remedy": "Persist the admission-based deadline independently of transport completion. Until that update lands, let the durable pending-admission state cover the maximum writer wait plus the acknowledgement window."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 477,
+      "problem": "In the same preparation and interrupt state machine, replacing the provider epoch after an interruption defers a prepared input causes that input to skip preparation in the new conversation, even though its old delegation grant has been revoked.",
+      "evidence": "Deferral stores prepared=true on the waiting response at lines 164–168. replaceRealtimeEpoch copies that response into the fresh lane at lines 468–477 and revokes old unused grants at line 473. The promotion guard at line 146 then skips prepareResponse in the new epoch.",
+      "proposed_check": "Ran a source probe that granted delegation and admitted its context for input a, interrupted during preparation, replaced epoch 1 with epoch 2, and ticked the new connection. The old grant was revoked, the new preparation callback ran zero times, and epoch 2 sent response.create.",
+      "remedy": "Scope the prepared marker to its provider epoch. On replacement, require preparation for the restored input and allow a fresh grant when the previous epoch's grant was revoked without use."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 81,
+      "problem": "In the same preparation state machine, an expired context write still records an unknown provider effect if the journal holds writer entry past both timers. The write is fenced, but the durable receipt and gap incorrectly require reconciliation.",
+      "evidence": "The deadline at line 83 rejects with a generic error before a delayed writer can run its scope check. Once the writer arrives, line 81 blocks it first. The catch at lines 96–101 records effect none only for PreparationExpiredError, so this path leaves the intent unknown and reports provider-operation-unknown.",
+      "proposed_check": "Ran a source probe that held the context write's journal fence, fired the preparation and send timers, then released the fence. The transport saw zero writes. The context receipt remained status=intent and effect=unknown, and the adapter emitted provider-operation-unknown.",
+      "remedy": "Track whether the transport was invoked and classify a deadline that expires before admission as effect none. Keep the error that represents preparation expiry distinct from a timeout after admission."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 45,
+      "problem": "A provider constructed during a forward wall-clock step can still advance shared host timestamps after the wall clock is corrected. The resulting timestamp can block reconnect with a valid lease.",
+      "evidence": "Realtime samples its own boot wall and monotonic values at line 45. Those values can differ from the session's anchor at src/voice/session.ts:19. Realtime writes its estimate to lastHostTime and lastActivityAt at lines 68 and 293, while the session rejects reconnect when lastHostTime exceeds its own clock at src/voice/session.ts:58.",
+      "proposed_check": "Ran a source probe that constructed the session at wall time 1000, opened its provider during a step to 41000, then committed input after the correction at wall time 42000 and elapsed time 41000. Realtime persisted 82000 for both shared timestamps. After transportLost, automatic resume failed with Voice ownership or deadline expired.",
+      "remedy": "Use the session's shared boot-anchored clock for provider writes to host timestamps. Keep the provider deadline clock specific to provider deadlines."
+    },
+    {
+      "severity": "minor",
+      "path": "scripts/support/worklet.mjs",
+      "line": 19,
+      "problem": "The standalone gate accepts a parenthesized direct require call. A worklet containing that call passes package verification and fails when evaluated in a browser worklet without require.",
+      "evidence": "The visitor checks for an Identifier directly on CallExpression.expression. Parenthesizing require wraps the identifier in a ParenthesizedExpression, so the call bypasses the predicate.",
+      "proposed_check": "Ran assertStandaloneWorklet on `const x = (require)(\"pkg\");` and it accepted the source. The built worklet also passed.",
+      "remedy": "Unwrap parenthesized callees before checking for a direct require call and add that form to the existing gate cases."
+    }
+  ],
+  "coverage_gaps": []
+}

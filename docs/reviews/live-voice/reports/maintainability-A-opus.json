@@ -1,0 +1,81 @@
+{
+  "request_id": "74354621b7ebe2d71fa3ed1e5da885fe22ee61d23b08c50c12ce9bdab7e3a90b",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 72,
+      "problem": "The derivation of `listening` and 'scheduled output' is repeated by hand in six places, and the copies disagree. Example: a renderer ACK arrives while `connection` is 'reconnecting'. `applyVoicePlayedAck` sets listening=false because it requires connection==='ready'. A `mute` command evaluated in the same state sets listening=!muted&&(aec||!scheduled) with no connection check. So the persisted `listening` fact depends on which writer ran last. The two writers also read AEC qualification from different sources: playback.ts reads `state.settings` through an untyped cast, session.ts reads its closure `aecQualified`. Anyone changing the half-duplex rule has to find and edit every copy.",
+      "evidence": "session.ts:72 `s.listening = !s.muted && (aecQualified || !Object.values(s.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued))`; :113 same expression without a connection check; :128 `s.listening = !s.muted`; :149 the predicate repeated inside `eligible`; :167 `s.listening = aecQualified && !s.muted`; playback.ts:47-49 `const settings = state.settings as { aecQualified?: boolean } | null; ... state.listening = !state.muted && state.connection === 'ready' && (settings?.aecQualified === true || !scheduled)`.",
+      "proposed_check": "Static check: `grep -n \"listening =\" src/voice/*.ts` and `grep -n \"g.offset < g.issued\" src/voice/*.ts`. Probe: in the fixture, call transportLost(1) and then mute(false). Compare `listening` with the value produced by a late played() ACK in the same state.",
+      "remedy": "Export `scheduledOutput(state)` and `deriveListening(state, aecQualified)` from playback.ts and call them at every site. Type `settings.aecQualified` explicitly, or pass it into `applyVoicePlayedAck`, so the source of AEC qualification is a single typed value."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/contracts.ts",
+      "line": 40,
+      "problem": "`voiceDefaults` is exported as the documented source of the timing and limit policy, but no implementation code reads it. The values are hard-coded as literals in session.ts, playback.ts and recovery.ts. Example: a maintainer changes idle close to 10 min by editing `voiceDefaults.idleMs`. Behavior does not change, and the exported object now misdescribes the runtime.",
+      "evidence": "contracts.ts:40-42 defines idleMs 300000, logicalMs 2700000, reconnectMs 30000, attempts 8, retiredGenerations 64, retiredMs 30000. session.ts:59,72,220,232 hard-code `2700000`; :232 `300000`; :207,223,227 `30000`; :60,212 `8`. playback.ts:9 `now - g.retiredAt > 30000`; :24 `retired.length - 64`. recovery.ts:8 `this.attempt >= 8`.",
+      "proposed_check": "`grep -rn \"voiceDefaults\" src/` should return only the definition and the re-export. `grep -n \"2700000\\|300000\\|30000\" src/voice/*.ts` lists the literal copies.",
+      "remedy": "Replace each literal with the matching `voiceDefaults.*` field. If these limits are meant to be host-configurable, read them from validated options instead. Either way, delete the duplicate literals."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 210,
+      "problem": "The reconnect-backoff and one-active/one-waiting lane rules each have multiple independent implementations.\n\nBackoff:\n- `VoiceRecovery` (recovery.ts) implements seeded jitter and the 8-attempt cap, but only tests use it.\n- `session.nextRetry` reimplements the same schedule without jitter, which the plan requires ('seeded jitterable 250 ms\u21925 s').\n\nLanes:\n- `VoiceLane` is exported but unused.\n- `acceptTurn` hard-codes `s.pending.length >= 2`.\n- `createAgentDriver` hard-codes `pending >= 2` around an inner `busy` guard that can no longer trigger.\n\nAs a result, a test of `VoiceRecovery` passes while production retry scheduling has no jitter, and changing the lane depth means editing three sites.",
+      "evidence": "recovery.ts:11 `Math.floor(Math.min(5000, 250 * 2 ** this.attempt++) * (0.75 + jitter / 2))`. session.ts:213 `const delay = Math.min(5000, 250 * 2 ** state.reconnectAttempts);`. recovery.ts:17-26 `class VoiceLane`. session.ts:190 `s.pending.length >= 2`. agent-driver.ts:36 `if (busy) throw new Error('Agent execution lane occupied.')` and :64 `pending >= 2`. session.test.mjs:81-85 is the only caller of VoiceRecovery.",
+      "proposed_check": "`grep -rn \"VoiceRecovery\\|VoiceLane\" src/` shows no implementation callers. Compare the nextRetry() delays with VoiceRecovery.next() for the same attempt index.",
+      "remedy": "Have `nextRetry` compute the delay with a pure `recoveryDelay(attempt, jitter)` extracted from `VoiceRecovery`, with jitter injected through the clock or options. Then delete either the class or the duplicate. Either delete `VoiceLane` or use a single `laneDepth` constant in both the session and the driver. Remove the unreachable inner `busy` check."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/bridge.ts",
+      "line": 42,
+      "problem": "Grants, provider calls, response intents, completion outboxes, eligibility markers and controls are all stored in one `operations: Record<string, VoiceOperation>`. Their kind is distinguished only by string prefixes (`grant:`, `call:`, `response:`, `completion:`, `control:`, `task:`). Typed payloads are hidden in `result` behind `as unknown as Grant` casts. The VoiceOperation fields mean nothing for some kinds: a grant is stored as status 'accepted' / effect 'none'.\n\nConcrete cost: adding or renaming a Grant field is not type-checked at the read sites (lines 42, 65, 71, 103). `revokeUnused` mutates a grant through a cast. Every lookup is a linear `startsWith` scan. A reader cannot tell from the types which states each record kind may take.",
+      "evidence": "bridge.ts:42 `Object.values(s.operations).some(o => o.id.startsWith('grant:') && (o.result as unknown as Grant)?.turn === g.turn)`; :44 `{ ...op(id, payload, value as unknown as VoiceJson), status: 'accepted', effect: 'none' }`; :58 `op.id.startsWith(`response:${call.epoch}:`) && (op.result as { responseId?: string; status?: string } | null)?.responseId`; :103 `const grant = operation.result as unknown as Grant; ... grant.revoked = true`. contracts.ts:71 `operations: Record<string, VoiceOperation>`.",
+      "proposed_check": "`grep -n \"as unknown as Grant\\|startsWith('grant:')\\|startsWith(`response:\" src/voice/bridge.ts`. Add a field to `Grant` and confirm tsc reports no errors at the cast read sites.",
+      "remedy": "Add typed maps to `VoiceState`: `grants: Record<string, Grant>`, plus `responses` and `calls` keyed by epoch/id. Keep `operations` for effectful host operations only. All of these maps commit in the same transaction, so atomicity is unchanged, and the casts and prefix scans go away."
+    },
+    {
+      "severity": "important",
+      "path": "adapters/pi-host/src/runtime.ts",
+      "line": 184,
+      "problem": "The Pi-host text emission and model-boundary decisions now live in two code paths:\n- The stream path emits `start`/`text_start`/`text_delta`/`sink.text` inside the `load` callback (lines 238-251).\n- The route path emits the same events inside `emitAssistant` under `if (!progressive)` (lines 194-200; the block is also mis-indented).\n- `sink.boundary` is called in `emitAssistant` on success and separately in the catch block on failure (line 271).\n\nAny change to text publication or boundary counting must be made in both places, and the `progressive?` optional parameter makes emitAssistant's contract depend on its caller.",
+      "evidence": "runtime.ts:184 `}, progressive?: AssistantMessage): void {`; :189 `if (!progressive) stream.push({ type: 'start', partial: message });`; :194-200 the `if (!progressive) { ... sink.text(collected.text); }` block; :238-251 the progressive callback pushing start/text_start/text_delta and `sink.text(delta)`; :271 `if (!finalized && !(error instanceof OpenRefusal)) sink.boundary(undefined);`; :380 `eventsFromRoute(active, body, requestSignal)`, which ignores `text`.",
+      "proposed_check": "Static check: confirm the route path never invokes the `text` callback, and that the text_start/text_delta pushes exist at both runtime.ts:196-198 and :243-249.",
+      "remedy": "Have `eventsFromRoute` call `text(event.text)` for each returned text event, as `eventsFromStream` does. Text then always flows through the progressive callback. Make `emitAssistant` take the progressive message as required, or `undefined` only when no text arrived, and delete the `!progressive` text branch. Emit the boundary from a single `finally`-style site keyed on whether it was already emitted."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/session.ts",
+      "line": 46,
+      "problem": "The 'block and stop renderer on non-admission failure' handler is layered twice. `change()` and the final transaction in `command()` both wrap `transact()`, which already applies the same catch. Every non-admission store failure therefore calls `stopRenderer()` twice and sets `blocked` twice. A reader cannot tell which layer owns the policy, and changing it means editing three identical catch blocks.",
+      "evidence": "session.ts:39-42 `async function transact ... catch (error) { if (!(error instanceof VoiceAdmissionError)) { blocked = true; options.stopRenderer(); } throw error; }`; :53 the identical catch around `await transact(...)` in `change`; :132 the identical catch around `return await transact(...)` in `command`.",
+      "proposed_check": "Probe: in the session fixture, `failNext('before-commit')`, then call `attachMedia`, and count the `stopped()` increments (expect 2).",
+      "remedy": "Delete the outer try/catch blocks in `change` (lines 47, 53) and in `command` (lines 125, 132), leaving `transact` as the single owner."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/playback.ts",
+      "line": 14,
+      "problem": "The ACK merge's uncertainty and missing-tail rules are written as single-line boolean expressions that repeat the same sub-conditions. A maintainer adjusting the 'conflicting terminal claim' rule must change it in both the `uncertain` and `missingTail` expressions.",
+      "evidence": "playback.ts:14 contains `(ack.status !== 'playing' && ack.offset < g.offset)` and `(g.status !== 'playing' && ack.status !== 'playing' && g.status !== ack.status && g.offset !== ack.offset)`; :15 repeats both inside the `missingTail` expression.",
+      "proposed_check": "Static check: diff the two occurrences on lines 14-15.",
+      "remedy": "Compute `const lowerTerminal = ...; const conflictingTerminal = ...; const resolvesTail = ...;` once. Derive `uncertain` and `missingTail` from those named booleans."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/contracts.ts",
+      "line": 69,
+      "problem": "Generation identity is tracked in three overlapping registers that are retained differently:\n- `generationIds` is append-only. It is capped at 4096 and never pruned.\n- `generations` keeps the 64 most recent retired generations.\n- `retiredEvidence` is never pruned.\n\nA reader cannot tell which register is authoritative for 'has this ID been issued'. Long sessions hit the `generationIds.length >= 4096` rejection even though `generations` stays bounded.",
+      "evidence": "contracts.ts:69-71 `generationIds: string[]; retiredEvidence: Record<...>; ... generations: Record<string, PlaybackGeneration>`; session.ts:166 `s.generationIds.includes(g.id) || s.generationIds.length >= 4096`; playback.ts:23-24 writes all retired generations to `retiredEvidence` and deletes only from `generations`.",
+      "proposed_check": "Static check: no code removes entries from `generationIds` or `retiredEvidence`.",
+      "remedy": "Use `generations` plus a bounded `retiredEvidence` (pruned on the same eviction) as the only registers. Drop `generationIds`, or make it the eviction-ordered key list for those registers."
+    }
+  ],
+  "coverage_gaps": [
+    "Unit B sources referenced by these tests are not present as full files in this packet: src/voice/openai-realtime/*, src/voice/deepgram/*, src/voice/browser/*, src/agui/voice.ts, scripts/verify-package.mjs and package.json. Cross-boundary duplication between session.ts and the Realtime adapter's providerState/response lanes could therefore not be assessed. This does not block the unit A review.",
+    "The 61 historical planning artifacts under .agents/plans/live-voice/research/ were omitted as disclosed. They are generated provenance, not implementation, so they do not block a maintainability review of the implementation."
+  ]
+}

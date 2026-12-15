@@ -1,0 +1,63 @@
+{
+  "request_id": "319d21f86555221306b97e149f38b3e11d5ae88278fc72f2961da526defeda02",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 216,
+      "problem": "Trigger: the provider rejects a `response.create` with an `error` event, for example because a response is already active or a parameter is invalid. As a result, no `response.created` follows. Failure: the lane stays in phase `creating` (or `cancelling` if `cancel()` ran first) forever. Nothing has a deadline or moves it to `unknown`. The only other path to `unknown` is a thrown `send`. `reconcileResponse` requires `phase === 'unknown'`, so the host cannot repair the lane. Every later committed input becomes `waiting` and is then deleted as overflow. This violates the requirements that the response lane must never stall indefinitely and that a lost response-create acknowledgement must become an explicit unknown awaiting reconciliation.",
+      "evidence": "`} else if (e.type === 'error') options.onGap('provider-error');` does not touch the lane. `promote` sets `l.phase = 'creating'` and moves to `unknown` only inside `catch` around `send`. `reconcileResponse`: `if (l.current?.ref !== proof.ref || l.phase !== 'unknown') throw new Error('No matching unknown response.');`",
+      "proposed_check": "Use the regression `realtime()` fixture: `commit('a')`, then `r.receive({type:'error', error:{type:'invalid_request_error'}})`, then `commit('b')` and `commit('c')`. Assert that `providerState.phase` is still `creating`, that `c` is deleted, and that `r.reconcileResponse({ref:'a', outcome:'not-created'})` rejects.",
+      "remedy": "Persist a creation deadline when entering `creating`/`cancelling`. In `tick`, move an expired `creating`/`cancelling` lane to `unknown`. Also correlate provider `error` events whose `event_id` or type refers to `response.create` and move the lane to `unknown`, so `reconcileResponse` can settle it."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 202,
+      "problem": "Trigger: an eligible `run_agent` call is admitted by the bridge, which commits the grant, the task intent and `execute()`. Afterwards `onTool` rejects. This happens when the bridge's final `journal.read()` fails, or when the host's `deliverFunctionOutput` throws because its `send` failed or found `bufferedAmount > 256000` after the `delivery:` intent was journaled. Failure: the catch unconditionally sends a second `function_call_output` for the same `call_id`, saying `{status:'not-executed', reason:'host-rejected'}`. The delegated task may already be running or complete. The model is told the work did not happen, which invites re-requesting it, and the call can carry two conflicting outputs. This violates the rule that unknown outcomes are never reported as no-effect, and that each provider call is completed once.",
+      "evidence": "`try { await options.onTool({...}); } catch { await noExecution(id, 'host-rejected'); }`. The bridge reaches `await options.wait(work); return (await journal.read()).operations[id]!;` only after admission and `execute` started. `deliverFunctionOutput` records the `delivery:${epoch}:${callId}` intent before `send`.",
+      "proposed_check": "Wire `onTool` as in the 'provider-assigned response ID' test, but make the transport's `send` throw for the first `function_call_output`. Assert that `executions === 1` and that a later `function_call_output` with `status:'not-executed'` was sent for the same call_id.",
+      "remedy": "Send `noExecution` only when the journal shows no task or call operation was admitted for this call: no `call:${epoch}:${callId}` entry and no `delivery:` intent. Otherwise record the delivery as unknown and leave redelivery to reconciliation."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 136,
+      "problem": "Trigger: the provider has committed an input item, but then `admitInput` throws or the journal transaction that accepts or rejects it fails. Failure: `receive` rejects, and the provider item is neither recorded as accepted nor journaled for deletion. It also gets no deletion barrier. The item stays in the provider conversation, so the next accepted input's `response.create` answers it implicitly. This violates the requirement that rejected or overflow input must be deleted, or the epoch replaced, before any next response.",
+      "evidence": "`const item = identifier(e.item_id as string); const decision = await options.admitInput(item);` runs before the transaction. Deletion is only issued from the transaction's `rejected` branch. `if (rejected) await send({ type: 'conversation.item.delete', item_id: item });` is not wrapped in `intent()`, so a send failure also leaves no unknown marker beyond the barrier.",
+      "proposed_check": "Run `realtime({ admitInput: async () => { throw new Error('authz down'); } })` and `commit('a')` (expect a rejection). Then switch `admitInput` back to accepted and `commit('b')`. Assert that no `conversation.item.delete` was sent for `a` and that `response.create` was sent for `b`.",
+      "remedy": "Treat any admission or journal failure on a committed item as a rejection. Durably record a deletion barrier for that item, and if the journal is unavailable, block `promote` in memory until the item is deleted or the epoch is replaced. Send the delete through `intent()`."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 36,
+      "problem": "Trigger: the session reports media or provider loss. `transportLost` and `shutdown` increment `providerEpoch` but leave `providerState` holding the epoch-1 lane. The host then builds the replacement `createRealtimeConnection({ epoch: 2 })`, and `resume` runs `connect()`, which calls `attach()`. Failure: `attach` calls `update`, and `lane()` throws `Provider reconciliation required.` because `value.epoch !== options.epoch`. Each automatic attempt fails until exhaustion. No library API resets or migrates the lane across epochs, and no test exercises a Realtime epoch change. The plan's recovery rule (replace the provider epoch, restore pending-task facts, revoke unused grants) has no reachable path through the library.",
+      "evidence": "`if (value.schema !== 1 || value.epoch !== options.epoch) throw new Error('Provider reconciliation required.');`. `transportLost`: `s.providerEpoch++` with no change to `s.providerState`. `attach: async () => { await update(() => ({ value: null })); ... }`.",
+      "proposed_check": "In `makeSessionFixture`, use a strategy whose `connect` returns `createRealtimeConnection({...epoch: state.providerEpoch})`. Run `open()`, then `transportLost(1)`, then `resume('automatic')`, and assert that it rejects with 'Provider reconciliation required.'",
+      "remedy": "Add an explicit `migrateRealtimeLane(newEpoch)` / reconciliation transaction. It should carry durable `waiting` and `followup` state forward, mark the old `current` as unknown, and reset `providerState` for the new epoch. Also document it as part of the host `reconcile` contract and test it."
+    },
+    {
+      "severity": "important",
+      "path": "src/agui/voice.ts",
+      "line": 32,
+      "problem": "Trigger: the host materializes a complete conversation snapshot larger than 100,000 bytes. This is easily reached, because the snapshot must include all non-voice messages. Failure: `voiceConversationSnapshot` accepts it, since its bound is 1,000,000 bytes. `voiceEnvelope`, the documented way to journal it, then throws 'Voice JSON exceeds byte limit' because `boundedJson` defaults to 100,000. The canonical replay record for heard revisions cannot be produced. Both functions also share the 20,000-node limit, which a long conversation can exceed independently.",
+      "evidence": "`boundedJson({ type: EventType.MESSAGES_SNAPSHOT, messages }, 1000000)` compared with `return boundedJson({ sequence, sourceKey, runId, event });` and `export function boundedJson<T>(value: T, maxBytes = 100000)`. The agui test does exactly `voiceEnvelope(++sequence, 'voice', 'voice-run', snapshot)`.",
+      "proposed_check": "Call `voiceEnvelope(1,'voice','run', await voiceConversationSnapshot([{id:'m',role:'user',content:'x'.repeat(150000)}]))` and expect it to throw.",
+      "remedy": "Let `voiceEnvelope` take the same or a host-supplied byte and node budget as the snapshot path, or validate the event once and wrap it without re-bounding at a smaller limit."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/browser/index.ts",
+      "line": 55,
+      "problem": "Trigger: the caller's `deviceRate` differs from the AudioWorklet's actual `sampleRate`, for example 48000 configured on a 44100 Hz context. Failure: the client admits up to `deviceRate*2` pending samples, but the worklet drops any chunk exceeding `sampleRate*2` and posts an indistinguishable `gap`. The client has already added the dropped chunk to `issued`. The worklet's `rendered` counter then continues contiguously, so later samples are reported at offsets belonging to the dropped chunk. `drained` can never equal `issued` and is rejected as `invalid-worklet-ack`. Every ACK also stamps `renderRate: options.deviceRate`, a configured value rather than the measured sink rate. The host's `providerCutoff` and heard-evidence mapping are therefore computed from a misattributed offset and rate, presented as sample-rendered evidence.",
+      "evidence": "In `index.ts`: `options.onAck({ ...g.identity, offset: g.offset, renderRate: options.deviceRate, ...})`, and enqueue checks `current.issued - current.offset + pcm.length > options.deviceRate * 2`. In `worklet.ts`: `if (!m.pcm.length || this.queue.length >= 256 || this.queued + m.pcm.length > sampleRate * 2) this.port.postMessage({ kind: 'gap' });` without fencing the generation or adjusting `rendered`.",
+      "proposed_check": "Use `voiceRenderer(createBrowserVoiceClient, { rate: 24000 })`, but create the client with `deviceRate: 48000`. Enqueue 60000 samples in chunks, pump, then call `finish`. Assert that a `gap` was emitted, that the drained ACK never arrives, and that ACK offsets exceed the samples actually rendered from the accepted chunks.",
+      "remedy": "Have the worklet report its `sampleRate` in `attach` and in each ACK, and have the client reject a `deviceRate` mismatch. Treat any worklet audio drop as a terminal `stopped` for the generation with an explicit gap, instead of continuing a contiguous offset across the hole."
+    }
+  ],
+  "coverage_gaps": [
+    "src/voice/index.ts, src/voice/media.ts, src/voice/speech.ts, src/voice/telemetry.ts, src/testkit/voice.ts and adapters/pi-host/src/runtime.ts appear in the changed-path list but not in this packet. As a result the speech parser, AudioQueue, frame codec, test journal (`mergePlayedAck`/`compact`/`replay` atomicity) and Pi-host streaming could not be checked here. Unit A presumably covers them.",
+    "Omitting the historical .agents/plans/live-voice/research/ artifacts does not block this implementation review. They are generated provenance, not source, and the canonical plans are included. They remain unreviewed for content such as accidental secrets or identifiers."
+  ]
+}

@@ -1,0 +1,288 @@
+[
+  {
+    "invocation": "planning",
+    "packet_sha256": "68aeca5dd7862203fe5271d9eff5a2a77734279f38b5df5d9c9183110a255df4",
+    "complete": true,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "opus",
+        "requested_model": "opus",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": false,
+        "observed_models": [
+          "claude-opus-5-5"
+        ],
+        "serving_model_reported": true
+      }
+    ]
+  },
+  {
+    "invocation": "pass-1",
+    "packet_sha256": "fe762953269d81c1dad574ab695d6e7b6115aa64f960d9b8ec6b76c4db3002ae",
+    "complete": false,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "opus",
+        "requested_model": "opus",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": [
+          "claude-opus-5-5"
+        ],
+        "serving_model_reported": true
+      },
+      {
+        "seat": "sol",
+        "requested_model": "gpt-6.2-sol",
+        "status": "failed",
+        "auth": "subscription",
+        "exit_code": 1,
+        "has_coverage_gaps": null,
+        "observed_models": null,
+        "serving_model_reported": false
+      },
+      {
+        "seat": "grok",
+        "requested_model": "grok-4.7-high",
+        "status": "failed",
+        "auth": "subscription",
+        "exit_code": 1,
+        "has_coverage_gaps": null,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  },
+  {
+    "invocation": "pass-1-resized",
+    "packet_sha256": "f898eab49932395ee8ec0af0ba1df5cae8cda924c4988fb63ffd680611b14eba",
+    "complete": false,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "opus",
+        "requested_model": "opus",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": [
+          "claude-opus-5-5"
+        ],
+        "serving_model_reported": true
+      },
+      {
+        "seat": "sol",
+        "requested_model": "gpt-6.2-sol",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      },
+      {
+        "seat": "grok",
+        "requested_model": "grok-4.7-high",
+        "status": "failed",
+        "auth": "subscription",
+        "exit_code": null,
+        "has_coverage_gaps": null,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  },
+  {
+    "invocation": "correctness-A",
+    "packet_sha256": "f255a89d9de15df218e627c48f6158abec961be982af6c55d38af204d2a1b0d8",
+    "complete": false,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "opus",
+        "requested_model": "opus",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": [
+          "claude-opus-5-5"
+        ],
+        "serving_model_reported": true
+      },
+      {
+        "seat": "sol",
+        "requested_model": "gpt-6.2-sol",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      },
+      {
+        "seat": "grok",
+        "requested_model": "grok-4.7-high",
+        "status": "failed",
+        "auth": "subscription",
+        "exit_code": 1,
+        "has_coverage_gaps": null,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  },
+  {
+    "invocation": "correctness-A-grok",
+    "packet_sha256": "f255a89d9de15df218e627c48f6158abec961be982af6c55d38af204d2a1b0d8",
+    "complete": true,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "grok",
+        "requested_model": "grok-4.7-high",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  },
+  {
+    "invocation": "correctness-B-text",
+    "packet_sha256": "319d21f86555221306b97e149f38b3e11d5ae88278fc72f2961da526defeda02",
+    "complete": true,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "opus",
+        "requested_model": "opus",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": [
+          "claude-opus-5-5"
+        ],
+        "serving_model_reported": true
+      },
+      {
+        "seat": "sol",
+        "requested_model": "gpt-6.2-sol",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  },
+  {
+    "invocation": "correctness-B-grok",
+    "packet_sha256": "319d21f86555221306b97e149f38b3e11d5ae88278fc72f2961da526defeda02",
+    "complete": true,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "grok",
+        "requested_model": "grok-4.7-high",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  },
+  {
+    "invocation": "maintainability-A",
+    "packet_sha256": "74354621b7ebe2d71fa3ed1e5da885fe22ee61d23b08c50c12ce9bdab7e3a90b",
+    "complete": true,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "opus",
+        "requested_model": "opus",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": [
+          "claude-opus-5-5"
+        ],
+        "serving_model_reported": true
+      },
+      {
+        "seat": "sol",
+        "requested_model": "gpt-6.2-sol",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      },
+      {
+        "seat": "grok",
+        "requested_model": "grok-4.7-high",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  },
+  {
+    "invocation": "maintainability-B",
+    "packet_sha256": "7f6facd7f3d7e768bae1540e63ec26d6284e18f2c8f3f94711ef94a82f522e52",
+    "complete": true,
+    "cancelled": false,
+    "seats": [
+      {
+        "seat": "opus",
+        "requested_model": "opus",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": [
+          "claude-opus-5-5"
+        ],
+        "serving_model_reported": true
+      },
+      {
+        "seat": "sol",
+        "requested_model": "gpt-6.2-sol",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      },
+      {
+        "seat": "grok",
+        "requested_model": "grok-4.7-high",
+        "status": "complete",
+        "auth": "subscription",
+        "exit_code": 0,
+        "has_coverage_gaps": true,
+        "observed_models": null,
+        "serving_model_reported": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,1128 @@
+[
+  {
+    "root": "ack-idempotency",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#10"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "An identical merged ACK produces no playback envelope; retry traffic cannot grow the event journal without evidence change."
+  },
+  {
+    "root": "ack-predicates",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/opus#7",
+      "maintainability-A/grok#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "ACK merge names lowerTerminal, conflictingTerminal and resolvesTail once and derives uncertainty/missing-tail from them. Existing conflict and late-drain regressions pass."
+  },
+  {
+    "root": "ack-reducer",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/opus#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "applyVoicePlayedAck is a public pure reducer for production journal implementations; derived listening/activity/evidence logic is not test-only."
+  },
+  {
+    "root": "ack-rejection",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#4",
+      "pass-1-resized/opus#12"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Only authoritative VoiceLeaseLostError stops rendering on ACK rejection; malformed, expired or failed ACK merges preserve the previous register."
+  },
+  {
+    "root": "admission-fault-barrier",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/opus#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Policy failure rejects behind a durable deletion barrier. A journal failure blocks promotion and retires the connection when durability cannot establish the rejection."
+  },
+  {
+    "root": "ambiguous-tool-output",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#2",
+      "correctness-B-text/opus#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "One delivery identity per provider call. Callback failures inspect call/delivery intents; post-dispatch ambiguity cannot emit a second conflicting not-executed output."
+  },
+  {
+    "root": "asr-reordering",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Bounded early ASR is applied on accepted commit; rejected/deleted item transcripts never emit public revisions."
+  },
+  {
+    "root": "attach-deadline",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Factory and attach waits are bounded and readiness rechecks the persisted deadlines and current fence. Late factories are closed."
+  },
+  {
+    "root": "attachment-conflict",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#12"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Expected stale attachments throw VoiceAdmissionError without blocking or stopping a healthy current renderer."
+  },
+  {
+    "root": "aura-coalescing",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#10",
+      "pass-1-resized/opus#10"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Aura coalesces clauses after one early Flush and reserves final processing capacity under rolling quotas."
+  },
+  {
+    "root": "aura-flush-settlement",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/grok#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Aura group retains its settled SpeechPressure. An early Flush completing after Clear returns omitted, while accepted final processing still resolves accepted."
+  },
+  {
+    "root": "aura-groups",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#22",
+      "pass-1-resized/opus#9"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Aura sinks bind immutable epoch/group identities; old sinks cannot target replacement transports, and processing boundaries gate group completion."
+  },
+  {
+    "root": "aura-write-deadline",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Speak/Flush writes and final processing waits are bounded; timeout retires the old group and closes independently of a held Clear."
+  },
+  {
+    "root": "blocked-epoch",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#2",
+      "correctness-A/opus#2",
+      "correctness-A-grok/grok#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Blocked recovery durably retires playback/media and advances provider epoch before replacement. Old provider facts cannot become current after resume."
+  },
+  {
+    "root": "bound-sink-only",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/opus#6",
+      "maintainability-B/sol#8"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Removed the mutable Aura sink getter; callers retain only beginGroup handles bound to an immutable epoch/group."
+  },
+  {
+    "root": "browser-capture-epoch",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#10"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Capture requires attachment, carries originating media epoch, rejects old blocks before resampling and resets interpolation at attachment boundaries."
+  },
+  {
+    "root": "browser-generations",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#1",
+      "pass-1-resized/sol#17",
+      "pass-1-resized/opus#8"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "beginGeneration changes generation within an attachment; reused IDs reject. Browser and integrated renderer scenarios cover successive answers."
+  },
+  {
+    "root": "call-disposition",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/opus#5",
+      "maintainability-B/sol#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "One transactional noExecution decision shares the bridge call key. Whichever disposition wins prevents the other from entering native work or returning contradictory no-effect output. The timed-out held-callback regression sees zero executions."
+  },
+  {
+    "root": "call-id-binding",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#12"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Every successful inspect/duplicate/fresh bridge branch durably binds the provider call ID to its canonical arguments."
+  },
+  {
+    "root": "capture-bounds",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#15",
+      "correctness-A/opus#6",
+      "correctness-A-grok/grok#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Explicit 16/24 kHz negotiation determines capture bytes per millisecond. Bytes, count, age and writer wait are bounded independently of controls and ACKs."
+  },
+  {
+    "root": "capture-entry-stamp",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A-grok/grok#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Mute/interrupt advance capture stamps and the fenced entry checks them immediately before invocation. Already-entered external writes cannot be undone; unknown outcomes and host writer fencing are documented rather than promising impossible zero-effect cancellation."
+  },
+  {
+    "root": "capture-receipt-gate",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Receipt-time eligibility runs independently of a held capture write; frames received during scheduled output cannot become eligible after drain."
+  },
+  {
+    "root": "capture-source",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Each capture submission requires originating owner fence and renderer identity/lease/media epoch, checked before write."
+  },
+  {
+    "root": "capture-window-overlap",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-grok/grok#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Deepgram constructors require absolute captureStartSample plus retained confirmedRanges. Confirmed windows reject overlap within/across epochs, and stale Flux sequences are ignored; no transcript-text dedup is used."
+  },
+  {
+    "root": "closed-tick",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/opus#11"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Shutdown returns when already closed, so repeated deadline ticks do not append closure events."
+  },
+  {
+    "root": "completion-origin",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#2",
+      "pass-1-resized/sol#8",
+      "pass-1-resized/opus#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Response origin separates input, tool result and completion; completion narration neither creates acceptedTurns nor calls input grant preparation."
+  },
+  {
+    "root": "control-version",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/opus#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "controlVersion is separate from global state version and is published in control/session observations; playback churn does not invalidate mute/interrupt."
+  },
+  {
+    "root": "delete-promotion",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Deletion acknowledgement clears its durable barrier and explicitly tries promotion."
+  },
+  {
+    "root": "durable-tool-eligibility",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-grok/grok#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Eligibility event and deadline live in durable operation receipts. Restart without continuous eligibility observation completes an addressable call as unknown without dispatch; existing task/delivery intents prevent conflicting no-execution outputs."
+  },
+  {
+    "root": "echo-fixture",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#9"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Synthetic echo uses a 10 ms delayed signal; its pinned hash differs from the two-tone fixture."
+  },
+  {
+    "root": "effect-observation-order",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/sol#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "The internal observed-effect transition precedes the host callback, so a callback synchronously requesting interruption cannot bypass effect safety."
+  },
+  {
+    "root": "empty-pi-text",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/opus#14"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Empty deltas do not open an SDK text stream before tools."
+  },
+  {
+    "root": "empty-queues",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#9"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Zero-length PCM rejects; both AudioQueue and capture admission have entry-count caps in addition to bytes and duration."
+  },
+  {
+    "root": "envelope-budget",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/opus#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Conversation event envelopes allow the snapshot byte/node budget plus wrapper overhead, avoiding a smaller second bound."
+  },
+  {
+    "root": "explicit-aura-epoch",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/opus#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Aura receive/drained require explicit originating socket epoch, removing the silently wrong epoch-1 default after replacement."
+  },
+  {
+    "root": "failed-reconcile",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A-grok/grok#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "A failed resume stays blocked/reconnecting with media retired; subsequent commands cannot enter a missing provider."
+  },
+  {
+    "root": "fenced-write-entry",
+    "severity": "critical",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Non-retrying journal.withFence serializes live lease check and synchronous writer invocation with acquisition. Session, bridge and Realtime use it. Exact regression acquires a new lease after intent commit and observes zero provider writes. Delayed host physical writers must independently fence actual entry."
+  },
+  {
+    "root": "function-output-continuation",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/sol#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Function output and its blocked followup are recorded together before write. Matching provider acknowledgement or explicit authoritative delivery reconciliation enables the followup atomically; repeating an unknown delivery sends nothing and schedules no continuation."
+  },
+  {
+    "root": "generation-registers-rejected",
+    "severity": "minor",
+    "disposition": "rejected",
+    "sources": [
+      "maintainability-A/opus#8"
+    ],
+    "evidence_kind": "static contract evidence",
+    "evidence": "Rejected: generationIds is a bounded session-wide uniqueness tombstone ledger (4096), generations is a bounded short-lived late-ACK ledger (64/30 s), and retiredEvidence preserves compact heard knowledge beyond that window. Removing the tombstones permits identity reuse after eviction; deleting heard evidence loses replay knowledge. The aggregate remains bounded by the tombstone cap, and a new logical session is required when exhausted. Roles are now documented in contracts.ts."
+  },
+  {
+    "root": "grant-response-ref",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#2",
+      "pass-1-resized/opus#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Grants bind the durable response intent before its provider ID exists, then match the journaled provider response association."
+  },
+  {
+    "root": "grant-turn-binding",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/sol#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Grant creation requires responseRef to equal responseKey(epoch, accepted turn); a cross-turn reference rejects before admission."
+  },
+  {
+    "root": "input-priority",
+    "severity": "critical",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/grok#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Promotion checks quiet/input/deletion guards before selecting followups. Speech marks pending commit, and missing commit has a bounded replacement deadline. User commit claims the response slot while task followups remain parked; regression proves no deletion of that utterance."
+  },
+  {
+    "root": "inspection-eligibility",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/opus#9"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Current response eligibility and authorization are checked before inspection. Consumed grants intentionally remain inspectable across replacement; the proposed old-grant epoch/response equality is narrowed because plan 05 explicitly permits recovering existing task references."
+  },
+  {
+    "root": "interrupt-barrier",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Response promotion is barred from interruption admission through clear/truncate evidence. finishInterrupt releases it only after required truncate acknowledgements."
+  },
+  {
+    "root": "interrupt-cutoff",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#5",
+      "pass-1-resized/sol#10",
+      "maintainability-A/sol#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Public session interrupt clears then truncates active provider items at the durable mapped sample high-water."
+  },
+  {
+    "root": "interrupt-retirement",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A-grok/grok#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Interrupt intent no longer retires playback. Unknown/lost notification leaves scheduled output fenced until reconciliation; successful effect settlement retires it."
+  },
+  {
+    "root": "issued-progress",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#11"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "advancePlayback extends actual issued samples; ACKs beyond the committed issued ceiling still reject."
+  },
+  {
+    "root": "lane-constructor",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/opus#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "One freshLane constructor initializes initial and replacement Realtime epochs, including pending input and acknowledgement deadlines."
+  },
+  {
+    "root": "last-quantum-echo",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#18"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Worklet capture is withheld for any output quantum that rendered samples, including the final quantum."
+  },
+  {
+    "root": "late-drain-certainty",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/opus#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Missing-tail uncertainty is tracked separately from conflicting evidence; a full late drain clears only the former."
+  },
+  {
+    "root": "latest-cutoff",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A-grok/grok#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "After clear, interrupt re-reads each committed generation high-water before computing provider truncation. A held-clear race regression observes the newer cutoff."
+  },
+  {
+    "root": "listening-state",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/opus#7",
+      "correctness-A-grok/grok#4",
+      "maintainability-A/opus#1",
+      "maintainability-A/sol#3",
+      "maintainability-A/grok#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Readiness, unmute, interruption and ACK paths derive listening from mute/AEC/scheduled samples rather than positive-offset speaking alone."
+  },
+  {
+    "root": "loss-close-failure",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Loss commits reconnect state and epoch before best-effort close, so a rejected old close cannot leave a ready session with no provider."
+  },
+  {
+    "root": "loss-epoch",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#14"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Transport loss is qualified by its originating provider epoch and current ready state; old and intentionally closed transports cannot restart recovery."
+  },
+  {
+    "root": "native-outcomes",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#13"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Explicit VoiceTaskOutcome preserves completed/pending/failed effect certainty. Only completed work gets a completion outbox. settleTask records later authoritative settlement without executing again."
+  },
+  {
+    "root": "nova-cap-tail",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#8"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Utterance cap uses the same bounded finalize path, sending the partial cadence tail before Finalize and retaining uncertainty until confirmation/discard."
+  },
+  {
+    "root": "nova-finalize-timeout",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-grok/grok#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Nova timeout emits one uncertain confirmed prefix, clears its segments and deduplicates the late final result."
+  },
+  {
+    "root": "nova-range",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/sol#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Nova text and observed min/max sample range form one candidate, consumed by the same endpoint/finalization/timeout path. Replay-tail regression admits absolute [1600,2400) after prior [0,1600)."
+  },
+  {
+    "root": "observation-preservation",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#17",
+      "correctness-A/opus#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Native observations are delivered before voice normalization. Overflow fences speech through an explicit gap callback and retains native task settlement and observations."
+  },
+  {
+    "root": "operation-namespaces",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/opus#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "User operation IDs are stored under control: keys and cannot impersonate grant/task/call/completion records."
+  },
+  {
+    "root": "overflow-delete",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#3",
+      "pass-1-resized/sol#4",
+      "pass-1-resized/opus#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Committed overflow input gets a durable delete intent and promotion barrier; late rejected ASR stays private; missing delete acknowledgement retires the epoch."
+  },
+  {
+    "root": "parser-blocks",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#16"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Tilde fences and multiline JSON interiors remain withheld until their block boundary; the test expects only subsequent safe prose."
+  },
+  {
+    "root": "parser-fence-length",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/sol#9"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Parser records Markdown opening marker and run length and accepts only a matching, sufficiently long closing line. Nested shorter/mismatched fences cannot release code."
+  },
+  {
+    "root": "parser-line-boundary",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#23"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Parser classifies each line before sentence scanning; code on a later line cannot enter a prose clause."
+  },
+  {
+    "root": "pi-abort-finalization",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/sol#8"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Abort after loader completion throws into the same partial-content finalizer as a thrown abort; the regression observes one text_end and one model boundary after provisional text."
+  },
+  {
+    "root": "pi-emission-path",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/opus#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Route and iterable text now use the same progressive publisher. emitAssistant closes and finalizes that stream rather than owning a separate text publisher; one boundary latch owns success/failure boundary reporting."
+  },
+  {
+    "root": "pi-failure-boundary",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#24"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Late iterable failure closes the actually opened SDK text stream and emits one model boundary, preserving partial text evidence."
+  },
+  {
+    "root": "pi-malformed-stream",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#14"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Tool validation failure uses the full text actually streamed, including text after a malformed tool, and closes it once without executing tools."
+  },
+  {
+    "root": "pi-text-bound",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#15",
+      "correctness-A/opus#8"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Pi-host cumulatively counts text bytes before publishing each delta, preventing successful over-limit output followed by export failure."
+  },
+  {
+    "root": "policy-defaults",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/opus#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Session, playback, STT and retry implementation read voiceDefaults for named policy limits instead of independently copied literals. Static imports/uses and all timing regressions verify the policy."
+  },
+  {
+    "root": "provider-cleanup",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/sol#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Loss and blocked-recovery transitions close detached provider handles in finally even if the state commit fails. A before-commit injected fault observes one close."
+  },
+  {
+    "root": "provider-event-bound",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Provider events are copied/validated and byte/count admitted before chaining. Provider sends and host callbacks have deadlines; overflow retires the connection."
+  },
+  {
+    "root": "public-test-imports",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/sol#9"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Scenarios use public package specifiers with one checkout-only source resolver. Private Pi runtime resolution is explicit; worklet resolves through its public asset export. Installed verifier no longer rewrites top-level import strings. Nested fixture public imports execute in both modes."
+  },
+  {
+    "root": "realtime-admission",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/opus#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Realtime accepted input atomically updates activity and voice.input observation. Delegated native work has separate pendingTasks/backendWorking state; ordinary speech does not fabricate a native task."
+  },
+  {
+    "root": "realtime-epoch-replacement",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/opus#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Explicit replaceRealtimeEpoch requires authoritative old-conversation retirement/context restoration, retains unknown prior effects, carries waiting/followup facts and revokes unused grants."
+  },
+  {
+    "root": "reconnect-grace",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#13",
+      "maintainability-A/sol#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Reconnect deadline and attempts persist through opening/factory failures; post-await readiness rechecks grace and the fixed logical deadline."
+  },
+  {
+    "root": "recovered-audio-fence",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-grok/grok#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "A matching observed response.created can reconcile an unknown create; authoritative active reconciliation and attachment restore audio admission without cancelling the known response."
+  },
+  {
+    "root": "recovery-policy",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/opus#3",
+      "maintainability-A/grok#2"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Removed unused process-memory VoiceRecovery and VoiceLane APIs. Session nextRetry and the public pure voiceRecoveryDelay share persisted attempts, bounded jitter and the fixed grace deadline. Lane depth is one named constant used by session and driver."
+  },
+  {
+    "root": "renderer-oracle",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#26"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Integrated real Pi-host stub, Aura protocol and actual worklet VM persist zero samples before rendering and an ACK while agent completion remains gated."
+  },
+  {
+    "root": "renderer-rate",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/opus#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Worklet reports measured sampleRate on attachment/ACK; mismatch fences the client. Audio overflow terminates that generation instead of continuing offsets across a hole."
+  },
+  {
+    "root": "replay-privacy",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#25"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Public replay snapshots expose cursor, public materialization and playback only; internal operations/grants stay on host read."
+  },
+  {
+    "root": "required-budgets",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#8"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Every required budget and descriptor field is explicitly validated; missing JavaScript properties cannot bypass numeric comparisons."
+  },
+  {
+    "root": "response-ack-deadline",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#1",
+      "correctness-B-text/opus#1",
+      "maintainability-B/sol#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Creation/cancellation deadlines persist; timeout/error becomes unknown, and authoritative proof can reconcile creating/cancelling/unknown without resending."
+  },
+  {
+    "root": "response-receipts",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Observed creation and terminal events update durable response effect/delivery receipts."
+  },
+  {
+    "root": "response-recovery",
+    "severity": "critical",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#6",
+      "pass-1-resized/sol#1",
+      "pass-1-resized/opus#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Durable response lane retains intent, active, cancellation and unknown states; reconciliation never resends an unknown create."
+  },
+  {
+    "root": "retired-acks",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#16"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Bounded retired browser identities continue forwarding authenticated late terminal receipts."
+  },
+  {
+    "root": "retired-reservations",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#9"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Client PCM reservations span active and retired generations until worklet terminal evidence releases them; a stalled port cannot reset the aggregate audio cap."
+  },
+  {
+    "root": "revision-restart-rejected",
+    "severity": "minor",
+    "disposition": "rejected",
+    "sources": [
+      "pass-1/opus#8"
+    ],
+    "evidence_kind": "static contract evidence",
+    "evidence": "Rejected against plan 02 line 73: later normalized text from a fenced opaque native run remains task/caption output until explicit new speech authorization. A fresh spoken-output generation is supported and tested; automatically restarting the same output would violate that rule."
+  },
+  {
+    "root": "semantic-receipts",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Command semantic payload excludes both resource version and authorization fence; current fence is independently checked and duplicate receipts remain resolvable after takeover."
+  },
+  {
+    "root": "settlement-notification",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#9",
+      "maintainability-A/sol#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "A lost task-settlement notification re-reads the committed completed result and preserves its outbox instead of downgrading it."
+  },
+  {
+    "root": "short-burst-ack",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#11"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Worklet emits a playing high-water when a nonempty queue empties even before generation finish; terminal drained remains tied to finish."
+  },
+  {
+    "root": "single-interrupt",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/opus#1"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Removed the stale-snapshot connection-level Realtime interrupt helper. Session command is the orchestration owner and uses latest durable cutoff plus finishInterrupt."
+  },
+  {
+    "root": "snapshot-peer-doc",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/opus#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Architecture documentation now identifies voiceConversationSnapshot as the optional Zod/schema consumer; ordinary AG-UI projections still load peer-free."
+  },
+  {
+    "root": "speech-clear-race",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A-grok/grok#8"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Speech fences before immediate clear, suppresses late clause publication and clears after the held submission settles; Aura itself retires its immutable sink synchronously."
+  },
+  {
+    "root": "store-failure-owner",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/opus#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "transact alone owns store-failure blocking and renderer stop; duplicate catch layers were removed from change and command."
+  },
+  {
+    "root": "stt-finalize-race",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#21"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Finalize deadline is established before tail/control writes, so an immediate provider final result is associated correctly."
+  },
+  {
+    "root": "stt-resume",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1/opus#7",
+      "pass-1-resized/opus#13"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Explicit resumeCapture resets the capped turn after host confirmation/discard; failed transport epochs cannot resume."
+  },
+  {
+    "root": "stt-write-unknown",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#20"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "PCM is removed from the pending aggregate before write; ambiguous writes fence that STT epoch and are never replayed."
+  },
+  {
+    "root": "stt-writer",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/sol#5"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Capture and Finalize share a serialized bounded writer; cap fences new capture immediately. A held cadence write prevents tail/control entry, and its failure prevents both from entering."
+  },
+  {
+    "root": "tool-expiry",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Eligibility is checked against injected time at response.done, independently of tick ordering."
+  },
+  {
+    "root": "tool-followup",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/opus#4"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Function output creates a durable tool-result followup response without fabricating another user turn."
+  },
+  {
+    "root": "truncate-current-only",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-A/sol#11"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Interrupt snapshots only unretired, playing, still-issued provider generations; an older drained item cannot block current truncation."
+  },
+  {
+    "root": "tts-setup-independent",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Failed, stalled or unsettled synthesis setup falls back to native task execution with a speech gap, preserving admission and settlement."
+  },
+  {
+    "root": "typed-ledger",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-A/opus#4",
+      "maintainability-B/opus#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Kept the atomic operation ledger but centralized checked typed grant/response readers, key constructors and unused-grant revocation in records.ts. Grant construction and response writes are type checked. This fixes the cross-module contract drift without splitting host compaction/receipt semantics across new maps."
+  },
+  {
+    "root": "voice-matrix",
+    "severity": "minor",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#13"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Installed voice CUSTOM and MESSAGES_SNAPSHOT output is required in the shared collector before canonical/TypeScript/Python matrix validation."
+  },
+  {
+    "root": "voice-single-terminal",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "correctness-B-text/sol#12",
+      "maintainability-B/sol#7"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Voice projection closes admission after its first terminal without changing other projection callers' lifecycle semantics."
+  },
+  {
+    "root": "waiting-asr",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#3"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Accepted input and waiting response are durable before response creation; ASR revises the same accepted input identity."
+  },
+  {
+    "root": "webrtc-mute",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "pass-1-resized/sol#19"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "WebRTC interrupt preserves explicit microphone mute when retiring remote output."
+  },
+  {
+    "root": "webrtc-output-owner",
+    "severity": "important",
+    "disposition": "fixed",
+    "sources": [
+      "maintainability-B/sol#6"
+    ],
+    "evidence_kind": "static inspection and controlled regression",
+    "evidence": "Remote sink retirement is idempotent and checks media-element ownership; late close of retired A cannot detach B."
+  }
+]

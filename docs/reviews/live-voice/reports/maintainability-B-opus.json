@@ -1,0 +1,72 @@
+{
+  "request_id": "7f6facd7f3d7e768bae1540e63ec26d6284e18f2c8f3f94711ef94a82f522e52",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 261,
+      "problem": "There are two independent Realtime interrupt orchestrations, and they finish differently. The session `interrupt-speech` command (src/voice/session.ts:115-121) runs stopRenderer \u2192 clear \u2192 truncate per generation using the latest committed ACK \u2192 finishInterrupt. The connection's own `interrupt(generation)` runs stopRenderer \u2192 clear \u2192 truncate using the caller-supplied generation snapshot, and it never calls finishInterrupt. In relay mode, `clear()` sets `l.interrupting = true` and only `finishInterrupt` clears it (line 124 comment). A host that uses `r.interrupt()`, as the providers test does, therefore leaves the response lane barred and `promote()` returns null indefinitely. Anyone changing interrupt sequencing (cutoff source, barrier release) must update two divergent paths.",
+      "evidence": "session.ts:261-264 `async interrupt(generation) { options.stopRenderer(); await connection.clear(); if (options.mode === 'relay' && generation.providerItem) await connection.truncate(..., providerCutoff(generation)); }` vs src/voice/session.ts:116-121 `... const latest = (await journal.read()).generations[generation.id] ?? generation; await effect(() => provider!.truncate(..., providerCutoff(latest))); } await provider!.finishInterrupt?.();` and session.ts:85 promote guard `if (admissionBlocked || l.interrupting || ...) return { value: null }`.",
+      "proposed_check": "In tests/voice/providers.test.mjs 'WS truncation' scenario, after `r.interrupt(...)` deliver `conversation.item.truncated` and a new `input_audio_buffer.committed`. Assert whether a second `response.create` is sent; expect 0 with the current code. Also grep callers: `rg '\\.interrupt\\(' src tests`.",
+      "remedy": "Delete the connection-level `interrupt` helper and route all interruption through the session `interrupt-speech` command. If a standalone helper is still wanted, have it call `connection.finishInterrupt()` after truncate so there is one sequence."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/deepgram/aura.ts",
+      "line": 86,
+      "problem": "`receive(frame, sourceEpoch = 1)` and `drained(bytes, sourceEpoch = 1)` default the epoch to 1, but `replace()` increments `epoch`. After the first Clear or replacement (which `speakAgent` does automatically in cascade.ts:40-44), any host forwarder that omits the argument has every audio frame and Flushed boundary silently discarded. `finish()` then times out into 'flush-boundary-unknown' and the socket is cleared. The default hides a required identity and makes the replacement path hard to reason about. Existing call sites (pi-streaming.test.mjs:58, providers.test.mjs:19) already omit it and only work because no replacement happens.",
+      "evidence": "aura.ts:86 `receive(frame: ..., sourceEpoch = 1): void { if (!active || sourceEpoch !== epoch || !group || group.settled) return;` ; aura.ts:84 `replace(next) { ... epoch++; ...}` ; aura.ts:98 `drained(bytes: number, sourceEpoch = 1)`.",
+      "proposed_check": "Static check: `rg 'aura\\.receive\\(|\\.drained\\(' src tests` lists callers without an epoch. Repro: createAuraSink, `clear()`, `replace(t2)`, `beginGroup('g')`, submit and finish a clause, then call `receive({type:'Flushed',sequence_id:0})` without an epoch. Expect finish to resolve 'omitted' after the deadline.",
+      "remedy": "Make `sourceEpoch` a required parameter on `receive` and `drained`. Better still, have `replace()` return a bound `{ receive, drained }` for that transport so callers cannot mislabel an epoch."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 324,
+      "problem": "The grant/operation ledger is a stringly-typed, untyped shared format that two modules each interpret, and some decisions are implemented twice. Grant revocation exists both in `bridge.revokeUnused` (bridge.ts:101-105) and inline in `replaceRealtimeEpoch` (session.ts:324-325), each casting `op.result` to its own ad-hoc grant shape. Bridge eligibility (bridge.ts:58, 72) depends on session.ts writing `result.responseId` and `result.status === 'active'` into `response:${epoch}:${ref}` operations. Those operations carry at least three incompatible result shapes (`{phase:'queued'}`, `{phase:'creating'}`, `{responseId,status,origin}`), all as `VoiceJson`. Adding a grant field or renaming a response phase means hunting `as unknown as` casts across both files, and the type system cannot catch a drift.",
+      "evidence": "session.ts:325 `if (op.id.startsWith('grant:')) { const g = op.result as { epoch?: number; operation?: string; revoked?: boolean }; if (g.epoch === old.epoch && !g.operation) g.revoked = true; }` duplicates bridge.ts:102-103. bridge.ts:58 `(op.result as { responseId?: string; status?: string } | null)?.responseId === call.responseId && (op.result as { status?: string }).status === 'active'` depends on the shape written at session.ts:189 and 288.",
+      "proposed_check": "`rg -n \"as unknown as|startsWith\\('(grant|response|followup|task|call|delivery):\" src/voice` to enumerate the cast and prefix sites. Confirm that revocation logic appears in two places.",
+      "remedy": "Have `replaceRealtimeEpoch` call a single exported pure `revokeUnusedGrants(state, epoch)` shared with the bridge. Move the operation key builders and typed result readers (`grantOf(op)`, `responseOf(op)`) into one small module that both bridge.ts and session.ts import."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 39,
+      "problem": "The initial `Lane` literal is written out twice: lazily in `lane()` and again in `replaceRealtimeEpoch`. A new lane field (as `deletions`/`asr` were) has to be added to both, or a replaced epoch starts with a missing field that `Object.keys(l.deletions)` would throw on.",
+      "evidence": "session.ts:39 `s.providerState = { schema: 1, epoch: options.epoch, phase: 'idle', current: null, responseId: null, waiting: null, deadline: null, interrupting: false, asr: {}, userSpeaking: false, deletions: {} };` and session.ts:328 the same literal with `waiting` substituted.",
+      "proposed_check": "Static diff of the two literals; `rg -n \"schema: 1, epoch:\" src/voice/openai-realtime/session.ts`.",
+      "remedy": "Add `function freshLane(epoch: number, waiting: ResponseRef | null = null): Lane` and use it at both sites."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/openai-realtime/session.ts",
+      "line": 234,
+      "problem": "The decision 'send a no-execution function_call_output unless a call or delivery operation already exists for this call' is copied three times with the same key construction. A change to the delivery-idempotence rule (for example, a new key namespace) must be made consistently in all three.",
+      "evidence": "session.ts:235 `if (!state.operations[`call:${epoch}:${id}`] && !state.operations[`delivery:${epoch}:${id}`]) await noExecution(id, 'host-rejected');` ; session.ts:240 same predicate with a different reason ; session.ts:300 same predicate in tick.",
+      "proposed_check": "`rg -n 'operations\\[`call:' src/voice/openai-realtime/session.ts` returns three matches.",
+      "remedy": "Fold the predicate into `noExecution` itself (read state, return early or call onGap('tool-delivery-unknown') when either op exists) and call it from all three sites."
+    },
+    {
+      "severity": "minor",
+      "path": "src/voice/deepgram/aura.ts",
+      "line": 82,
+      "problem": "There are two ways to obtain the speech sink. `beginGroup(id)` returns a bound sink, while the `sink` getter rebinds to whatever `group` currently is, including a settled group. A caller holding `aura.sink` across a replacement silently targets the new group. The bound-sink design (and its test 'old bound sinks cannot write into a replacement') exists precisely to prevent this, so the getter undermines it.",
+      "evidence": "aura.ts:82 `get sink(): SpeechSink { if (!group) throw ...; return sinkFor(group); }` ; tests/voice/providers.test.mjs:31-39 use `aura.sink.submitClause` across groups.",
+      "proposed_check": "`rg -n 'aura\\.sink\\b|\\.sink\\.' src tests` finds that only tests use the getter.",
+      "remedy": "Remove the `sink` getter and use the value returned by `beginGroup` in the tests."
+    },
+    {
+      "severity": "minor",
+      "path": "docs/architecture/boundaries.md",
+      "line": 90,
+      "problem": "Packaging now makes `zod` an optional peer, needed because `voiceConversationSnapshot` dynamically imports `@ag-ui/core/schemas`. The unchanged boundaries doc still says optional Zod and SDK schemas are not integration runtime dependencies. verify-package also first asserts zod is absent from the integration consumer (line 580) and later installs it (line 706). A reader cannot tell which `/agui` entry points require zod.",
+      "evidence": "boundaries.md:90 `AG-UI imports only the SDK main entry. Optional Zod and SDK schemas are not integration runtime dependencies.` vs src/agui/voice.ts:33 `const { MessagesSnapshotEventSchema } = await import('@ag-ui/core/schemas');` and package.json:157 `\"zod\": \"4.6.7\"` peer.",
+      "proposed_check": "`rg -n 'schemas' src/agui docs/architecture/boundaries.md`",
+      "remedy": "Update boundaries.md to state that `voiceConversationSnapshot` alone requires the optional `zod` peer via `@ag-ui/core/schemas`, and that the other `/agui` exports do not."
+    }
+  ],
+  "coverage_gaps": [
+    "src/voice/index.ts, src/voice/speech.ts, src/voice/media.ts, src/voice/telemetry.ts, src/testkit/voice.ts (createVoiceTestJournal/withFence/mergePlayedAck fixture) and adapters/pi-host/src/runtime.ts are listed as changed but their contents are not in this packet. Barrel/export isolation for /voice and /testkit, and the fixture journal semantics that unit-B tests rely on, could not be reviewed here (presumably covered in unit A).",
+    "Historical generated planning artifacts under .agents/plans/live-voice/research/ were omitted by hash. They are not implementation source and do not block this maintainability review."
+  ]
+}

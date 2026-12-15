@@ -1,0 +1,17 @@
+{
+  "base": "origin/main",
+  "merge_base": "55e04a1d255ce4d5acf6302a900f57e0bb718b70",
+  "branch": "feat/live-voice",
+  "correctness": {
+    "parent": "4460dc87182d6f6fbf868cfab88a256dc2f3b8ec",
+    "tree": "d74804ec094beeff2e3bae5c1cab907d101316ae",
+    "sha": "3046359ff788fe4d85bad00905b318fde17157eb",
+    "push_verified": true
+  },
+  "maintainability": {
+    "parent": "3046359ff788fe4d85bad00905b318fde17157eb",
+    "tree": "17eb033837e551091a1a32e34866a409d59bec00",
+    "sha": "b5a0c1b00c668f31fc187129c37c3426a7214daf",
+    "push_verified": true
+  }
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "name": "planning-packet.md",
+    "sha256": "68aeca5dd7862203fe5271d9eff5a2a77734279f38b5df5d9c9183110a255df4",
+    "bytes": 74367
+  },
+  {
+    "name": "correctness-A-packet.md",
+    "sha256": "f255a89d9de15df218e627c48f6158abec961be982af6c55d38af204d2a1b0d8",
+    "bytes": 658411
+  },
+  {
+    "name": "correctness-B-packet.md",
+    "sha256": "319d21f86555221306b97e149f38b3e11d5ae88278fc72f2961da526defeda02",
+    "bytes": 869245
+  },
+  {
+    "name": "maintainability-A-packet.md",
+    "sha256": "74354621b7ebe2d71fa3ed1e5da885fe22ee61d23b08c50c12ce9bdab7e3a90b",
+    "bytes": 733429
+  },
+  {
+    "name": "maintainability-B-packet.md",
+    "sha256": "7f6facd7f3d7e768bae1540e63ec26d6284e18f2c8f3f94711ef94a82f522e52",
+    "bytes": 966962
+  }
+]

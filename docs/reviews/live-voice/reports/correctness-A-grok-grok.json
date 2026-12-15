@@ -1,0 +1,81 @@
+{
+  "request_id": "f255a89d9de15df218e627c48f6158abec961be982af6c55d38af204d2a1b0d8",
+  "findings": [
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 108,
+      "problem": "Interrupt truncates from the playback snapshot taken in the intent transaction, so a played ACK that commits during provider clear is ignored and the provider is cut at a stale lower offset. Trigger: issue a generation, start interrupt-speech, and let mergePlayedAck commit a higher sample offset while clear() is in flight; truncate still uses admission.playback from before that ACK, so Realtime is told the user heard less than the durable register and can repeat already-played audio.",
+      "evidence": "session.ts lines 95-109 snapshot generations, then retire, then after the transaction await provider.clear() and truncate(generation, providerCutoff(generation)) on that saved array. mergePlayedAck replaces state.generations[id] with a new object, so the array keeps the pre-ACK offset. providerCutoff uses g.offset.",
+      "proposed_check": "Extend the interruption fixture: hold provider.clear, played(ack) a higher offset during the hold, release, and assert truncate milliseconds match the post-ACK offset rather than the pre-command offset.",
+      "remedy": "After clear returns, re-read each generation's committed monotonic offset and truncate at that high-water value."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 96,
+      "problem": "interrupt-speech and finish retire playback inside the intent commit, before stopRenderer, clear, or truncate. A crash or after-commit loss leaves generations retired and the operation at status intent; the same operation id returns at line 100 without ever clearing or truncating, and a later interrupt also skips truncate because it only snapshots generations with retiredAt === null. Half-duplex then treats the audio as finished while the provider was not stopped.",
+      "evidence": "Lines 95-100 and 106-110: retirePlayback runs in the intent reducer; if (!admission.fresh) return admission.operation runs before stopRenderer/clear/truncate. The lost-notification test only covers commit-input, which does not retire playback. Test-journal after-commit persists that reducer then throws.",
+      "proposed_check": "failNext('after-commit') on interrupt-speech with an active providerItem generation; assert the retry does not clear/truncate, generations are already retired, and a second operation id still truncates nothing. Then kill the process after the intent commit and reload: capture() is no longer generation-gated.",
+      "remedy": "Commit only the intent record first. Perform idempotent local stop, then clear/truncate, and retire playback only in the post-effect transaction. Replay of an intent interrupt may stop locally but must not assume retirement already happened."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 137,
+      "problem": "Provider capture is check-then-send on a lane that is not the command lane, and interrupt does not bump captureStamp. A frame that has already passed the half-duplex read is still written after interrupt/mute. Trigger: capture() has passed the generation check and is awaiting provider.capture; concurrent interrupt-speech retires playback and stopRenderer(); the in-flight capture still sends PCM.",
+      "evidence": "Lines 132-145 read state once, then await withVoiceDeadline(current.capture(pcm)). captureStamp++ is in shutdown, transportLost, and attachMedia only. command interrupt (lines 106-110) never increments it. The half-duplex test is sequential, so it does not hit this interleaving.",
+      "proposed_check": "Hold provider.capture, start session.capture, run interrupt-speech to completion, release the hold, and assert the provider received zero PCM and capture resolved false.",
+      "remedy": "Bump captureStamp at the start of interrupt and mute, and re-read fence, mute, and scheduled generations immediately before the provider write."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 63,
+      "problem": "Published listening is opened while issued audio is still scheduled. connect() sets listening = !muted with no generation check, and mute sets listening from speaking. speaking is cleared by any played ACK at offset 0 because it requires offset > 0, while the real mic gate uses offset < issued. Trigger: restored or resumed session with a playing generation (offset 0 or any offset < issued, AEC off), or unmute after a playing ACK at offset 0. listening becomes true; capture() still returns false. The visible mic-open state does not match half-duplex.",
+      "evidence": "session.ts:63 sets s.listening = !s.muted on ready. session.ts:104 sets s.listening = !command.muted && (aecQualified || !s.speaking). playback.ts:44 sets speaking only when offset > 0 && offset < issued. playback.ts:46 correctly uses offset < issued for scheduled. issuePlayback line 154 sets speaking true, and the next offset-0 ACK clears it.",
+      "proposed_check": "With aecQualified false, issuePlayback issued>0, played ACK offset 0 status playing, command mute muted false; assert state.listening is false and a second capture is false. Repeat on a new createVoiceSession().open() against a journal that already has that generation and assert listening stays false.",
+      "remedy": "Derive listening in one place from muted, connection, AEC, and any non-retired playing generation with offset < issued, and use it from connect, mute, issuePlayback, and applyVoicePlayedAck."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 143,
+      "problem": "Any provider capture rejection, including the 2s write deadline, marks the session blocked and stopRenderer() but does not retire the playing generation. resume() clears the block and connect() sets listening true, yet capture() still rejects because the generation remains playing with offset < issued. The user is mic-blocked with the renderer already stopped until some later interrupt or media reattach. The deadline also does not cancel the underlying capture, so the PCM write can still complete after the session has treated it as fatal.",
+      "evidence": "session.ts:141-143 await withVoiceDeadline(...) and on any error set blocked and stopRenderer(). resume lines 208-211 set blocked = false and call connect(), which does not retirePlayback. Half-duplex check is line 138 (retiredAt === null && status === playing && offset < issued). recovery.ts:30-32 races the deadline and only cancel()s the timer; the work promise is not aborted.",
+      "proposed_check": "issuePlayback, make provider.capture reject or exceed a fake schedule deadline, resume('manual'), then assert capture is still false, listening is false or the generation is retired, and provider.capture was not left running after the deadline.",
+      "remedy": "On capture failure, retire or fence the active output before blocking admission. Do not treat a deadline as a lease loss unless the write outcome is unknown; cancel or stamp the write so a late success cannot send. resume must retire leftover playing generations before setting ready."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 209,
+      "problem": "resume() drops the provider and clears the admission block before reconcile and connect succeed. If connect then throws (reconcile returns false, or the deadline/fence check fails), the journal can still say connection ready with no provider and blocked false. The next command is admitted and recorded outcome-unknown because provider.commitInput throws. Trigger: command-store failure leaves connection ready and blocked with a live provider; resume('manual') closes it; reconcile returns false.",
+      "evidence": "Lines 205-211: if (blocked && provider) close and undefined the provider; blocked = false; then await connect(). connect line 57 throws 'Voice reconciliation pending.' before changing connection. command lines 105 and 113 call provider!.commitInput() and store a non-admission throw as outcome-unknown. The store-failure test uses reconcile true, so this order is untested.",
+      "proposed_check": "failNext('before-commit') on a command, then resume with reconcile returning false. Assert the throw leaves blocked true or connection not ready, provider still the old one or explicitly reconnecting, and a follow-up command is not stored as outcome-unknown.",
+      "remedy": "Clear blocked only after connect reaches ready. If connect fails, leave the session blocked and do not close the provider until the replacement attach has succeeded."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/session.ts",
+      "line": 133,
+      "problem": "The capture ring is capped at captureMs*48 bytes, which is 500ms only for 24 kHz PCM16. Legal rates are 8-192 kHz. At the browser client's 16 kHz input, 500ms admits 24000 bytes, which is 750ms of audio, so the stated capture ring is exceeded. At 48 kHz the same cap rejects audio inside 500ms.",
+      "evidence": "Line 133: raw.length > budgets.captureMs * 48. voiceDefaults.captureMs is 500. signals.json and Aura fixtures use 24000, while browser tests construct the client with inputRate 16000. encodeVoiceFrame accepts rate 8000-192000. session.capture takes raw PCM and no rate.",
+      "proposed_check": "Push 16000 Hz PCM of 700ms (22400 bytes) with captureMs 500 and assert capture returns false; today 22400 < 24000 so it is admitted.",
+      "remedy": "Cap queued capture by negotiated sample rate (bytes = captureMs * rate / 1000 * 2), or require the caller to pass the rate and reject mismatches."
+    },
+    {
+      "severity": "important",
+      "path": "src/voice/agent-driver.ts",
+      "line": 97,
+      "problem": "A source revision or interrupt fences speech and calls sink.clear() in parallel with a submitClause that has already passed if (!fenced) and is awaiting the sink. The old clause can be accepted after clear and spoken again. Trigger: submitClause waits, then text() with revised true (or interrupt()) runs, clear completes, then the in-flight submit resolves accepted. The existing revision test only awaits an already-settled microtask, so the sink resolves before the revision.",
+      "evidence": "Lines 88-91 check fenced only before await options.sink.submitClause(clause). Lines 97-98 set fenced and start clear via Promise.all([chain, cleared]) rather than after the chain. Line 108 interrupt does the same clear without waiting for the in-flight submit to observe the fence.",
+      "proposed_check": "Hold sink.submitClause, push a clause, then send a revised text event (and separately interrupt) before release. Assert the held submit is not applied after clear, and a following clause is omitted.",
+      "remedy": "Set the fence, chain clear after the current chain, and have the in-flight submit re-check the fence after await and drop the clause if fenced."
+    }
+  ],
+  "coverage_gaps": [
+    "Omitted .agents/plans/live-voice/research/** bytes (hash inventory only) are generated planning provenance. Canonical plans 00-08 are in the packet, so this does not block implementation review.",
+    "Unit B implementation is listed in the changed-path stats but is not in the diff or complete-file sections: src/voice/browser/, src/voice/deepgram/, src/voice/openai-realtime/, src/agui/voice.ts, scripts/verify-package.mjs, package.json, and the docs/packaging diffs. Scenario tests call those modules, but their source cannot be reviewed here. That blocks correctness review of provider, browser, AG-UI, and packaging behavior."
+  ]
+}

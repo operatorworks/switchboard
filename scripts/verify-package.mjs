@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyLauncher } from './verify-launcher.mjs';
+import { assertStandaloneWorklet } from './support/worklet.mjs';
 import { verifyTestkit, testkitInvalidCases } from './verify-testkit.mjs';
 import { verifyObservability } from './verify-observability.mjs';
 import { run, runNpm, testEnvironment } from './support/exec.mjs';
@@ -43,6 +44,7 @@ try {
     ...buildFiles,
     'docs/architecture/boundaries.md',
     'docs/qualification/cursor-text-runtime.md',
+    'docs/qualification/live-voice.md',
     'licenses/codex-APACHE-2.0.txt',
     'licenses/codex-NOTICE.txt',
     'THIRD_PARTY_NOTICES.md',
@@ -77,12 +79,14 @@ try {
     './baseline': { types: './dist/baseline/index.d.ts', import: './dist/baseline/index.js' },
     './launcher': { types: './dist/launcher/index.d.ts', import: './dist/launcher/index.js' },
     './host/pi': { types: './dist/host/pi/index.d.ts', import: './dist/host/pi/index.js' },
+    ...Object.fromEntries(['voice', 'voice/deepgram', 'voice/openai-realtime', 'voice/browser'].map(path => ['./'+path, { types: './dist/'+path+'/index.d.ts', import: './dist/'+path+'/index.js' }])),
+    './voice/browser/worklet': { types: './dist/voice/browser/worklet.d.ts', import: './dist/voice/browser/worklet.js' },
   });
   assert.deepEqual(installedManifest.bin, { 'agent-run': './bin/agent-run' });
   assert.doesNotMatch(readFileSync(join(installed, 'dist/index.js'), 'utf8'), /launcher/);
   assert.doesNotMatch(readFileSync(join(installed, 'dist/index.d.ts'), 'utf8'), /launcher/);
-  assert.deepEqual(installedManifest.peerDependencies, { '@ag-ui/core': '1.0.4', '@earendil-works/pi-ai': '1.5.2', '@earendil-works/pi-coding-agent': '1.5.2', '@openai/codex-sdk': '0.169.0', '@anthropic-ai/claude-agent-sdk': '0.3.323', '@cursor/sdk': '1.4.2', '@opentelemetry/api': '1.9.0' });
-  assert.deepEqual(installedManifest.peerDependenciesMeta, { '@ag-ui/core': { optional: true }, '@earendil-works/pi-ai': { optional: true }, '@earendil-works/pi-coding-agent': { optional: true }, '@openai/codex-sdk': { optional: true }, '@anthropic-ai/claude-agent-sdk': { optional: true }, '@cursor/sdk': { optional: true }, '@opentelemetry/api': { optional: true } });
+  assert.deepEqual(installedManifest.peerDependencies, { '@ag-ui/core': '1.0.4', '@earendil-works/pi-ai': '1.5.2', '@earendil-works/pi-coding-agent': '1.5.2', '@openai/codex-sdk': '0.169.0', '@anthropic-ai/claude-agent-sdk': '0.3.323', '@cursor/sdk': '1.4.2', '@opentelemetry/api': '1.9.0', zod: '4.6.7' });
+  assert.deepEqual(installedManifest.peerDependenciesMeta, { '@ag-ui/core': { optional: true }, '@earendil-works/pi-ai': { optional: true }, '@earendil-works/pi-coding-agent': { optional: true }, '@openai/codex-sdk': { optional: true }, '@anthropic-ai/claude-agent-sdk': { optional: true }, '@cursor/sdk': { optional: true }, '@opentelemetry/api': { optional: true }, zod: { optional: true } });
   assert(!existsSync(join(consumer, 'node_modules/@anthropic-ai/claude-agent-sdk')));
   assert(!existsSync(join(consumer, 'node_modules/@cursor/sdk')));
   assert.doesNotMatch(readFileSync(join(installed, 'dist/claude/index.d.ts'), 'utf8'), /@anthropic-ai/);
@@ -139,6 +143,11 @@ void session.prompt(input, () => {});
 if (session.imageInput.kind === 'supported') void session.imageInput.api.mediaTypes;
 void [options, flash, missingModel, terminal];
 `);
+  copyFileSync(join(root, 'tests/qualification/voice.consumer.mjs'), join(consumer, 'voice.consumer.mjs'));
+  process.stdout.write(run(process.execPath, [join(consumer, 'voice.consumer.mjs')], consumer));
+  const browserFiles = readdirSync(join(installed, 'dist/voice/browser')).filter(p => p.endsWith('.js'));
+  for (const file of browserFiles) assert.doesNotMatch(readFileSync(join(installed, 'dist/voice/browser', file), 'utf8'), /node:|@ag-ui|@earendil|@openai|@anthropic|@cursor/);
+  assertStandaloneWorklet(readFileSync(join(installed, 'dist/voice/browser/worklet.js'), 'utf8'));
   assert(!existsSync(join(consumer, 'node_modules/@ag-ui/core')), 'Core consumer has no SDK installed.');
   assert(!existsSync(join(consumer, 'node_modules/@opentelemetry')), 'Core consumer has no telemetry installed.');
   assert.equal(installedManifest.private, true);
@@ -229,6 +238,21 @@ for (const subpath of ${JSON.stringify([...buildFiles.flatMap((path) => [path, p
   const compilerManifest = JSON.parse(readFileSync(join(root, 'node_modules/typescript/package.json'), 'utf8'));
   const compiler = join(root, 'node_modules/typescript', compilerManifest.bin.tsc);
   verifyLauncher({root,installed,consumer,compiler});
+  copyFileSync(join(root, 'tests/voice/types.test.ts'), join(consumer, 'voice-types.test.ts'));
+  writeFileSync(join(consumer, 'voice-types.json'), JSON.stringify({ compilerOptions: { ...consumerConfig.compilerOptions, lib: ['ES2022', 'DOM'], types: [] }, files: ['voice-types.test.ts'] }));
+  run(process.execPath, [compiler, '-p', 'voice-types.json'], consumer);
+  for (const [name, source] of [
+    ['model', `import type { RealtimeSettings } from '${manifest.name}/voice/openai-realtime'; const wrong: RealtimeSettings = { model: 'gpt-live', voice: 'marin', maxOutputTokens: 512 };`],
+    ['ack', `import type { VoiceCommand } from '${manifest.name}/voice'; const wrong: VoiceCommand = { kind: 'played', operationId: 'op', fence: 1, version: 0 };`],
+  ]) {
+    writeFileSync(join(consumer, 'voice-negative.ts'), source);
+    writeFileSync(join(consumer, 'voice-negative.json'), JSON.stringify({ compilerOptions: { ...consumerConfig.compilerOptions, lib: ['ES2022', 'DOM'], types: [] }, files: ['voice-negative.ts'] }));
+    const negative = spawnSync(process.execPath, [compiler, '-p', 'voice-negative.json'], { cwd: consumer, encoding: 'utf8' });
+    assert.equal(negative.status, 1, `Voice ${name} negative must fail`);
+    assert.match(negative.stdout, /TS2322:/);
+  }
+  const voiceTypes = run(process.execPath, [compiler, '-p', 'voice-types.json', '--listFilesOnly'], consumer);
+  assert.doesNotMatch(voiceTypes, /node_modules\/@types\/node\/|node_modules\/@(?:ag-ui|openai|anthropic|earendil|cursor)\//);
   const coreTypes = run(process.execPath, [compiler, '-p', 'tsconfig.json', '--listFilesOnly'], consumer);
   assert(!coreTypes.includes('/testkit/'), 'Root declarations do not reference the testkit.');
   assert(!coreTypes.includes('/agui/'), 'Root declarations do not reference the integration.');
@@ -690,6 +714,14 @@ void [sources, narrowed, label, readyRemedy, readyUnknown, blockedNull, blockedR
     assert(terminalCases.some(item => item.value.type === type && Array.isArray(item.value.usage)));
   }
   console.log(`Collected ${terminalCases.length} actual installed terminal-test events.`);
+  process.stdout.write(runNpm(['install', '--ignore-scripts', '--no-audit', '--no-fund', `zod@${manifest.devDependencies.zod}`], integration));
+  const voiceTests = join(integration, 'tests/voice');
+  cpSync(join(root, 'tests/voice'), voiceTests, { recursive: true });
+  mkdirSync(join(integration, 'tests/support'), { recursive: true });
+  copyFileSync(join(root, 'tests/support/native-sdk-tripwire.mjs'), join(integration, 'tests/support/native-sdk-tripwire.mjs'));
+  process.stdout.write(run(process.execPath, ['--import', './tests/support/native-sdk-tripwire.mjs', '--test', 'tests/voice/*.test.mjs'], integration, { ...runtimeEnvironment, AGUI_COLLECTOR_PATH: collected }));
+  const voiceRows = readFileSync(collected, 'utf8').trim().split('\n').map(line => JSON.parse(line)).filter(row => row.path.startsWith('voice/'));
+  assert(voiceRows.some(row => row.value.type === 'CUSTOM')); assert(voiceRows.some(row => row.value.type === 'MESSAGES_SNAPSHOT'));
   process.stdout.write(run(process.execPath, [join(root, 'scripts/verify-agui-matrix.mjs'), '--emitted-events', collected]));
   console.log(`Verified ${manifest.name}@${manifest.version} with ${process.version} on ${process.platform}.`);
 } finally {

@@ -1,0 +1,89 @@
+[
+  {
+    "seat": "opus",
+    "requested_model": "opus",
+    "status": "complete",
+    "started_at": "2026-12-14T02:23:21.642731+00:00",
+    "prompt_sha256": "eb63897f727ea0b037f7a384f15c1a52edccf160eb8595d9b973aa6907cb0c5f",
+    "reported_model": "claude-opus-5-5",
+    "repository": "<checkout>",
+    "command": [
+      "<local-path>",
+      "--dangerously-skip-permissions",
+      "--print",
+      "--model",
+      "opus",
+      "--effort",
+      "high",
+      "--no-session-persistence",
+      "--verbose",
+      "--output-format",
+      "json"
+    ],
+    "exit_code": 0,
+    "usage_models": [
+      "claude-opus-5-5"
+    ],
+    "duration_seconds": 224.94,
+    "repository_unchanged": true
+  },
+  {
+    "seat": "sol",
+    "requested_model": "gpt-6.1-sol",
+    "status": "complete",
+    "started_at": "2026-12-14T02:23:21.643733+00:00",
+    "prompt_sha256": "eb63897f727ea0b037f7a384f15c1a52edccf160eb8595d9b973aa6907cb0c5f",
+    "reported_model": null,
+    "repository": "<checkout>",
+    "command": [
+      "<local-path>",
+      "exec",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--ephemeral",
+      "-c",
+      "forced_login_method=\"chatgpt\"",
+      "--model",
+      "gpt-6.1-sol",
+      "-c",
+      "model_reasoning_effort=\"high\"",
+      "--json",
+      "--output-last-message",
+      "<checkout>/.agents/plans/realtime-adapter-redesign/research/refinement/pass-2/sol/answer.md",
+      "-"
+    ],
+    "exit_code": 0,
+    "usage_models": [],
+    "duration_seconds": 159.85,
+    "repository_unchanged": true
+  },
+  {
+    "seat": "grok",
+    "requested_model": "grok-4.7",
+    "status": "complete",
+    "started_at": "2026-12-14T02:23:21.645014+00:00",
+    "prompt_sha256": "eb63897f727ea0b037f7a384f15c1a52edccf160eb8595d9b973aa6907cb0c5f",
+    "reported_model": "grok-4.7",
+    "repository": "<checkout>",
+    "command": [
+      "<local-path>",
+      "--prompt-file",
+      "<checkout>/.agents/plans/realtime-adapter-redesign/research/refinement/pass-2/grok/request.txt",
+      "--output-format",
+      "json",
+      "--model",
+      "grok-4.7",
+      "--reasoning-effort",
+      "high",
+      "--permission-mode",
+      "bypassPermissions",
+      "--sandbox",
+      "disabled"
+    ],
+    "exit_code": 0,
+    "usage_models": [
+      "grok-4.7"
+    ],
+    "duration_seconds": 662.81,
+    "repository_unchanged": true
+  }
+]
