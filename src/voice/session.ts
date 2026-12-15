@@ -112,7 +112,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       if (command.kind === 'mute') { captureStamp++; await change('voice.media', s => { s.muted = command.muted;  }); }
       else if (command.kind === 'commit-input') await effect(() => provider!.commitInput());
       else if (command.kind === 'interrupt-speech') {
-        captureStamp++; options.stopRenderer(); const plan = await provider!.clear(command.operationId);
+        captureStamp++; options.stopRenderer(); const plan = await (provider!.finishInterrupt ? provider!.clear(command.operationId) : effect(() => provider!.clear(command.operationId)));
         if (plan) {
           if (plan.interruptionId !== command.operationId || plan.providerEpoch !== (await journal.read()).providerEpoch) throw new VoiceAdmissionError('Mismatched interrupt plan.');
           retirementIds = plan.retirementIds; providerRetired = true;
@@ -125,7 +125,10 @@ export function createVoiceSession(options: VoiceSessionOptions) {
             if (!latest || latest.providerItem !== target.item || latest.contentIndex !== target.contentIndex) throw new VoiceAdmissionError('Interrupt target identity changed.');
             return providerCutoff(latest);
           });
-          await provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs));
+          if (!current.operations[`truncate:${plan?.providerEpoch}:${target.item}:${target.contentIndex}`]) {
+            if (plan) await provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs));
+            else await effect(() => provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs)));
+          }
         }
         await provider!.finishInterrupt?.(command.operationId);
       } else if (command.kind === 'request-task-cancel') result = boundedJson(await effect(() => options.requestTaskCancel!(command.taskRef)));

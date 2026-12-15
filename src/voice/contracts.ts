@@ -25,7 +25,8 @@ export interface VoiceProviderConnection {
   commitInput(): Promise<void>;
   cancel(): Promise<void>;
   clear(interruptionId: string): Promise<VoiceInterruptPlan | void>;
-  /** Release response promotion only after clear/truncate evidence is reconciled. */
+  /** Adapters implementing this protocol fence and bound their own clear/truncate
+   * writes. Release promotion only after interruption evidence is reconciled. */
   finishInterrupt?(interruptionId: string): Promise<void>;
   truncate(item: string, contentIndex: number, milliseconds: number): Promise<void>;
   close(): Promise<void>;

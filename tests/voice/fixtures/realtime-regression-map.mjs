@@ -2187,6 +2187,61 @@ export const regressionMap = [
     ]
   },
   {
+    "source": "redesign-c1#sol-2",
+    "id": "C1-session-fence",
+    "observation": "session fence preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-session.test.mjs",
+        "test": "direct provider interruption is fenced and bounded"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-2",
+    "id": "C1-session-fence",
+    "observation": "session fence preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-session.test.mjs",
+        "test": "direct provider interruption is fenced and bounded"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#sol-3",
+    "id": "C1-frozen-truncate",
+    "observation": "frozen truncate preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-session.test.mjs",
+        "test": "superseding session interrupt reuses frozen truncate evidence after a late played ACK"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-4",
+    "id": "C1-frozen-truncate",
+    "observation": "frozen truncate preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-session.test.mjs",
+        "test": "superseding session interrupt reuses frozen truncate evidence after a late played ACK"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-6",
+    "id": "C1-frozen-truncate",
+    "observation": "frozen truncate preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-session.test.mjs",
+        "test": "superseding session interrupt reuses frozen truncate evidence after a late played ACK"
+      }
+    ]
+  },
+  {
     "source": "redesign-c1#agy-12",
     "id": "C1-nullable-error",
     "observation": "nullable error preserves causal evidence and admission boundaries.",
