@@ -10,7 +10,7 @@ export interface AdapterRequest {
 }
 export type AdapterWork =
   | { readonly kind: 'Request'; readonly action: AdapterRequest }
-  | { readonly kind: 'Write'; readonly id: string | null; readonly frame: VoiceJson; readonly positive: boolean; readonly scope?: object }
+  | { readonly kind: 'Write'; readonly id: string | null; readonly frame: VoiceJson; readonly positive: boolean; readonly scope?: object; readonly captureRef?: string }
   | { readonly kind: 'Preparation'; readonly response: ResponseRef }
   | { readonly kind: 'Policy'; readonly item: string }
   | { readonly kind: 'Media'; readonly frame: VoiceJson }
@@ -19,7 +19,7 @@ export type AdapterWork =
   | { readonly kind: 'WaitFinish'; readonly id: string }
   | { readonly kind: 'FinishReady' | 'SessionUpdate' | 'Promotion' };
 export interface DurableResult { readonly snapshot: RealtimeSnapshot; readonly work: readonly AdapterWork[]; readonly value: VoiceJson; }
-export interface WriteRecord { readonly scope: object | null; readonly id: string; readonly operation: string | null; readonly requestId: string; readonly frame: VoiceJson; readonly generation: number; readonly positive: boolean; readonly status: 'waiting' | 'permitted' | 'invoked'; readonly expiresAt: number; }
+export interface WriteRecord { readonly captureRef: string | null; readonly scope: object | null; readonly id: string; readonly operation: string | null; readonly requestId: string; readonly frame: VoiceJson; readonly generation: number; readonly positive: boolean; readonly status: 'waiting' | 'permitted' | 'invoked'; readonly expiresAt: number; }
 export interface EngineState {
   readonly interruptIds: readonly string[];
   readonly providerTimer: { readonly token: string; readonly deadline: ProviderDeadlineUtc } | null; readonly sessionId: string; readonly tools: number; readonly promotions: readonly Extract<RealtimeEvent, { kind: 'AdapterRequested' }>[]; readonly initialized: boolean; readonly snapshot: RealtimeSnapshot | null;
@@ -47,7 +47,7 @@ export type EngineInput =
   | { readonly kind: 'AdapterRequested'; readonly requestId: string; readonly action: AdapterRequest; readonly safetyGeneration?: number; readonly expectedRevision?: number }
   | { readonly kind: 'AdapterSettled'; readonly requestId: string; readonly value?: VoiceJson; readonly error?: string }
   | { readonly kind: 'AdapterWork'; readonly requestId: string; readonly work: AdapterWork }
-  | { readonly kind: 'WriterEntryRequested'; readonly id: string; readonly current: VoiceReadState; readonly bufferedAmount: number }
+  | { readonly kind: 'WriterEntryRequested'; readonly id: string; readonly current: VoiceReadState; readonly bufferedAmount: number; readonly captureAllowed?: boolean }
   | { readonly kind: 'WriterInvoking'; readonly id: string }
   | { readonly kind: 'WriterSettled'; readonly id: string; readonly outcome: 'completed' | 'failed' | 'refused'; readonly reason?: string }
   | { readonly kind: 'WriterAdvanced'; readonly id: string }

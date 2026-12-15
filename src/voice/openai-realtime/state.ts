@@ -95,7 +95,7 @@ export interface RealtimeSnapshot {
   readonly interruptPlan: VoiceInterruptPlan | null;
   readonly protocol: {
     readonly asr: Readonly<Record<string, string>>; readonly userSpeaking: boolean; readonly inputPending: boolean;
-    readonly inputDeadline: ProviderDeadlineUtc | null; readonly deletions: Readonly<Record<string, ProviderDeadlineUtc>>;
+    readonly inputItem: string | null; readonly inputDeadline: ProviderDeadlineUtc | null; readonly deletions: Readonly<Record<string, ProviderDeadlineUtc>>;
     readonly cancelRequested: boolean; readonly preparationPending: boolean;
   };
 }
@@ -142,7 +142,7 @@ export function readInterruptPlan(value: unknown, epoch: number): VoiceInterrupt
 }
 export function freshRealtimeSnapshot(epoch: number, incarnation: string): RealtimeSnapshot {
   integer(epoch, 1); identifier(incarnation);
-  return { schema: 2, epoch, revision: 0, incarnation, phase: 'idle', response: null, waiting: null, reconciliation: { kind: 'clear' }, providerDeadline: null, interruptPlan: null, protocol: { asr: {}, userSpeaking: false, inputPending: false, inputDeadline: null, deletions: {}, cancelRequested: false, preparationPending: false } };
+  return { schema: 2, epoch, revision: 0, incarnation, phase: 'idle', response: null, waiting: null, reconciliation: { kind: 'clear' }, providerDeadline: null, interruptPlan: null, protocol: { asr: {}, userSpeaking: false, inputPending: false, inputItem: null, inputDeadline: null, deletions: {}, cancelRequested: false, preparationPending: false } };
 }
 /** This decoder restores only historical facts; it cannot mint process authority. */
 export function readRealtimeSnapshot(raw: unknown, epoch: number): RealtimeSnapshot {
@@ -166,7 +166,7 @@ export function readRealtimeSnapshot(raw: unknown, epoch: number): RealtimeSnaps
   return { schema: 2, epoch, revision: integer(item.revision as number), incarnation: identifier(item.incarnation as string), phase: kind, response,
     waiting: item.waiting === null ? null : responseRef(item.waiting), reconciliation: reconciliation(item.reconciliation),
     providerDeadline: item.providerDeadline === null ? null : providerDeadlineUtc(item.providerDeadline as number), interruptPlan: plan, protocol: { asr: checkedAsr, userSpeaking: protocol.userSpeaking as boolean,
-      inputPending: protocol.inputPending as boolean, inputDeadline: protocol.inputDeadline === null ? null : providerDeadlineUtc(protocol.inputDeadline as number),
+      inputPending: protocol.inputPending as boolean, inputItem: protocol.inputItem === null ? null : identifier(protocol.inputItem as string), inputDeadline: protocol.inputDeadline === null ? null : providerDeadlineUtc(protocol.inputDeadline as number),
       deletions: checkedDeletions, cancelRequested: protocol.cancelRequested as boolean, preparationPending: protocol.preparationPending as boolean } };
 }
 /** Whitelist the durable representation; volatile references and process clocks never enter JSON. */

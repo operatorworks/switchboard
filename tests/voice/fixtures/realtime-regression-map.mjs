@@ -2698,5 +2698,314 @@ export const regressionMap = [
         "test": "drain cannot spend reserved unpublished audio"
       }
     ]
+  },
+  {
+    "source": "redesign-c2#agy-2",
+    "id": "C2-overflow",
+    "observation": "overflow preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "overflow queued behind its terminal cannot fence an idle successor"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-1",
+    "id": "C2-overflow",
+    "observation": "overflow preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "overflow queued behind its terminal cannot fence an idle successor"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-0",
+    "id": "C2-finish-errors",
+    "observation": "finish errors preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "finish rejects storage refusal and deadline instead of reporting success"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-5",
+    "id": "C2-authority-settlement",
+    "observation": "authority settlement preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "fault rejects pending and queued authority requests"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-2",
+    "id": "C2-authority-settlement",
+    "observation": "authority settlement preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "fault rejects pending and queued authority requests"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-4",
+    "id": "C2-committed-facts",
+    "observation": "committed facts preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "provider expiry during committed readback preserves created and terminal recovery"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "committed created and terminal facts survive newer safety generations"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-1",
+    "id": "C2-cancel-preparation",
+    "observation": "cancel preparation preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "cancelled preparation never releases parked grant context after finish"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-8",
+    "id": "C2-idle-promotion",
+    "observation": "idle promotion preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "failed preparation promotes an accepted successor without another event"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-5",
+    "id": "C2-input-barrier",
+    "observation": "input barrier preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "policy for prior input preserves the next utterance commit barrier"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "a duplicate prior commit cannot clear a newer identified speech barrier"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-4",
+    "id": "C2-policy-slots",
+    "observation": "policy slots preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "duplicate input commits settle individually and release policy slots"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused input deletion retries and policy admission refusal releases its successor"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-7",
+    "id": "C2-policy-slots",
+    "observation": "policy slots preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "duplicate input commits settle individually and release policy slots"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused input deletion retries and policy admission refusal releases its successor"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#opus2-0",
+    "id": "C2-cancel-error-owner",
+    "observation": "cancel error owner preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "unowned cancel errors preserve idle and active response admission"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "late cancel error after authoritative settlement cannot require reconciliation without a response identity"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-3",
+    "id": "C2-cancel-error-owner",
+    "observation": "cancel error owner preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "unowned cancel errors preserve idle and active response admission"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "late cancel error after authoritative settlement cannot require reconciliation without a response identity"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-7",
+    "id": "C2-cancel-error-owner",
+    "observation": "cancel error owner preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "unowned cancel errors preserve idle and active response admission"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "late cancel error after authoritative settlement cannot require reconciliation without a response identity"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-6",
+    "id": "C2-cancel-intent",
+    "observation": "cancel intent preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "cancel intent survives unknown create and late creation rearms cancellation"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-6",
+    "id": "C2-cancel-intent",
+    "observation": "cancel intent preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "cancel intent survives unknown create and late creation rearms cancellation"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-3",
+    "id": "C2-reconcile-deadline",
+    "observation": "reconcile deadline preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "active proof keeps recovered audio after the expired create timer"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#opus1-0",
+    "id": "C2-refused-writes",
+    "observation": "refused writes preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused safety writes and completion context retry with fresh correlation"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused input deletion retries and policy admission refusal releases its successor"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "completion context retries a refused write and preserves successful replay evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#opus1-1",
+    "id": "C2-refused-writes",
+    "observation": "refused writes preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused safety writes and completion context retry with fresh correlation"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused input deletion retries and policy admission refusal releases its successor"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "completion context retries a refused write and preserves successful replay evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#agy-8",
+    "id": "C2-refused-writes",
+    "observation": "refused writes preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused safety writes and completion context retry with fresh correlation"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "refused input deletion retries and policy admission refusal releases its successor"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "completion context retries a refused write and preserves successful replay evidence"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-9",
+    "id": "C2-public-operations",
+    "observation": "public operations preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "public replay includes provider operation intents and observations"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-10",
+    "id": "C2-reconcile-validation",
+    "observation": "reconcile validation preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "active reconciliation retires the create deadline and rejects invalid proof"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c2#sol-0",
+    "id": "C2-capture-revocation",
+    "observation": "capture revocation preserves causal ownership and observable completion.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "mute and media retirement revoke microphone admission at the queued physical writer"
+      },
+      {
+        "file": "tests/voice/realtime-c2-regressions.test.mjs",
+        "test": "Deepgram queued PCM and buffered tails honor capture revocation"
+      }
+    ]
   }
 ];

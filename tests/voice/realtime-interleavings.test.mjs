@@ -164,3 +164,20 @@ test('seeded receipt retries preserve FIFO across superseding clears and termina
     assert.equal(state.operations['response:1:input'].result.status, 'cancelled'); await f.r.connection.close();
   }
 });
+
+test('seeded readback backlog schedules bind overflow and cancel errors to their response', async () => {
+  for (let seed = 1; seed <= 16; seed++) {
+    const s = new RealtimeScheduler(seed); const f = makeRealtimeFixture({ clock: s.clock, maxAudioBytes: 2 }); await f.commit('a'); await f.created('a');
+    const entered = deferred(); const held = deferred(); const read = f.store.journal.read; let once = true; const pending = [];
+    f.store.journal.read = async () => { const current = await read(); if (once && current.operations['realtime-receipt:1']?.result.acceptedMedia) { once = false; entered.release(); await held.promise; } return current; };
+    pending.push(f.r.receive({ ...audio('r'), delta: 'AAAAAA==' })); await entered.promise;
+    s.add('terminal', () => { pending.push(f.done('r', 'cancelled')); });
+    s.add('cancel', () => { pending.push(f.r.connection.cancel()); });
+    s.add('readback', () => held.release());
+    await s.releaseAll(); await Promise.all(pending);
+    await f.created('old', 'rogue'); const cancel = f.sent.find(x => x.response_id === 'rogue');
+    await f.r.receive({ type: 'error', error: { code: 'response_cancel_not_active', event_id: cancel.event_id } });
+    await f.commit('b'); assert.equal((await read()).providerState.reconciliation.kind, 'clear', `seed=${seed}`);
+    assert.equal(f.sent.filter(x => x.type === 'response.create').length, 2, `seed=${seed}`); await f.r.connection.close();
+  }
+});

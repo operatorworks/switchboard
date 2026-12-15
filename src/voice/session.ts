@@ -125,8 +125,9 @@ export function createVoiceSession(options: VoiceSessionOptions) {
             if (!latest || latest.providerItem !== target.item || latest.contentIndex !== target.contentIndex) throw new VoiceAdmissionError('Interrupt target identity changed.');
             return providerCutoff(latest);
           });
-          if (!current.operations[`truncate:${plan?.providerEpoch}:${target.item}:${target.contentIndex}`]) {
-            if (plan) await provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs));
+          const truncate = current.operations[`truncate:${plan?.providerEpoch}:${target.item}:${target.contentIndex}`];
+          if (!truncate || truncate.status === 'rejected' && truncate.effect === 'none') {
+            if (plan) await provider!.truncate(target.item, target.contentIndex, truncate ? (JSON.parse(truncate.payload) as { milliseconds: number }).milliseconds : Math.min(...cutoffs));
             else await effect(() => provider!.truncate(target.item, target.contentIndex, Math.min(...cutoffs)));
           }
         }
@@ -157,7 +158,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
     capture: (raw: Uint8Array, source: import('./contracts.js').VoiceCaptureSource): Promise<boolean> => {
       if (captureCount >= 256 || !source || source.fence !== fence || !raw.length || raw.length % 2 || raw.length > budgets.captureMs * captureBytesPerMs || captureBytes + raw.length > budgets.captureMs * captureBytesPerMs) return Promise.resolve(false);
       const identity = boundedJson(source); const stamp = captureStamp; const capturedAt = clock.now(); const pcm = new Uint8Array(raw); captureBytes += pcm.length; captureCount++;
-      const eligible = (s: VoiceState) => stamp === captureStamp && !blocked && s.fence === fence && s.connection === 'ready' && s.media
+      const eligible = (s: import('./contracts.js').VoiceReadState) => stamp === captureStamp && !blocked && s.fence === fence && s.connection === 'ready' && s.media !== null
         && deriveListening(s)
         && identity.rendererId === s.media.rendererId && identity.rendererLease === s.media.rendererLease && identity.mediaEpoch === s.media.mediaEpoch;
       // Receipt-time gating is independent of a held capture write. Never replay echo after drain.
@@ -165,7 +166,7 @@ export function createVoiceSession(options: VoiceSessionOptions) {
       const work = captureTail.then(async () => {
         if (!await admission || clock.now() - capturedAt > budgets.captureMs || !eligible(await journal.read())) return false;
         const current = provider; if (!current) return false;
-        try { await withVoiceDeadline(journal.withFence(fence, () => { if (stamp !== captureStamp || blocked) throw new VoiceAdmissionError('Capture retired before write entry.'); return current.capture(pcm); }), 2000, clock.schedule); return true; }
+        try { await withVoiceDeadline(journal.withFence(fence, () => { if (stamp !== captureStamp || blocked) throw new VoiceAdmissionError('Capture retired before write entry.'); return current.capture(pcm, state => stamp === captureStamp && !blocked && clock.now() - capturedAt <= budgets.captureMs && (!state || eligible(state))); }), 2000, clock.schedule); return true; }
         catch (error) { if (error instanceof VoiceAdmissionError) return false; blocked = true; options.stopRenderer(); throw error; }
       }).finally(() => { captureBytes -= pcm.length; captureCount--; });
       captureTail = work.catch(() => {}); return work;

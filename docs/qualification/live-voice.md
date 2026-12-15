@@ -271,3 +271,31 @@ The traceability map includes all 39 C1 finding IDs, merged into 19 roots. Seede
 receipt/clear/terminal schedules and the independent statechart include late
 response creation during an interruption. These are offline ordering proofs;
 they do not add live provider or acoustic qualification.
+
+Round-2 correctness recovery coverage adds pipelined terminal/overflow read-back,
+newer safety ingress between commit and read-back, parked-context cancellation,
+per-request policy settlement (including duplicate item IDs and admission refusal),
+input-commit identity, preparation failure promotion, cancel intent through unknown
+creation, authoritative active deadline retirement, unrelated cancel errors, invalid
+JavaScript reconciliation proofs, refused-write retries and public operation replay.
+The C2 regressions exercise the real reducer and adapters. The seeded generator
+adds 16 read-back/backlog schedules; a separate bounded recovery statechart checks
+response identity, cancel intent and deadline ownership and detects four mutations.
+These are offline software checks, with no new provider or acoustic qualification.
+
+A `voice.operation` public event carries `{id, status: 'intent' | 'observed'}`;
+operation payloads and detailed receipts stay on internal journal reads. Refused
+pre-invocation provider operations may be retried with a new correlation label,
+including delete, cancel, buffer clear, frozen truncate and completion context.
+A fresh clear ID retries owed cancel/buffer writes; replay of an old ID remains a
+lookup. Unknown invoked effects cannot be resent. Successful completion-context
+replay preserves the sent receipt and does not enqueue another narration.
+Finish success requires committed evidence; storage, lease and deadline failures
+reject. Mute and media retirement revoke capture at queued physical writer entry
+in both Realtime and Deepgram, including Deepgram's unsent finalization tail.
+
+C2 local gates passed lint, type checks and all 381 voice tests, including the
+regression inventory and both statecharts. The required full serialized test
+suite remains unrun because the designated remote runner was unreachable.
+This is an incomplete integration gate; the lead must run that suite and the
+full verification gate before treating these fixes as qualified for merge.

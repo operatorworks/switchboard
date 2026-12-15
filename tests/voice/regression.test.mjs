@@ -140,7 +140,7 @@ test('uncertain STT write cannot resend its capture range on the next frame', as
 test('Nova final evidence arriving before Finalize write resolution still settles once', async () => {
   let stt; const turns = []; const gaps = []; let now = 0;
   stt = createDeepgramStt({ captureStartSample: 0, confirmedRanges: [], mode: 'nova-3', epoch: 1, now: () => now, transport: transport(async e => { if (e.type === 'Finalize') stt.receive({ type: 'Results', start: 0, duration: 0.02, is_final: true, from_finalize: true, speech_final: false, channel: { alternatives: [{ transcript: 'hello' }] } }); }), onPartial() {}, onTurn: t => turns.push(t), onSpeechStart() {}, onGap: g => gaps.push(g) });
-  await stt.capture(new Uint8Array(640), { fence: 1, ...media }); await stt.finalize(); now = 3000; stt.tick(); assert.equal(turns.length, 1); assert.deepEqual(gaps, []);
+  await stt.capture(new Uint8Array(640)); await stt.finalize(); now = 3000; stt.tick(); assert.equal(turns.length, 1); assert.deepEqual(gaps, []);
 });
 test('safe prose and fenced code in a single chunk cannot synthesize code', () => {
   const parser = api.createSpeechParser('message', 0, () => {}); const spans = parser.push('Safe prose line\n```js\nprivateCall! value\n```\nMore prose! ');
@@ -165,8 +165,8 @@ test('explicit STT confirmation permits capture after an uncertain utterance cap
   let time = 0; const turns = []; const stt = createDeepgramStt({ captureStartSample: 0, confirmedRanges: [], mode: 'flux', epoch: 1, transport: transport(), now: () => time, onPartial() {}, onTurn: t => turns.push(t), onSpeechStart() {}, onGap() {} });
   await stt.capture(new Uint8Array(2560));
   const event = { type: 'TurnInfo', turn_index: 0, sequence_id: 0, audio_window_start: 0, audio_window_end: 0.08, transcript: 'prefix' };
-  stt.receive({ ...event, event: 'StartOfTurn' }); time = 180001; stt.tick(); await assert.rejects(stt.capture(new Uint8Array(640), { fence: 1, ...media }));
-  stt.receive({ ...event, sequence_id: 1, event: 'EndOfTurn' }); assert.equal(turns[0].uncertain, true); stt.resumeCapture(); await stt.capture(new Uint8Array(640), { fence: 1, ...media });
+  stt.receive({ ...event, event: 'StartOfTurn' }); time = 180001; stt.tick(); await assert.rejects(stt.capture(new Uint8Array(640)));
+  stt.receive({ ...event, sequence_id: 1, event: 'EndOfTurn' }); assert.equal(turns[0].uncertain, true); stt.resumeCapture(); await stt.capture(new Uint8Array(640));
 });
 test('observed effects make a replaceable agent unsafe to interrupt until settlement', async () => {
   const hold = gate(); const started = gate(); let interrupted = 0;

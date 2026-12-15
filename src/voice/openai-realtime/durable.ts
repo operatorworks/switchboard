@@ -39,12 +39,12 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   const request = (kind: AdapterRequest['kind'], input: VoiceJson = {}) => work.push({ kind: 'Request', action: { kind, input } });
   const send = (id: string, payload: VoiceJson, frame: VoiceJson, positive = false) => {
     const prior = s.operations[id];
-    if (prior) { if (prior.payload !== canonical(payload)) throw new VoiceAdmissionError('Provider operation changed.'); return; }
-    const eventId = clientEventId(id);
-    if (Object.keys(s.operations).some(key => key !== id && clientEventId(key) === eventId)) throw new VoiceAdmissionError('Client correlation identity collision; retire logical session.');
-    s.operations[id] = op(id, payload); work.push({ kind: 'Write', id, frame: { ...(frame as object), event_id: clientEventId(id) }, positive });
+    if (prior) { if (prior.payload !== canonical(payload)) throw new VoiceAdmissionError('Provider operation changed.'); if (prior.status !== 'rejected' || prior.effect !== 'none') return; }
+    const eventId = clientEventId(prior ? `${id}:retry:${snapshot.revision}` : id);
+    if (Object.keys(s.operations).some(key => key !== id && (s.operations[key]!.providerEventId ?? clientEventId(key)) === eventId)) throw new VoiceAdmissionError('Client correlation identity collision; retire logical session.');
+    s.operations[id] = { ...op(id, payload), providerEventId: eventId }; notices.push({ kind: 'voice.operation', data: { id, status: 'intent' } }); work.push({ kind: 'Write', id, frame: { ...(frame as object), event_id: eventId }, positive });
   };
-  const ack = (id: string, result: VoiceJson) => { const p = s.operations[id]; if (p) { p.status = 'accepted'; p.effect = 'complete'; p.delivery = 'delivered'; p.result = result; } };
+  const ack = (id: string, result: VoiceJson) => { const p = s.operations[id]; if (p) { p.status = 'accepted'; p.effect = 'complete'; p.delivery = 'delivered'; p.result = result; notices.push({ kind: 'voice.operation', data: { id, status: 'observed' } }); } };
   const enqueue = (ref: { ref: string; origin: 'input' | 'tool-result' | 'completion' }) => {
     const id = responseKey(epoch, ref.ref); if (s.operations[id]) return;
     s.operations[id] = { ...op(id, ref), effect: 'none', result: { phase: 'queued', origin: ref.origin } }; l.waiting = ref;
@@ -52,7 +52,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   const queuedResponse = () => Object.values(s.operations).find(p => p.id.startsWith(`response:${epoch}:`) && p.effect === 'none' && p.status === 'intent' && (p.result as { phase?: string } | null)?.phase === 'queued');
   const createId = () => l.current ? (s.operations[responseKey(epoch, l.current.ref)]?.result as { createId?: string } | null)?.createId ?? null : null;
   const cancel = (id: string) => send(`cancel:${epoch}:${id}`, { id }, { type: 'response.cancel', response_id: id });
-  const cancelling = () => { if (l.current && l.phase !== 'unknown') { l.phase = 'cancelling'; l.deadline = addProviderDuration(now, durationMs(2000)); setResponseStatus(s.operations[responseKey(epoch, l.current.ref)], 'cancelling'); } };
+  const cancelling = () => { if (l.current) { l.cancelRequested = true; if (l.phase === 'unknown') return; l.phase = 'cancelling'; l.deadline = addProviderDuration(now, durationMs(2000)); setResponseStatus(s.operations[responseKey(epoch, l.current.ref)], 'cancelling'); } };
   const interruptKey = (id: string) => `interrupt:${epoch}:${id}`;
   type InterruptEvidence = { plan: VoiceInterruptPlan; finishRequested: boolean; completed: boolean; buffer: string | null };
   const evidence = () => l.interruptionId ? s.operations[interruptKey(l.interruptionId)]?.result as unknown as InterruptEvidence | undefined : undefined;
@@ -94,13 +94,15 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
   } else {
     if (l.incarnation !== incarnation) throw new VoiceAdmissionError('Stale Realtime incarnation.');
     switch (a.kind) {
-      case 'fault': l.phase = 'unknown'; break;
+      case 'fault': if (l.current) l.phase = 'unknown'; break;
       case 'attach': work.push({ kind: 'SessionUpdate' }); break;
-      case 'capture': work.push({ kind: 'Write', id: null, positive: true, frame: { type: 'input_audio_buffer.append', audio: x.audio } }); break;
+      case 'capture': work.push({ kind: 'Write', id: null, positive: true, captureRef: x.ref, frame: { type: 'input_audio_buffer.append', audio: x.audio } }); break;
       case 'policy': {
-        const item = x.item as string; l.inputPending = false; l.inputDeadline = null;
-        if (Object.hasOwn(s.acceptedTurns, item) || s.operations[`delete:${epoch}:${item}`]) break;
-        if (x.decision !== 'accepted' || l.waiting) {
+        const item = x.item as string;
+        if (Object.hasOwn(s.acceptedTurns, item)) break;
+        const deletion = s.operations[`delete:${epoch}:${item}`];
+        if (deletion && !(deletion.status === 'rejected' && deletion.effect === 'none')) break;
+        if (deletion || x.decision !== 'accepted' || l.waiting) {
           if (Object.keys(l.deletions).length >= 16) throw new Error('Deletion barrier full; replace provider epoch.');
           l.deletions[item] = addProviderDuration(now, durationMs(2000));
           send(`delete:${epoch}:${item}`, { item }, { type: 'conversation.item.delete', item_id: item });
@@ -118,7 +120,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
           if (pending) { pending.effect = 'complete'; enqueue(pending.result as unknown as ResponseRef); } }
         if (!l.waiting) break;
         const ref = l.waiting; const p = s.operations[responseKey(epoch, ref.ref)]; if (!p || p.effect !== 'none') throw new Error('Unknown response cannot be resent.');
-        p.effect = 'unknown'; p.result = { phase: 'preparing', origin: ref.origin }; l.waiting = null; l.current = ref; l.responseId = null; l.invoked = false; l.phase = 'preparing'; l.deadline = null;
+        p.effect = 'unknown'; p.result = { phase: 'preparing', origin: ref.origin }; l.waiting = null; l.current = ref; l.responseId = null; l.invoked = false; l.cancelRequested = false; l.phase = 'preparing'; l.deadline = null;
         if (queuedResponse()) l.waiting = JSON.parse(queuedResponse()!.payload) as ResponseRef;
         work.push({ kind: 'Preparation', response: ref }); break;
       }
@@ -127,12 +129,12 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
         if (!x.success) {
           const p = s.operations[responseKey(epoch, x.ref)]!; p.status = 'rejected'; p.effect = 'none'; p.result = { phase: 'preparation-failed', origin: l.current!.origin };
           for (const p of Object.values(s.operations)) if (p.id.startsWith('grant:')) { const g = grantOf(p)!; if (g.responseRef === responseKey(epoch, x.ref) && g.operation === null) g.revoked = true; }
-          l.phase = 'idle'; l.current = null; l.deadline = null; work.push({ kind: 'Fail', reason: 'Response preparation failed before provider write.' }, { kind: 'Gap', reason: 'response-prepare-failed' }); break;
+          l.phase = 'idle'; l.current = null; l.deadline = null; work.push({ kind: 'Fail', reason: 'Response preparation failed before provider write.' }, { kind: 'Gap', reason: 'response-prepare-failed' }); request('promote'); break;
         }
         if (l.interrupting) { const p = s.operations[responseKey(epoch, x.ref)]!; p.effect = 'none'; p.result = { phase: 'queued', origin: l.current!.origin, preparationObserved: true }; l.waiting = l.current; l.current = null; l.phase = 'idle'; break; }
         l.phase = 'creating'; l.deadline = null;
         const id = `create-attempt:${epoch}:${x.ref}:${snapshot.revision}`;
-        s.operations[id] = op(id, { ref: x.ref, origin: l.current.origin });
+        s.operations[id] = op(id, { ref: x.ref, origin: l.current.origin }); notices.push({ kind: 'voice.operation', data: { id, status: 'intent' } });
         s.operations[responseKey(epoch, x.ref)]!.result = { phase: 'creating', origin: l.current.origin, createId: id };
         work.push({ kind: 'Write', id, positive: true, frame: { event_id: clientEventId(id), type: 'response.create', response: { metadata: { input_ref: x.ref, origin: l.current.origin } } } }); break;
       }
@@ -147,18 +149,18 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
           if (x.refused) {
             p.effect = 'none'; p.result = { phase: l.interrupting ? 'queued' : 'preparation-failed', origin: l.current.origin, preparationObserved: true };
             if (l.interrupting) l.waiting = l.current; else p.status = 'rejected';
-            l.current = null; l.phase = 'idle'; l.deadline = null;
+            l.current = null; l.phase = 'idle'; l.deadline = null; if (!l.interrupting) request('promote');
           } else { l.phase = 'unknown'; work.push({ kind: 'Gap', reason: 'response-create-unknown' }); }
         } else if (!x.refused && !x.id?.startsWith(`create-attempt:${epoch}:`)) work.push({ kind: 'Gap', reason: 'provider-operation-unknown' });
         break;
       }
-      case 'overflow': cancelling(); if (l.responseId) cancel(l.responseId); l.phase = 'unknown'; break;
+      case 'overflow': if (l.current && l.responseId === x.responseId) { cancelling(); cancel(l.responseId!); l.phase = 'unknown'; } break;
       case 'cancel':
         if (l.phase === 'preparing' && l.current) {
           const ref = l.current.ref;
           const p = s.operations[responseKey(epoch, ref)]!; p.status = 'rejected'; p.effect = 'none'; p.result = { phase: 'cancelled', origin: l.current.origin };
           for (const p of Object.values(s.operations)) if (p.id.startsWith('grant:')) { const g = grantOf(p); if (g?.responseRef === responseKey(epoch, ref) && g.operation === null) g.revoked = true; }
-          l.phase = 'idle'; l.current = null; l.deadline = null;
+          l.phase = 'idle'; l.current = null; l.deadline = null; request('promote');
         } else { cancelling(); if (l.responseId) cancel(l.responseId); }
         break;
       case 'clear': {
@@ -212,17 +214,18 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
       }
       case 'reconcile-output': ack(deliveryKey(epoch, x.callId), { callId: x.callId }); { const p = s.operations[`followup:${epoch}:${x.callId}`]; if (p && p.effect === 'unknown') p.effect = 'none'; } request('promote'); break;
       case 'reconcile': {
+        if (!['not-created', 'active', 'settled'].includes(x.outcome)) throw new VoiceAdmissionError('Invalid reconciliation outcome.');
         if (l.current?.ref !== x.ref || !['unknown', 'preparing', 'creating', 'cancelling'].includes(l.phase)) throw new VoiceAdmissionError('No matching unknown response.');
         const p = s.operations[responseKey(epoch, x.ref)]!;
-        if (x.outcome === 'active') { l.responseId = x.responseId; l.phase = 'active'; p.status = 'accepted'; p.effect = 'complete'; p.result = { responseId: x.responseId, status: 'active', origin: l.current!.origin }; bindBuffer(x.responseId); if (l.interrupting) { cancelling(); cancel(x.responseId); } }
-        else { p.status = x.outcome === 'settled' ? 'accepted' : 'rejected'; p.effect = x.outcome === 'settled' ? 'complete' : 'none'; l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; }
+        if (x.outcome === 'active') { l.responseId = x.responseId; l.phase = 'active'; l.deadline = null; p.status = 'accepted'; p.effect = 'complete'; p.result = { responseId: x.responseId, status: 'active', origin: l.current!.origin }; bindBuffer(x.responseId); if (l.interrupting || l.cancelRequested) { cancelling(); cancel(x.responseId); } }
+        else { p.status = x.outcome === 'settled' ? 'accepted' : 'rejected'; p.effect = x.outcome === 'settled' ? 'complete' : 'none'; p.result = { responseId: l.responseId, status: x.outcome === 'settled' ? 'completed' : 'not-created', origin: l.current.origin }; l.cancelRequested = false; l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; }
         request('promote'); break;
       }
       case 'complete':
         value = false;
         if (l.phase !== 'idle' || l.interrupting || l.waiting || l.userSpeaking || l.inputPending || Object.keys(l.deletions).length || s.connection !== 'ready' || !s.media) break;
         send(`completion-context:${epoch}:${x.taskRef}:${x.revision}`, { text: x.text }, hostContextItem(`result-${x.taskRef}-${x.revision}`, x.text), true);
-        s.operations[`completion-context:${epoch}:${x.taskRef}:${x.revision}`]!.result = { narration: x.narrate ? `completion-${x.taskRef}-${x.revision}` : null };
+        if (work.some(w => w.kind === 'Write' && w.id === `completion-context:${epoch}:${x.taskRef}:${x.revision}`)) s.operations[`completion-context:${epoch}:${x.taskRef}:${x.revision}`]!.result = { narration: x.narrate ? `completion-${x.taskRef}-${x.revision}` : null };
         value = true; break;
       case 'write-completed': {
         const p = s.operations[x.id]; if (!p || p.effect === 'complete' || p.status === 'rejected') break;
@@ -240,8 +243,8 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
       case 'provider': {
         const e = realtimeEvent(x.frame);
         switch (e.type) {
-          case 'input_audio_buffer.speech_started': case 'input_audio_buffer.speech_stopped': l.userSpeaking = e.type.endsWith('started'); if (l.userSpeaking) { l.inputPending = true; l.inputDeadline = null; } else if (l.inputPending) l.inputDeadline = addProviderDuration(now, durationMs(2000)); break;
-          case 'input_audio_buffer.committed': work.push({ kind: 'Policy', item: e.item_id }); break;
+          case 'input_audio_buffer.speech_started': case 'input_audio_buffer.speech_stopped': l.userSpeaking = e.type.endsWith('started'); if (l.userSpeaking) { l.inputPending = true; l.inputItem = e.item_id ?? null; l.inputDeadline = null; } else if (l.inputPending) l.inputDeadline = addProviderDuration(now, durationMs(2000)); break;
+          case 'input_audio_buffer.committed': if (l.inputItem === null || l.inputItem === e.item_id) { l.inputPending = false; l.inputItem = null; l.inputDeadline = null; } work.push({ kind: 'Policy', item: e.item_id }); break;
           case 'conversation.item.input_audio_transcription.completed': case 'conversation.item.input_audio_transcription.failed': {
             const item = e.item_id; const text = e.type === 'conversation.item.input_audio_transcription.completed' ? e.transcript : '[audio input: transcription failed]';
             if (s.operations[`delete:${epoch}:${item}`]) break;
@@ -256,7 +259,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
             bindBuffer(r.id);
             if (createId()) ack(createId()!, { responseId: r.id, status: 'created' });
             ack(responseKey(epoch, l.current.ref), { responseId: r.id, status: 'active', origin: l.current!.origin }); l.responseId = r.id; l.invoked = true;
-            if (l.interrupting || l.phase === 'cancelling') { cancelling(); cancel(r.id); } else { l.phase = 'active'; l.deadline = null; } break;
+            if (l.interrupting || l.cancelRequested) { l.phase = 'active'; cancelling(); cancel(r.id); } else { l.phase = 'active'; l.deadline = null; } break;
           }
           case 'response.output_audio.delta': case 'response.output_audio_transcript.delta':
             if (l.phase === 'active' && !l.interrupting && e.response_id === l.responseId) work.push({ kind: 'Media', frame: e }); break;
@@ -276,7 +279,7 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
               if (eligible && c.event.name === 'run_agent') work.push({ kind: 'Tool', call: { ...c.event, epoch, responseId: r.id, callId: c.event.call_id, name: 'run_agent', status: 'completed' }, responseRef: responseKey(epoch, l.current!.ref) });
               else { work.push({ kind: 'Gap', reason: 'tool-not-executed' }); request('no-execution', { callId: c.event.call_id, reason: c.incarnation !== incarnation || providerReached(now, c.expiresAt) ? 'eligibility-unknown' : 'ineligible-response' }); }
             }
-            if (l.responseId === r.id && l.current) { l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; } work.push({ kind: 'Promotion' }); break;
+            if (l.responseId === r.id && l.current) { l.phase = 'idle'; l.current = null; l.responseId = null; l.deadline = null; l.cancelRequested = false; } work.push({ kind: 'Promotion' }); break;
           }
           case 'conversation.item.created': case 'conversation.item.added': if (e.item?.type === 'function_call_output') request('reconcile-output', { callId: e.item.call_id as string }); break;
           case 'conversation.item.truncated': {
@@ -292,12 +295,12 @@ export function reduceDurable(current: VoiceState, event: RealtimeEvent & { kind
           case 'error': {
             if (e.error.code === 'input_audio_buffer_commit_empty') break;
             work.push({ kind: 'Gap', reason: 'provider-error' });
-            const named = Object.values(s.operations).find(p => clientEventId(p.id) === e.error.event_id);
+            const named = Object.values(s.operations).find(p => (p.providerEventId ?? clientEventId(p.id)) === e.error.event_id);
             if (!named || named.effect === 'complete') break;
             if (named.id.startsWith(`cancel:${epoch}:`) && Object.values(s.operations).some(p => p.id.startsWith(`response:${epoch}:`) && (p.result as { responseId?: string } | null)?.responseId === named.id.slice(`cancel:${epoch}:`.length) && ['completed', 'cancelled', 'failed', 'incomplete'].includes((p.result as { status: string }).status))) break;
             named.status = 'outcome-unknown'; named.effect = 'unknown';
             if (l.current && named.id === createId()) { const p = s.operations[responseKey(epoch, l.current.ref)]!; p.status = 'outcome-unknown'; p.effect = 'unknown'; }
-            if (l.current && (named.id === createId() || named.id === responseKey(epoch, l.current.ref)) || named.id.startsWith(`cancel:${epoch}:`)) l.phase = 'unknown';
+            if (l.current && (named.id === createId() || named.id === responseKey(epoch, l.current.ref) || l.responseId !== null && named.id === `cancel:${epoch}:${l.responseId}`)) l.phase = 'unknown';
             work.push({ kind: 'Gap', reason: 'provider-operation-unknown' }); break;
           }
         }

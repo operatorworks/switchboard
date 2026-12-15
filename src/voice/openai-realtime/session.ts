@@ -28,9 +28,9 @@ export function createRealtimeConnection(options: RealtimeOptions) {
     capabilities: { commitInput: no, cancel: yes, clear: yes, truncate: options.mode === 'relay' ? yes : no,
       reattach: options.mode === 'sideband' ? yes : no, playback: options.mode === 'relay' ? 'sample-rendered' : 'provider-buffer' },
     attach: () => request({ kind: 'attach', input: {} }),
-    capture: pcm => {
+    capture: (pcm, admission) => {
       if (options.mode !== 'relay' || pcm.length % 2 || pcm.length > 24000) return Promise.reject(new Error('Invalid relay capture.'));
-      return request({ kind: 'capture', input: { audio: Buffer.from(pcm).toString('base64') } });
+      return runtime.capture(Buffer.from(pcm).toString('base64'), admission);
     },
     commitInput: async () => { throw new Error('Server VAD commits input automatically.'); },
     cancel: () => request({ kind: 'cancel', input: {} }),
@@ -59,7 +59,7 @@ export function createRealtimeConnection(options: RealtimeOptions) {
       identifier(taskRef); integer(revision, 1); return request<boolean>({ kind: 'complete', input: { taskRef, revision, text, narrate } });
     },
     reconcileResponse(proof: { ref: string; outcome: 'not-created' | 'active' | 'settled'; responseId?: string }): Promise<void> {
-      identifier(proof.ref); if (proof.outcome === 'active') identifier(proof.responseId!); return request({ kind: 'reconcile', input: { ...proof } });
+      identifier(proof.ref); if (!['not-created', 'active', 'settled'].includes(proof.outcome)) throw new TypeError('Invalid reconciliation outcome.'); if (proof.outcome === 'active') identifier(proof.responseId!); return request({ kind: 'reconcile', input: { ...proof } });
     },
     tick: (): Promise<void> => request({ kind: 'tick', input: {} }),
     drained(bytes: number): void { runtime.dispatch({ kind: 'Drained', bytes }); },

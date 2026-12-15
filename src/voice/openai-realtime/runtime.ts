@@ -2,7 +2,7 @@ import { VoiceAuthorityRefusedError } from '../authority.js';
 import { canonical, VoiceAdmissionError, VoiceJournalNotificationLostError, VoiceLeaseLostError } from '../validation.js';
 import { elapsedTimestamp, providerDeadlineUtc } from '../clock.js';
 import { scheduleVoiceTimer } from '../recovery.js';
-import type { VoiceJson, VoicePreparationScope } from '../contracts.js';
+import type { VoiceJson, VoicePreparationScope, VoiceReadState } from '../contracts.js';
 import type { RealtimeEvent, RealtimeEffect, RealtimeState } from './state.js';
 import type { AdapterRequest, AdapterWork, DurableResult } from './engine-state.js';
 import { BusyNotInvokedError, freshEngine } from './engine-state.js';
@@ -24,6 +24,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
   const queue: RealtimeEvent[] = []; const effects: RealtimeEffect[] = [];
   const requests = new Map<string, { resolve(value: VoiceJson): void; reject(error: unknown): void }>();
   const timers = new Map<string, () => void>();
+  const captures = new Map<string, (current: VoiceReadState) => boolean>();
   const writerPayloads = new Map<string, string>();
   const mediaPayloads = new Map<string, VoiceJson>();
   const schedule = options.clock.schedule ?? scheduleVoiceTimer;
@@ -107,7 +108,9 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
     // withFence releases its lock on synchronous return; completion is observed separately.
     void options.journal.withFence(options.fence, current => {
       if (!current) throw new Error('Realtime requires current-state fenced writer context.');
-      if (!decide({ kind: 'WriterEntryRequested', id, current, bufferedAmount: options.transport.bufferedAmount })) {
+      const captureRef = state.engine.writes.find(w => w.id === id)?.captureRef;
+      const captureAllowed = !captureRef || captures.get(captureRef)?.(current) === true;
+      if (!decide({ kind: 'WriterEntryRequested', id, current, captureAllowed, bufferedAmount: options.transport.bufferedAmount })) {
         if (decide({ kind: 'WriterParkRequested', id })) return;
         cancel(`writer:${id}`); writerPayloads.delete(id); dispatch({ kind: 'WriterSettled', id, outcome: 'refused' }); dispatch({ kind: 'WriterAdvanced', id }); return;
       }
@@ -177,7 +180,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
       case 'StopRenderer': options.stopRenderer(); break;
       case 'Gap': options.onGap(effect.reason); break;
       case 'AuthorityFault': options.onGap(`journal-${effect.reason}-requires-reconciliation`); dispatch({ kind: 'LocalClose', requestId: 'fault' }); break;
-      case 'Cleanup': for (const stop of timers.values()) stop(); timers.clear(); writerPayloads.clear(); mediaPayloads.clear(); void Promise.resolve(options.transport.close()).catch(() => {}); break;
+      case 'Cleanup': captures.clear(); for (const stop of timers.values()) stop(); timers.clear(); writerPayloads.clear(); mediaPayloads.clear(); void Promise.resolve(options.transport.close()).catch(() => {}); break;
       case 'Resolve': case 'Reject': {
         const r = requests.get(effect.requestId); if (!r) break; requests.delete(effect.requestId);
         if (effect.kind === 'Resolve') r.resolve(effect.value); else r.reject(effect.error ?? new VoiceAuthorityRefusedError(effect.reason)); break;
@@ -185,6 +188,11 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
     }
   }
   return { request, dispatch, authority,
+    capture: (audio: string, admission?: (current?: VoiceReadState) => boolean): Promise<void> => {
+      const ref = `capture:${++sequence}`;
+      captures.set(ref, admission ?? (() => true));
+      return request({ kind: 'capture', input: { audio, ref } }).then(() => {}).finally(() => captures.delete(ref));
+    },
     close: () => submit<void>({ kind: 'LocalClose', requestId: `close:${++sequence}` }),
     context: (scope: VoicePreparationScope, requestRef: string, context: string): Promise<void> => authority.context(scope, requestRef, context),
   };

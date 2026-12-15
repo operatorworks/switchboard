@@ -2,7 +2,7 @@ import { voiceDefaults } from '../contracts.js';
 import type { VoiceTransport } from '../contracts.js';
 import { withVoiceDeadline } from '../recovery.js';
 import type { VoiceScheduler } from '../recovery.js';
-import { boundedJson, integer } from '../validation.js';
+import { boundedJson, integer, VoiceAdmissionError } from '../validation.js';
 export interface ConfirmedVoiceTurn { id: string; text: string; epoch: number; startSample: number; endSample: number; uncertain: boolean; }
 export function createDeepgramStt(options: {
   captureStartSample: number; confirmedRanges: readonly { startSample: number; endSample: number }[];
@@ -14,6 +14,16 @@ export function createDeepgramStt(options: {
   const ranges = options.confirmedRanges.map(range => ({ startSample: integer(range.startSample), endSample: integer(range.endSample, range.startSample) }));
   let lastSequence = -1;
   const seen = new Set<string>(); let nova: { text: string; start: number; end: number } | null = null; let captured = 0; let aggregate = new Uint8Array(0);
+  let aggregateAdmissions: { bytes: number; live: () => boolean }[] = [];
+  const discardRevoked = () => {
+    if (aggregateAdmissions.some(a => !a.live())) { aggregate = new Uint8Array(0); aggregateAdmissions = []; }
+  };
+  const consumeAdmissions = (bytes: number) => {
+    while (bytes && aggregateAdmissions.length) {
+      const head = aggregateAdmissions[0]!; const consumed = Math.min(bytes, head.bytes); head.bytes -= consumed; bytes -= consumed;
+      if (!head.bytes) aggregateAdmissions.shift();
+    }
+  };
   let failed = false; let pendingBytes = 0;
   let finalizeAt: number | null = null; let utteranceAt: number | null = null; let captureStopped = false; let capUncertain = false;
   function confirm(key: string, text: string, from: number, to: number, uncertain: boolean) {
@@ -36,17 +46,21 @@ export function createDeepgramStt(options: {
     serial = work.catch(() => {}); return work;
   }
   const actor = {
-    async capture(pcm: Uint8Array): Promise<void> {
+    async capture(pcm: Uint8Array, admission?: () => boolean): Promise<void> {
       if (failed) throw new Error('STT write outcome unknown; replace the epoch.');
       if (captureStopped) throw new Error('Utterance cap requires confirmation and a new capture turn.');
       if (!pcm.length || pcm.length % 2 || pendingBytes + aggregate.length + pcm.length > 16000 || options.transport.bufferedAmount > 16000) throw new Error('STT capture pressure.');
       pcm = new Uint8Array(pcm); pendingBytes += pcm.length;
       return ordered(async () => {
-      captured += pcm.length / 2;
+      discardRevoked();
+      if (admission && !admission()) throw new VoiceAdmissionError('Capture retired before write entry.');
+      aggregateAdmissions.push({ bytes: pcm.length, live: admission ?? (() => true) }); captured += pcm.length / 2;
       const combined = new Uint8Array(aggregate.length + pcm.length); combined.set(aggregate); combined.set(pcm, aggregate.length); aggregate = combined;
       const cadence = options.mode === 'flux' ? 2560 : 640;
-      while (aggregate.length >= cadence) { const block = aggregate.slice(0, cadence); aggregate = aggregate.slice(cadence);
-        try { await withVoiceDeadline(Promise.resolve(options.transport.send(block)), 2000, options.schedule); } catch { failed = true; aggregate = new Uint8Array(0); options.onGap('capture-write-unknown'); throw new Error('STT write outcome unknown.'); } }
+      while (aggregate.length >= cadence) {
+        if (aggregateAdmissions.some(a => !a.live())) { aggregate = new Uint8Array(0); aggregateAdmissions = []; throw new VoiceAdmissionError('Capture retired before write entry.'); }
+        const block = aggregate.slice(0, cadence); aggregate = aggregate.slice(cadence); consumeAdmissions(cadence);
+        try { await withVoiceDeadline(Promise.resolve(options.transport.send(block)), 2000, options.schedule); } catch { failed = true; aggregate = new Uint8Array(0); aggregateAdmissions = []; options.onGap('capture-write-unknown'); throw new Error('STT write outcome unknown.'); } }
       }).finally(() => { pendingBytes -= pcm.length; });
     },
     receive(raw: unknown): void {
@@ -81,7 +95,8 @@ export function createDeepgramStt(options: {
     async finalize(timeoutMs = 2000): Promise<void> {
       integer(timeoutMs, 1, 10000);
       return ordered(async () => {
-      const tail = aggregate; aggregate = new Uint8Array(0); finalizeAt = options.now() + timeoutMs;
+      discardRevoked();
+      const tail = aggregate; aggregate = new Uint8Array(0); aggregateAdmissions = []; finalizeAt = options.now() + timeoutMs;
       try {
         if (tail.length) await withVoiceDeadline(Promise.resolve(options.transport.send(tail)), timeoutMs, options.schedule);
         await withVoiceDeadline(Promise.resolve(options.transport.send(JSON.stringify({ type: options.mode === 'flux' ? 'ForceEndTurn' : 'Finalize' }))), timeoutMs, options.schedule);

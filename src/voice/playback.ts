@@ -56,10 +56,10 @@ export function applyVoicePlayedAck(state: VoiceState, ack: PlayedAck, now: Host
   return { state, events: [{ kind: 'voice.playback', data: { generation: generation.id, offset: generation.offset, status: generation.status, uncertain: generation.uncertain } }], value: generation };
 }
 
-export function scheduledOutput(state: VoiceState): boolean {
+export function scheduledOutput(state: import('./contracts.js').VoiceReadState): boolean {
   return Object.values(state.generations).some(g => g.retiredAt === null && g.status === 'playing' && g.offset < g.issued);
 }
-export function deriveListening(state: VoiceState): boolean {
+export function deriveListening(state: import('./contracts.js').VoiceReadState): boolean {
   return state.connection === 'ready' && !state.muted && (state.settings?.aecQualified === true || !scheduledOutput(state));
 }
 export function refreshVoicePlayback(state: VoiceState): void {

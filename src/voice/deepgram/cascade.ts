@@ -27,7 +27,7 @@ export function createDeepgramCascade(options: {
   const no = { available: false, evidence: 'documented' } as const;
   const connection: VoiceProviderConnection = {
     capabilities: { commitInput: yes, cancel: no, clear: yes, truncate: no, reattach: no, playback: 'sample-rendered' },
-    attach: async () => {}, capture: pcm => stt.capture(pcm), commitInput: () => stt.finalize(),
+    attach: async () => {}, capture: (pcm, admission) => stt.capture(pcm, admission), commitInput: () => stt.finalize(),
     cancel: async () => { throw new Error('Cascade task cancellation is a separate host control.'); },
     clear: () => aura.clear(), truncate: async () => { throw new Error('Aura context truncation unsupported.'); },
     close: async () => { await Promise.all([options.stt.close(), aura.clear()]); },

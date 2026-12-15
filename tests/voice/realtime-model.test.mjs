@@ -152,3 +152,19 @@ test('late sideband response creation follows the model through exact clear evid
   take('buffer-cleared'); await f.r.receive({ type: 'output_audio_buffer.cleared', response_id: 'r' });
   take('finish0'); await f.r.connection.finishInterrupt('stop'); assert.equal((await f.store.journal.read()).providerState.phase, model.phase); await f.r.connection.close();
 });
+
+const recovery = await import('./fixtures/realtime-statechart.mjs');
+function exploreRecovery(mutation = '') {
+  const states = [recovery.recoveryInitial()]; const seen = new Set(states.map(key));
+  for (let i = 0; i < states.length; i++) for (const action of recovery.recoveryActions) {
+    const result = recovery.recoveryStep(states[i], action, mutation); if (!result) continue;
+    try { recovery.recoveryInvariant(states[i], action, result); } catch (error) { return { error, action }; }
+    if (!seen.has(key(result.state))) { seen.add(key(result.state)); states.push(result.state); }
+    assert(states.length < 2000, 'bounded recovery chart');
+  }
+  return { states: states.length };
+}
+test('recovery statechart preserves response identity cancel intent and deadline ownership', t => {
+  const result = exploreRecovery(); assert.equal(result.error, undefined); t.diagnostic(`recovery states=${result.states}`);
+  for (const mutation of ['unbound-overflow', 'unowned-error', 'cancel-intent-loss', 'active-deadline']) assert(exploreRecovery(mutation).error, mutation);
+});

@@ -16,7 +16,7 @@ export function realtimeSessionUpdate(settings: RealtimeSettings) {
 type Item = Record<string, unknown> & { type: string };
 type Response = { id: string; metadata?: { input_ref?: string }; status?: string; output?: Item[] };
 export type RealtimeProviderEvent =
-  | { type: 'input_audio_buffer.speech_started' | 'input_audio_buffer.speech_stopped' }
+  | { type: 'input_audio_buffer.speech_started' | 'input_audio_buffer.speech_stopped'; item_id?: string }
   | { type: 'input_audio_buffer.committed' | 'conversation.item.deleted'; item_id: string }
   | { type: 'conversation.item.input_audio_transcription.completed'; item_id: string; transcript: string }
   | { type: 'conversation.item.input_audio_transcription.failed'; item_id: string }
@@ -49,7 +49,7 @@ function item(value: unknown): Item {
 export function realtimeEvent(raw: unknown): RealtimeProviderEvent {
   const e = object(boundedJson(raw, 256000)); const type = text(e.type, 128);
   switch (type) {
-    case 'input_audio_buffer.speech_started': case 'input_audio_buffer.speech_stopped': return { type };
+    case 'input_audio_buffer.speech_started': case 'input_audio_buffer.speech_stopped': return { type, ...(e.item_id === undefined ? {} : { item_id: identifier(e.item_id as string) }) };
     case 'input_audio_buffer.committed': case 'conversation.item.deleted':
     case 'conversation.item.input_audio_transcription.failed': return { type, item_id: identifier(e.item_id as string) };
     case 'conversation.item.input_audio_transcription.completed': return { type, item_id: identifier(e.item_id as string), transcript: text(e.transcript, 100000) };

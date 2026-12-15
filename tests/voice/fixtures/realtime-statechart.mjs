@@ -79,3 +79,43 @@ export function invariant(before, action, result) {
   if (s.closed) assert(!s.permit && s.handle === 'none' && !s.buffer && !s.waiting);
 }
 export const key = s => JSON.stringify(s);
+
+// A separate bounded recovery chart keeps response identity and cancel intent
+// independent of phase, without multiplying renderer/ACK state dimensions.
+export const recoveryInitial = () => ({ phase: 'idle', owner: null, turns: 0, created: false, cancel: false, deadline: false, overflow: null });
+export const recoveryActions = ['input', 'created', 'cancel', 'expire', 'active-proof', 'settled-proof', 'queue-overflow', 'apply-overflow', 'terminal', 'stray-error', 'audio'];
+export function recoveryStep(s, action, mutation = '') {
+  const n = { ...s }; const effects = [];
+  const settled = () => { n.phase = 'idle'; n.owner = null; n.created = false; n.cancel = false; n.deadline = false; };
+  switch (action) {
+    case 'input': if (s.owner !== null || s.turns === 2) return null; n.owner = s.turns; n.turns++; n.phase = 'creating'; n.deadline = true; break;
+    case 'created':
+      if (s.owner === null || s.created) return null;
+      n.created = true; n.phase = s.cancel ? 'cancelling' : 'active'; n.deadline = s.cancel;
+      if (s.cancel) effects.push('cancel'); break;
+    case 'cancel': if (s.owner === null || s.cancel) return null; n.cancel = true; if (s.phase !== 'unknown') { n.phase = 'cancelling'; n.deadline = true; } break;
+    case 'expire': if (!s.deadline || s.phase === 'unknown') return null; n.phase = 'unknown'; n.deadline = false; if (mutation === 'cancel-intent-loss') n.cancel = false; break;
+    case 'active-proof':
+      if (s.phase !== 'unknown') return null;
+      n.created = true; n.phase = s.cancel ? 'cancelling' : 'active'; n.deadline = s.cancel || mutation === 'active-deadline'; break;
+    case 'settled-proof': if (s.phase !== 'unknown') return null; settled(); break;
+    case 'queue-overflow': if (s.phase !== 'active' || s.overflow !== null) return null; n.overflow = s.owner; break;
+    case 'apply-overflow':
+      if (s.overflow === null) return null;
+      n.overflow = null; if (s.owner === s.overflow || mutation === 'unbound-overflow') { n.phase = 'unknown'; n.cancel = true; n.deadline = false; } break;
+    case 'terminal': if (!s.created) return null; settled(); break;
+    case 'stray-error': if (mutation !== 'unowned-error') return null; n.phase = 'unknown'; n.deadline = false; break;
+    case 'audio': if (s.phase !== 'active') return null; effects.push('audio'); break;
+    default: throw new Error('Unknown recovery action');
+  }
+  if (key(n) === key(s) && !effects.length) return null;
+  return { state: n, effects };
+}
+export function recoveryInvariant(before, action, { state: s, effects }) {
+  assert(s.phase !== 'unknown' || s.owner !== null, 'unknown needs response identity');
+  assert(s.phase !== 'active' || !s.deadline, 'active response has no create deadline');
+  if (action === 'apply-overflow' && before.overflow !== before.owner) assert.equal(s.phase, before.phase, 'overflow owner');
+  if (action === 'stray-error') assert.equal(s.phase, before.phase, 'cancel error owner');
+  if (action === 'expire') assert.equal(s.cancel, before.cancel, 'durable cancel intent');
+  if (effects.includes('audio')) assert(!before.cancel && before.owner !== null, 'cancel suppresses media');
+}

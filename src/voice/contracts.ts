@@ -21,7 +21,9 @@ export interface VoiceTransport {
 export interface VoiceProviderConnection {
   readonly capabilities: VoiceCapabilities;
   attach(): Promise<void>;
-  capture(pcm: Uint8Array): Promise<void>;
+  /** Queued adapters recheck admission at each physical PCM write. Supply the
+   * fenced current state when available; calls without it still check revocation. */
+  capture(pcm: Uint8Array, admission?: (current?: VoiceReadState) => boolean): Promise<void>;
   commitInput(): Promise<void>;
   cancel(): Promise<void>;
   clear(interruptionId: string): Promise<VoiceInterruptPlan | void>;
@@ -67,6 +69,7 @@ export interface PlaybackGeneration extends MediaAttachment {
   providerRate: number; sourceSamples: number;
 }
 export interface VoiceOperation {
+  providerEventId?: string;
   id: string; payload: string; status: 'intent' | 'accepted' | 'outcome-unknown' | 'rejected';
   effect: 'unknown' | 'none' | 'complete'; delivery: 'unknown' | 'delivered'; result: VoiceJson;
 }
