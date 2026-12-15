@@ -11,6 +11,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -131,6 +132,9 @@ test('TS.manifest_format_and_version', (t) => {
   const workflow = text('.github/workflows/release.yml');
   const script = (start, end) =>
     workflow.slice(workflow.indexOf(start), workflow.indexOf(end)).trim();
+  const publish = workflow.split('\n').find((line) => line.includes('gh release create'));
+  s.installStub('gh', '#!/bin/sh\ncase " $* " in *" --verify-tag "*) exit 17;; *) exit 0;; esac\n');
+  assert.equal(spawnSync('sh', ['-ec', publish], { env: s.env }).status, 17);
   s.installStub('gh', '#!/bin/sh\nexit 17\n');
   const history = script('RELEASES_JSON=', '  ci:');
   const admission = spawnSync('bash', ['-ec', history], {
@@ -502,4 +506,104 @@ test('TS.release_install_dry_run', (t) => {
   assert(!existsSync(f.bin));
   assert(!existsSync(join(f.s.home, 'releases')));
   assert(!existsSync(join(f.s.home, '.config')));
+});
+
+test('TS.installer_refuses_a_linked_root_and_a_linked_ownership_marker', (t) => {
+  const f = fixture(t);
+  const root = f.s.env.AGENT_RUN_INSTALL_DATA_DIR;
+  const other = join(f.s.dir, 'other');
+  mkdirSync(other);
+  symlinkSync(other, root);
+  const mode = statSync(other).mode;
+  assert.notEqual(f.install().status, 0);
+  assert.equal(statSync(other).mode, mode);
+  rmSync(root);
+  const prior = join(root, 'v0.0.1');
+  mkdirSync(prior, { recursive: true });
+  mkdirSync(f.s.env.INSTALL_DIR);
+  const wrapper = join(prior, 'agent-run');
+  writeFileSync(wrapper, 'caller-owned');
+  symlinkSync(wrapper, join(prior, '.agent-run-owned'));
+  symlinkSync(wrapper, f.bin);
+  assert.notEqual(f.install().status, 0);
+  assert.equal(readlinkSync(f.bin), wrapper);
+});
+
+test('TS.interrupted_installer_releases_only_its_acquired_lock', async (t) => {
+  const f = fixture(t);
+  const ready = join(f.s.stub, 'acquired');
+  const resume = join(f.s.stub, 'resume');
+  f.s.installStub('mkdir', `#!/bin/sh
+/bin/mkdir "$@" || exit 1
+case "$1" in */.activation-lock)
+  touch "${ready}"
+  for i in $(seq 1 100); do [ ! -f "${resume}" ] || exit 0; sleep 0.05; done;;
+esac
+`);
+  const child = spawn('/bin/sh', ['distribution/install.sh'], { env: f.s.env, stdio: 'ignore' });
+  const result = new Promise((resolve, reject) => child.once('error', reject).once('exit', resolve));
+  try {
+    assert(await f.s.waitFor(() => existsSync(ready)));
+    child.kill('SIGTERM');
+  } finally {
+    writeFileSync(resume, '');
+    await result;
+  }
+  assert.equal(child.exitCode, 1);
+  assert(!existsSync(join(f.s.env.AGENT_RUN_INSTALL_DATA_DIR, '.activation-lock')));
+  assert(!existsSync(f.bin));
+});
+
+test('TS.stub_proof_hashes_the_artifact_that_executed', (t) => {
+  const s = new Sandbox(t, b);
+  const source = join(s.dir, 'candidate.mjs');
+  copyFileSync(b.cli, source);
+  const hash = createHash('sha256').update(text(source)).digest('hex');
+  s.installStub('git', `#!/bin/sh
+if [ "$1" = init ]; then printf 'process.exit(42)' > "${source}"; fi
+exec /usr/bin/git "$@"
+`);
+  const result = spawnSync(process.execPath, [
+    'scripts/launcher-live.mjs', '--stub-failover', '--artifact', source,
+  ], { env: { ...s.env, AGENT_RUN_LIVE: '1' }, encoding: 'utf8', timeout: 20000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(text(source), 'process.exit(42)');
+  assert.match(result.stdout, new RegExp('artifact_sha256=' + hash));
+});
+
+test('TS.installs_with_distinct_release_roots_share_bin_ownership', async (t) => {
+  const f = fixture(t);
+  const ready = join(f.s.stub, 'first-ready');
+  const resume = join(f.s.stub, 'resume-first');
+  const contended = join(f.s.stub, 'contended');
+  f.s.installStub('mkdir', `#!/bin/sh
+if ! /bin/mkdir "$@"; then
+  case "$1" in */.agent-run-bin-lock) touch "${contended}";; esac
+  exit 1
+fi
+`);
+  f.s.installStub('sh', `#!/bin/sh
+if [ "$FIRST" = yes ]; then
+  touch "${ready}"
+  for i in $(seq 1 100); do [ ! -f "${resume}" ] || break; sleep 0.1; done
+fi
+exec /bin/sh "$@"
+`);
+  const install = (env) => new Promise((resolve, reject) => {
+    const child = spawn('/bin/sh', ['distribution/install.sh'], {
+      env: { ...f.s.env, ...env }, stdio: 'ignore',
+    });
+    child.once('error', reject).once('exit', resolve);
+  });
+  const first = install({ FIRST: 'yes' });
+  let second;
+  try {
+    assert(await f.s.waitFor(() => existsSync(ready)));
+    second = install({ AGENT_RUN_INSTALL_DATA_DIR: join(f.s.dir, 'second-root') });
+    await Promise.race([second, f.s.waitFor(() => existsSync(contended), 5)]);
+  } finally {
+    writeFileSync(resume, '');
+  }
+  assert.deepEqual(await Promise.all([first, second]), [0, 1]);
+  assert.equal(readlinkSync(f.bin), join(f.s.env.AGENT_RUN_INSTALL_DATA_DIR, 'v' + version, 'agent-run'));
 });

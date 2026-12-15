@@ -156,6 +156,7 @@ export async function ownedProcess(
         ready = true;
       }
       if (m.type === 'native') {
+        if (kind === 'exit' && input.signal?.aborted) kind = 'cancelled';
         finished.abort();
         status = {
           code: typeof m.code === 'number' ? m.code : null,
@@ -260,7 +261,7 @@ export async function ownedProcess(
         if (!wake.aborted) throw error;
       });
     }
-    if (input.signal?.aborted) kind = 'cancelled';
+    if (!status && input.signal?.aborted) kind = 'cancelled';
     if (child.pid) {
       if (child.connected && ready && processIdentity(child.pid) === identity) {
         send('drain');
@@ -310,6 +311,7 @@ export async function probe(
   timeout = 20,
   signal?: AbortSignal,
   ownership?: ProcessOwnership,
+  stdoutLimit = 1048576,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const scratch = mkdtempSync(join(tmpdir(), 'agent-run-probe-'));
   const stdout = join(scratch, 'out');
@@ -334,7 +336,7 @@ export async function probe(
       throw new Error('probe did not complete');
     return {
       code: nativeCode(result.status),
-      stdout: readFileSync(stdout, 'utf8').slice(0, 1048576),
+      stdout: readFileSync(stdout, 'utf8').slice(0, stdoutLimit),
       stderr: readFileSync(stderr, 'utf8').slice(-1048576),
     };
   } finally {

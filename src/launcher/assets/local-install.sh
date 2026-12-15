@@ -16,7 +16,11 @@ codex_home=${CODEX_HOME:-$home/.codex}
 link() {
   src=$1 dst=$2
   [ -f "$src" ] || { echo 'missing install asset' >&2; return 1; }
-  if [ -e "$dst" ] && [ ! -L "$dst" ]; then echo 'Skipping caller-owned file' >&2; return 0; fi
+  if [ -e "$dst" ] && [ ! -L "$dst" ]; then
+    echo 'Skipping caller-owned file' >&2
+    [ "$src" != "$bin_source" ] || return 1
+    return 0
+  fi
   if [ -L "$dst" ]; then
     target=$(readlink -f "$dst" 2>/dev/null || true)
     if [ "$target" = "$src" ]; then echo 'ok owned link'; return 0; fi

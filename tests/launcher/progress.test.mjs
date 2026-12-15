@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, symlinkSync } from 'node:fs';
+import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ before(async () => {
   b = await fixtureBuild({ after() {} }, [
     'activity',
     'config',
+    'routing',
     'state',
     'limits',
     'shims',
@@ -142,4 +143,41 @@ test('Progress.test_claude_streams_events_and_the_final_answer_lands_in_last_md'
     /--output-format stream-json --verbose/,
   );
   assert.equal(text(join(s.singleOut(), 'last.md')), 'final answer\n');
+});
+
+test('TS.output_at_git_root_excludes_heartbeat_and_tracks_repo_edits', async (t) => {
+  const s = new Sandbox(t, b);
+  const status = '?? STATUS.md\0 M tracked.txt\0';
+  const digest = () => b.helpers.digestFromStatus(s.repo, 'head', status, s.repo);
+  const before = digest();
+  writeFileSync(join(s.repo, 'STATUS.md'), 'heartbeat');
+  assert.equal(digest(), before);
+  writeFileSync(join(s.repo, 'tracked.txt'), 'changed content');
+  assert.notEqual(digest(), before);
+});
+
+test('TS.git_progress_includes_entries_after_a_megabyte_of_porcelain', async (t) => {
+  const s = new Sandbox(t, b);
+  const path = join(s.repo, 'tracked.txt');
+  const prefix = '?? ' + 'x'.repeat(247) + '\0';
+  const listing = join(s.stub, 'status');
+  writeFileSync(listing, prefix.repeat(4500) + ' M tracked.txt\0');
+  s.installStub('git', '#!/bin/sh\nif [ "$3" = status ]; then cat "$STUB_DIR/status"; else exec /usr/bin/git "$@"; fi\n');
+  const digest = () => b.helpers.gitDigest(s.repo, undefined, join(s.bin, 'git'), s.env);
+  const before = await digest();
+  assert(before);
+  writeFileSync(path, 'another edit');
+  assert.notEqual(await digest(), before);
+});
+
+test('TS.cancellation_after_prepare_reports_the_default_output', async (t) => {
+  const s = new Sandbox(t, b);
+  const prepared = await b.helpers.prepare({
+    task: 'fix', repo: s.repo, model: 'sol', prompt: { kind: 'inline', text: 'fixture' },
+  }, { environment: s.env });
+  const result = await b.helpers.runPrepared(prepared, { signal: AbortSignal.abort() });
+  assert.equal(result.runId, prepared.runId);
+  assert.equal(result.out, join(s.state, 'runs', prepared.runId));
+  assert.equal(result.exitCode, 143);
+  assert.match(text(join(result.out, '.end')), /reason=agent-run terminated/);
 });

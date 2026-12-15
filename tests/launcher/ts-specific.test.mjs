@@ -523,53 +523,56 @@ test('TS.concurrent_jsonl_and_owner_recovery', async (t) => {
     );
   }
   // Lose only the recorded progress probe's anchor while the provider returns a limit.
-  const aux = new Sandbox(t, b);
-  const auxOut = join(aux.dir, 'probe-output');
-  const ready = join(aux.stub, 'probe.pid');
-  aux.installStub(
-    'git',
-    `#!/bin/sh
+  for (const [timeout, expectedCode] of [['20s', 1], ['2s', 124]]) {
+    const aux = new Sandbox(t, b);
+    const auxOut = join(aux.dir, 'probe-output');
+    const ready = join(aux.stub, 'probe.pid');
+    aux.installStub(
+      'git',
+      `#!/bin/sh
 if [ "$3" = status ]; then
   if [ -e "$STUB_DIR/baseline" ]; then echo $$ > "$STUB_DIR/probe.pid"; exec sleep 8; fi
   touch "$STUB_DIR/baseline"
 fi
 exec /usr/bin/git "$@"
 `,
-  );
-  aux.stubScript(
-    'codex',
-    'while [ ! -f "$STUB_DIR/probe.pid" ]; do sleep 0.1; done; echo "usage limit reached" >&2; exit 1\n',
-  );
-  const run = aux.start('implement', ['--timeout', '20s'], {
-    out: auxOut,
-    env: { AGENT_RUN_GIT_POLL_SECONDS: '0.2' },
-  });
-  assert(await aux.waitFor(() => existsSync(ready)));
-  const probePid = Number(text(ready));
-  const records = await b.helpers.transaction(
-    auxOut,
-    '.agent-run-lease.sqlite',
-    (db) =>
-      JSON.parse(db.prepare('SELECT value FROM lease').get().value).groups,
-  );
-  const probe = records.find((g) =>
-    b.helpers.groupMembers(g.pid)?.some((m) => m.pid === probePid),
-  );
-  assert(probe && b.helpers.processIdentity(probe.pid) === probe.identity);
-  const identity = b.helpers.processIdentity(probePid);
-  try {
-    process.kill(probe.pid, 'SIGKILL');
-    assert.equal((await run.result).status, 1);
-    assert.match(text(join(auxOut, '.end')), /reason=cleanup-unconfirmed\n$/);
-    assert.equal(aux.calls('agy').length, 0);
-    assert.equal(aux.jsonl('runs.jsonl').length, 1);
-  } finally {
-    if (
-      identity &&
-      b.helpers.processIdentity(probePid) === identity &&
-      alive(probePid)
-    )
-      process.kill(probePid, 'SIGKILL');
+    );
+    aux.stubScript(
+      'codex',
+      'while [ ! -f "$STUB_DIR/probe.pid" ]; do sleep 0.1; done; echo "usage limit reached" >&2; exit 1\n',
+    );
+    const run = aux.start('implement', ['--timeout', timeout], {
+      out: auxOut,
+      env: { AGENT_RUN_GIT_POLL_SECONDS: '0.2' },
+    });
+    assert(await aux.waitFor(() => existsSync(ready)));
+    const probePid = Number(text(ready));
+    const records = await b.helpers.transaction(
+      auxOut,
+      '.agent-run-lease.sqlite',
+      (db) =>
+        JSON.parse(db.prepare('SELECT value FROM lease').get().value).groups,
+    );
+    const probe = records.find((g) =>
+      b.helpers.groupMembers(g.pid)?.some((m) => m.pid === probePid),
+    );
+    assert(probe && b.helpers.processIdentity(probe.pid) === probe.identity);
+    const identity = b.helpers.processIdentity(probePid);
+    try {
+      process.kill(probe.pid, 'SIGKILL');
+      assert.equal((await run.result).status, expectedCode);
+      assert.match(text(join(auxOut, '.end')), expectedCode === 124
+        ? /reason=timeout cleanup=unconfirmed\n$/ : /reason=cleanup-unconfirmed\n$/);
+      assert.equal(aux.calls('agy').length, 0);
+      assert.deepEqual(aux.jsonl('runs.jsonl').map((r) => [r.exit_code, r.result]), [[1, 'limit']]);
+    } finally {
+      if (
+        identity &&
+        b.helpers.processIdentity(probePid) === identity &&
+        alive(probePid)
+      )
+        process.kill(probePid, 'SIGKILL');
+    }
   }
 });
 test('TS.sigint_and_exit_collisions', async (t) => {
@@ -647,9 +650,9 @@ test('TS.secret_canary_and_safe_prompts', async (t) => {
     repo: secretRepo,
     env,
   });
-  assert.equal(handoff.status, 0);
+  assert.equal(handoff.status, 2);
   assert(!handoff.stdout.includes(canary));
-  assert(!JSON.parse(handoff.stdout).tmux_session.includes(canary));
+  assert(!existsSync(join(s.stub, 'tmux.calls')));
   s.stubScript(
     'codex',
     'printf "%s%70s" "$ANTHROPIC_API_KEY" "" >&2\necho "usage limit reached $ANTHROPIC_API_KEY; try again in 2 hours" >&2\nexit 1\n',
@@ -680,4 +683,27 @@ test('TS.secret_canary_and_safe_prompts', async (t) => {
     }),
     'testbot ok t k o',
   );
+});
+
+test('TS.recovery_recognizes_an_exited_unreaped_owner', async (t) => {
+  const s = new Sandbox(t, b);
+  const out = join(s.dir, 'zombie-owner');
+  const pidFile = join(s.stub, 'owned-child.pid');
+  const holder = spawn('/bin/sh', ['-c', 'sleep 0.3 & echo $! > "$1"; exec sleep 15', 'fixture', pidFile], { stdio: 'ignore' });
+  const done = new Promise((resolve, reject) => holder.once('error', reject).once('exit', resolve));
+  try {
+    assert(await s.waitFor(() => existsSync(pidFile)));
+    const pid = Number(text(pidFile));
+    const stat = () => text(`/proc/${pid}/stat`).split(') ')[1].split(' ');
+    assert(await s.waitFor(() => stat()[0] === 'Z'));
+    await b.helpers.acquireLease(out);
+    await b.helpers.transaction(out, '.agent-run-lease.sqlite', (db) => {
+      db.prepare("UPDATE lease SET value=json_set(value, '$.pid', ?, '$.identity', ?)").run(pid, stat()[19]);
+    });
+    const recovered = await b.helpers.acquireLease(out);
+    await recovered.release();
+  } finally {
+    holder.kill('SIGTERM');
+    await done;
+  }
 });

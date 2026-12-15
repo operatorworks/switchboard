@@ -61,7 +61,7 @@ export async function launchTmux(
       ['cli', input.cli],
       ['writer', input.writer],
     ] as const)
-      if (value !== undefined) inner.push(`--${flag}`, String(value));
+      if (value !== undefined) inner.push(`--${flag}=${value}`);
     const routing = input.routingPath || p.env.AGENT_RUN_ROUTING;
     if (routing) inner.push('--routing', resolve(routing));
     inner.push(input.wait === false ? '--no-wait' : '--wait');
@@ -97,7 +97,10 @@ export async function launchTmux(
       `AGENT_RUN_STATE_DIR=${p.state}`,
       'DD_INSTRUMENT_SERVICE_WITH_APM=false',
     );
-    const command = ['env', '-i', ...envPairs, ...inner].map(quote).join(' ');
+    const argv = ['env', '-i', ...envPairs, ...inner];
+    if (argv.some((arg) => redact(arg, p.env) !== arg))
+      throw new LauncherConfigError('sensitive tmux argument');
+    const command = argv.map(quote).join(' ');
     const r = await probe(
       [tmux, 'new-session', '-d', '-s', name, '-c', p.repo, command],
       p.repo,

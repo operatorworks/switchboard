@@ -72,7 +72,7 @@ test('Tmux.test_tmux_session_is_named_with_the_agentrun_prefix', async (t) => {
     'codex',
     `printenv AGENT_RUN_SERVER_SECRET > ${JSON.stringify(join(s.stub, 'server-secret'))} || true\n`,
   );
-  await ok(s, 'fix', ['--tmux', '--model', 'sol'], {
+  await ok(s, 'fix', ['--tmux', '--model', 'sol', '--bot=-fixture'], {
     env: {
       AGENT_RUN_ROUTING: '',
       PATH: relative(process.cwd(), s.bin) + ':/usr/bin:/bin',

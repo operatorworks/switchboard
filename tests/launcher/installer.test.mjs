@@ -134,3 +134,13 @@ test('Installer.test_existing_real_files_are_not_overwritten', (t) => {
   assert.equal(readFileSync(target, 'utf8'), 'mine\n');
   assert.match(r.stderr, /Skipping/);
 });
+
+test('TS.source_install_preserves_an_occupied_bin_before_linking_helpers', (t) => {
+  const s = new Sandbox(t, b);
+  const dir = join(s.home, '.local/bin');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'agent-run'), 'owned by caller');
+  assert.notEqual(install(s).status, 0);
+  assert.equal(text(join(dir, 'agent-run')), 'owned by caller');
+  assert(!existsSync(join(s.home, '.config')));
+});

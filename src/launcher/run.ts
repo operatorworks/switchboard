@@ -6,7 +6,7 @@ import {
   realpathSync,
   readSync,
   rmSync,
-  statSync,
+  fstatSync,
   chmodSync,
   writeSync,
   constants,
@@ -121,11 +121,16 @@ function observer(
     }
   };
 }
-function tail(path: string, size: number): string {
+function tail(path: string, size: number): { raw: string; excerpt: string } {
   try {
-    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const fd = openSync(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     try {
-      const length = statSync(path).size;
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) throw new Error('invalid log');
+      const length = stat.size;
       const bytes = Buffer.alloc(Math.min(size, length));
       const read = readSync(
         fd,
@@ -134,12 +139,17 @@ function tail(path: string, size: number): string {
         bytes.length,
         Math.max(0, length - size),
       );
-      return bytes.subarray(0, read).toString('utf8');
+      const text = bytes.subarray(0, read).toString('utf8');
+      // The tail can start inside a credential. Omit the incomplete token.
+      return {
+        raw: text,
+        excerpt: length > size ? text.replace(/^\S+/, '') : text,
+      };
     } finally {
       closeSync(fd);
     }
   } catch {
-    return '';
+    return { raw: '', excerpt: '' };
   }
 }
 export async function gitDigest(
@@ -179,6 +189,7 @@ export async function gitDigest(
       20,
       signal,
       ownership,
+      5001 * (2 * 4096 + 5), // Linux path limit, including rename/copy pairs.
     );
     if (status.code !== 0) return null;
     return digestFromStatus(location.root, head.stdout, status.stdout, skip);
@@ -243,20 +254,25 @@ export async function runPrepared(
   const groups = new Map<number, GroupRecord>();
   const archives: string[] = [];
   let updates = Promise.resolve();
-  const sync = (): Promise<void> => {
+  const sync = (abort?: AbortSignal): Promise<void> => {
     updates = updates
       .catch(() => {})
-      .then(() => lease!.updateGroups([...groups.values()]));
+      .then(() => lease!.updateGroups([...groups.values()], abort));
     return updates;
   };
+  const combined = signal
+    ? AbortSignal.any([signal, deadline.signal])
+    : deadline.signal;
+  const recorded = new Set<number>();
   const ownership: ProcessOwnership = {
     record: async (group) => {
       groups.set(group.pid, group);
-      await sync();
+      await sync(combined);
+      recorded.add(group.pid);
     },
     settle: async (group) => {
       groups.delete(group.pid);
-      await sync();
+      if (recorded.delete(group.pid)) await sync();
     },
   };
   const terminal = (t: Terminal): RunResult => {
@@ -275,8 +291,9 @@ export async function runPrepared(
               : 'cleanup-unconfirmed',
       };
     }
+    const result = finish(p, t, archives);
     emit('finished', t.cli);
-    return finish(p, t, archives);
+    return result;
   };
   async function executeOwned(): Promise<RunResult> {
     try {
@@ -328,9 +345,17 @@ export async function runPrepared(
       const waitedFrom = performance.now();
       while (true) {
         signal?.throwIfAborted();
-        const resets = p.order.map((a) =>
-          readCooldown(p.state, p.cfg.alias[a]!.cli),
-        );
+        let resets: (Date | null)[];
+        const checkOrder = (order: string[]): (Date | null)[] =>
+          order.map((a) => readCooldown(p.state, p.cfg.alias[a]!.cli));
+        if (p.usesRotation) {
+          resets = [];
+          await nextCounter(p.state, p.input.task, (counter) => {
+            p.order = candidates(p.cfg, p.input, counter).order;
+            resets = checkOrder(p.order);
+            return resets.some((reset) => !reset);
+          }, signal);
+        } else resets = checkOrder(p.order);
         if (resets.some((d) => !d)) break;
         const earliest = new Date(Math.min(...resets.map((d) => +d!)));
         const wait = Math.max(0, +earliest - Date.now());
@@ -352,10 +377,6 @@ export async function runPrepared(
           signal ? { signal } : {},
         );
       }
-      if (p.usesRotation) {
-        const counter = await nextCounter(p.state, p.input.task, true, signal);
-        p.order = candidates(p.cfg, p.input, counter).order;
-      }
       const started = performance.now();
       let timeoutTimer: ReturnType<typeof setTimeout>;
       const armDeadline = (): void => {
@@ -368,9 +389,6 @@ export async function runPrepared(
           );
       };
       armDeadline();
-      const combined = signal
-        ? AbortSignal.any([signal, deadline.signal])
-        : deadline.signal;
       const kinds: string[] = [];
       const tried = new Set<string>();
       let attempt = 0;
@@ -502,7 +520,6 @@ export async function runPrepared(
           if (executable) {
             lastGit = performance.now();
             argv[0] = executable;
-            let attemptTimedOut = false;
             const result = await ownedProcess({
               argv,
               cwd: p.cwd,
@@ -525,7 +542,6 @@ export async function runPrepared(
                 }),
               heartbeatSeconds: duration(p.cfg.defaults.heartbeat ?? 30),
             }).finally(async () => {
-              attemptTimedOut = deadline.signal.aborted;
               sampling.abort();
               await pendingDigest;
             });
@@ -535,7 +551,7 @@ export async function runPrepared(
             terminationSignal = result.controllerSignal;
             kind = signal?.aborted
               ? 'cancelled'
-              : attemptTimedOut || result.kind === 'timeout'
+              : result.kind === 'cancelled' || result.kind === 'timeout'
                 ? 'timeout'
                 : result.kind === 'stall'
                   ? 'stall'
@@ -558,10 +574,13 @@ export async function runPrepared(
                   join(p.out, 'run.log'),
                   { claude: 16384, codex: 2048, agy: 4096 }[spec.cli],
                 )
-              : '';
+              : { raw: '', excerpt: '' };
           const logFd = openSync(
             join(p.out, 'run.log'),
-            constants.O_APPEND | constants.O_WRONLY | constants.O_NOFOLLOW,
+            constants.O_APPEND |
+              constants.O_WRONLY |
+              constants.O_NOFOLLOW |
+              constants.O_NONBLOCK,
           );
           try {
             writeSync(logFd, `\nEXIT=${rc ?? '-'} (${spec.cli})\n`);
@@ -601,13 +620,16 @@ export async function runPrepared(
           }
           let matched = '';
           if (kind === 'error') {
-            const text =
-              tail(join(p.out, 'run.err'), 1 << 20) + '\n' + stdoutTail;
+            const stderrTail = tail(join(p.out, 'run.err'), 1 << 20);
+            const text = stderrTail.raw + '\n' + stdoutTail.raw;
             const rx = p.cfg.limits?.[spec.cli];
             const match = rx ? new RegExp(rx, 'i').exec(text) : null;
             if (match) {
               kind = 'limit';
-              const safe = redact(text, p.env);
+              const safe = redact(
+                stderrTail.excerpt + '\n' + stdoutTail.excerpt,
+                p.env,
+              );
               const safeMatch = new RegExp(rx!, 'i').exec(safe);
               matched = safeMatch
                 ? safe
@@ -644,7 +666,11 @@ export async function runPrepared(
           );
           archives.push(...archive(p.out, attempt, alias));
           if (!confirmed || groups.size) {
-            const code = signal?.aborted ? 143 : kind === 'timeout' ? 124 : 1;
+            const code = signal?.aborted
+              ? 143
+              : deadline.signal.aborted || kind === 'timeout'
+                ? 124
+                : 1;
             return terminal({
               code,
               marker: 'STOP',
@@ -652,20 +678,12 @@ export async function runPrepared(
               ...last,
             });
           }
-          if (signal?.aborted)
+          if (signal?.aborted && kind !== 'limit')
             return terminal({
               code: 143,
               marker: 'STOP',
               reason: 'cancelled',
               text: 'agent-run terminated',
-              ...last,
-            });
-          if (performance.now() - started >= p.timeout * 1000 && kind !== 'timeout')
-            return terminal({
-              code: 124,
-              marker: 'STOP',
-              reason: 'timeout',
-              text: 'run timeout budget used',
               ...last,
             });
           if (kind === 'ok')
@@ -826,9 +844,9 @@ export async function runPrepared(
           evidenceWritten: false,
           artifacts: {},
         };
-      if (!lease)
-        return preflightFailure(
-          p.input,
+      if (!lease) {
+        const failure = await preflightFailure(
+          { ...p.input, out: p.out },
           signal?.aborted ? 143 : error instanceof LauncherConfigError ? 2 : 1,
           signal?.aborted
             ? 'cancelled'
@@ -839,6 +857,8 @@ export async function runPrepared(
           reservation,
           signal,
         );
+        return { ...failure, runId: p.runId };
+      }
       if (deadline.signal.aborted && !signal?.aborted)
         return terminal({
           code: 124,
@@ -871,8 +891,8 @@ export async function runPrepared(
   const result = await executeOwned();
   if (lease && !retain) {
     try {
-      await updates.catch(() => lease!.updateGroups([...groups.values()]));
-      await lease.release();
+      await updates.catch(() => {});
+      await lease.release(combined.aborted);
     } catch (error) {
       // A storage failure cannot revoke an already published terminal decision.
       // A replaced lease, however, means the evidence now belongs to another run.

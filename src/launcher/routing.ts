@@ -80,7 +80,7 @@ export function candidates(
         ),
     ),
   );
-  return { order, failover };
+  return { order: failover ? order : order.slice(0, 1), failover };
 }
 export async function prepare(
   input: RunTaskInput,

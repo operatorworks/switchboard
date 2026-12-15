@@ -117,3 +117,29 @@ test('Watchdogs.test_agents_get_the_shim_dir_first_on_path_and_a_timeout_rule_in
   assert(existsSync(join(s.singleOut(), 'shims/pytest')));
   assert.match(text(call.file + '.stdin'), /timeout 900/);
 });
+
+test('TS.nested_shims_delegate_directly_to_the_real_command', (t) => {
+  const s = new Sandbox(t, b);
+  const dirs = ['inner', 'outer'].map((name) => join(s.dir, name));
+  for (const dir of dirs) b.helpers.makeShims(dir, ['pytest']);
+  s.installStub('pytest', '#!/bin/sh\nexit 0\n');
+  s.installStub('timeout', '#!/bin/sh\nprintf "%s" "$5"\n');
+  const r = spawnSync(join(dirs[0], 'pytest'), [], {
+    env: { ...s.env, PATH: [...dirs, s.env.PATH].join(':') },
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, join(s.bin, 'pytest'));
+});
+
+test('TS.clean_exit_survives_deadline_during_confirmed_group_drain', async (t) => {
+  const s = new Sandbox(t, b);
+  s.stubScript('codex', `(trap '' TERM; touch "$STUB_DIR/armed"; exec sleep 15) &
+while [ ! -f "$STUB_DIR/armed" ]; do sleep 0.02; done
+exit 0
+`);
+  const result = await s.run('fix', ['--model', 'sol', '--timeout', '2s']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(s.jsonl('runs.jsonl')[0].result, 'ok');
+  assert.match(end(s), /\nDONE\n/);
+});

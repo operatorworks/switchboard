@@ -150,3 +150,38 @@ test('Failover.test_cooldown_keeps_later_runs_off_the_exhausted_cli', async (t) 
   );
   assert.equal(s.jsonl('limits.jsonl').length, 1);
 });
+
+test('TS.A task with failover disabled blocks on its primary cooldown', async (t) => {
+  const s = new Sandbox(t, b);
+  s.override('[task.fix]\norder=["sol","neon"]\nrotate=[]\nfailover=false\n');
+  await b.helpers.setCooldown(s.state, 'codex', new Date(FAR), {});
+  assert.equal((await s.run('fix', ['--no-wait'])).status, 75);
+  assert.deepEqual(s.calls(), []);
+  s.override('[task.fix]\nfailover=false\n');
+  await b.helpers.nextCounter(s.state, 'fix');
+  assert.equal((await s.run('fix', ['--no-wait'])).status, 0);
+  assert.deepEqual(s.calls().map((call) => call.cli), ['agy']);
+  assert.equal((await s.run('fix', ['--no-wait'])).status, 75);
+  assert.equal(await b.helpers.nextCounter(s.state, 'fix', false), 2);
+});
+
+test('TS.usage_probe_timeout_persists_the_guessed_reset', async (t) => {
+  const s = new Sandbox(t, b);
+  s.installStub('agy', '#!/bin/sh\nif [ "$1" = usage ]; then exec sleep 12; fi\necho RESOURCE_EXHAUSTED >&2\nexit 1\n');
+  assert.equal((await s.run('fix', ['--model', 'neon', '--timeout', '2s'])).status, 124);
+  assert.equal(s.jsonl('runs.jsonl')[0].result, 'limit');
+  assert.equal(s.jsonl('limits.jsonl')[0].reset_guess, true);
+  assert.equal(JSON.parse(text(join(s.state, 'cooldown/agy.json'))).reset_at, s.jsonl('limits.jsonl')[0].reset_at);
+});
+
+test('TS.limit_journal_omits_a_credential_split_at_the_stdout_boundary', async (t) => {
+  const s = new Sandbox(t, b);
+  const canary = 'synthetic-private-suffix';
+  const suffix = canary.slice(-8);
+  const padded = ' usage limit reached'.padEnd(2048 - suffix.length);
+  s.stubScript('codex', `printf '%s' '${canary}${padded}'\nexit 1\n`);
+  assert.equal((await s.run('fix', ['--model', 'sol'], { env: { FIXTURE_TOKEN: canary } })).status, 75);
+  const excerpt = s.jsonl('limits.jsonl')[0].matched_text;
+  assert.match(excerpt, /usage limit/);
+  assert(!excerpt.includes(suffix));
+});

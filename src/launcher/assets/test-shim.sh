@@ -8,6 +8,7 @@ IFS=:
 for d in $PATH; do
   [ -n "$d" ] || continue
   [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$here" ] && continue
+  [ "$d/$name" -ef "$d/agent-run-shim" ] && continue
   if [ -f "$d/$name" ] && [ -x "$d/$name" ]; then real="$d/$name"; break; fi
 done
 unset IFS

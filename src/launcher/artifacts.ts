@@ -5,6 +5,7 @@ import {
   readdirSync,
   rmSync,
 } from 'node:fs';
+import { attemptArchive, managed } from './artifact-names.js';
 import { join } from 'node:path';
 import { atomicWrite, iso, noSymlink, privateDir } from './state.js';
 import type { Environment } from './environment.js';
@@ -20,25 +21,16 @@ export const SAFETY =
   'Never use pkill, killall or pattern-based killing. Kill only PIDs/process groups you started and recorded.';
 export const FOOTER =
   'Rules for any test or build you run: use timeout --foreground -k 10 900 (or less) for Godot, pytest, cargo test, go test and similar commands. The phrase timeout 900 is guidance; use --foreground to retain process-group ownership. Never leave a command running with no time limit.';
-const attemptArchive =
-  /^run\.[1-9]\d*\.[A-Za-z0-9][A-Za-z0-9._+-]*\.(?:log|err|last\.md)$/;
-const managed = [
-  'prompt.md',
-  'prompt.in',
-  'run.log',
-  'run.err',
-  'STATUS.md',
-  '.end',
-  'last.md',
-  'shims',
-  '.agent-run-lease.sqlite',
-  '.agent-run-lease.sqlite-journal',
-  '.agent-run-lease.sqlite-wal',
-  '.agent-run-lease.sqlite-shm',
-];
 export function checkOutput(out: string): void {
   noSymlink(out);
-  for (const name of managed) noSymlink(join(out, name));
+  for (const name of managed) {
+    const entry = lstatSync(join(out, name), { throwIfNoEntry: false });
+    if (
+      entry?.isSymbolicLink() ||
+      (entry && ['run.log', 'run.err', 'last.md'].includes(name) && !entry.isFile())
+    )
+      throw new Error('invalid managed artifact');
+  }
   if (existsSync(out))
     for (const name of readdirSync(out))
       if (attemptArchive.test(name)) noSymlink(join(out, name));

@@ -124,13 +124,31 @@ const coordinate = <T>(
   state: string,
   fn: () => T,
   signal?: AbortSignal,
-  immediate = false,
 ): Promise<T> =>
-  transaction(state, '.agent-run-coordination.sqlite', fn, signal, immediate);
+  transaction(state, '.agent-run-coordination.sqlite', fn, signal);
+
+async function coordinateEvidence<T>(
+  state: string,
+  write: () => T,
+  work?: AbortSignal,
+): Promise<T> {
+  try {
+    return await coordinate(state, write, work);
+  } catch (error) {
+    if (
+      !work?.aborted ||
+      (error !== work.reason &&
+        !(error instanceof Error && error.name === 'AbortError'))
+    ) throw error;
+    // Cancellation interrupts lock acquisition before the synchronous mutation.
+    // Give completed evidence one short, independent contention window.
+    return coordinate(state, write, AbortSignal.timeout(1000));
+  }
+}
 export async function nextCounter(
   state: string,
   task: string,
-  advance = true,
+  advance: boolean | ((counter: number) => boolean) = true,
   signal?: AbortSignal,
 ): Promise<number> {
   const get = (): { data: Record<string, unknown>; count: number } => {
@@ -150,6 +168,7 @@ export async function nextCounter(
     state,
     () => {
       const { data, count } = get();
+      if (typeof advance === 'function' && !advance(count)) return count;
       if (count >= Number.MAX_SAFE_INTEGER)
         throw new Error('rotation exhausted');
       data[task] = count + 1;
@@ -181,7 +200,7 @@ export async function setCooldown(
   info: { model?: string; run_id?: string; set_at?: string },
   signal?: AbortSignal,
 ): Promise<Date> {
-  return coordinate(
+  return coordinateEvidence(
     state,
     () => {
       const current = readCooldown(state, cli);
@@ -201,7 +220,7 @@ export async function appendJsonl(
   record: object,
   signal?: AbortSignal,
 ): Promise<void> {
-  await coordinate(
+  await coordinateEvidence(
     dirname(path),
     () => {
       noSymlink(path);
@@ -238,17 +257,14 @@ export async function appendJsonl(
         closeSync(fd);
       }
     },
-    signal?.aborted ? undefined : signal,
-    signal?.aborted,
+    signal,
   );
 }
 export function processIdentity(pid: number): string | null | undefined {
   try {
     const s = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return s
-      .slice(s.lastIndexOf(')') + 2)
-      .trim()
-      .split(/\s+/)[19];
+    const fields = s.slice(s.lastIndexOf(')') + 2).trim().split(/\s+/);
+    return fields[0] === 'Z' || fields[0] === 'X' ? null : fields[19];
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT'
       ? null
@@ -259,6 +275,12 @@ export interface GroupRecord {
   pid: number;
   identity: string;
 }
+function groupTerminated(group: GroupRecord): boolean {
+  const identity = processIdentity(group.pid);
+  return identity === null
+    ? liveGroup(group.pid) === false
+    : typeof identity === 'string' && identity !== group.identity;
+}
 interface LeaseRecord {
   token: string;
   pid: number;
@@ -267,7 +289,7 @@ interface LeaseRecord {
   expires: number;
   groups: GroupRecord[];
 }
-// Only this host can retry one of its own failed empty-lease releases.
+// A live host can retry its own failed release once all recorded groups are dead.
 const pendingReleases = new Map<string, string>();
 export class OutputBusyError extends Error {}
 export async function acquireLease(
@@ -277,16 +299,17 @@ export async function acquireLease(
   immediate = false,
 ): Promise<{
   token: string;
-  updateGroups: (groups: GroupRecord[]) => Promise<void>;
+  updateGroups: (groups: GroupRecord[], signal?: AbortSignal) => Promise<void>;
   reserve: () => Promise<string>;
-  release: () => Promise<void>;
+  release: (immediate?: boolean) => Promise<void>;
 }> {
   const token = reservation || randomBytes(24).toString('hex');
   const transact = <T>(
     fn: (db: DatabaseSync) => T,
     abort?: AbortSignal,
+    once = immediate,
   ): Promise<T> =>
-    transaction(out, '.agent-run-lease.sqlite', fn, abort, immediate);
+    transaction(out, '.agent-run-lease.sqlite', fn, abort, once);
   await transact((db) => {
     db.exec(
       'CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL)',
@@ -303,17 +326,12 @@ export async function acquireLease(
       const dead =
         ownerIdentity === null ||
         (typeof ownerIdentity === 'string' && ownerIdentity !== old.identity);
-      const groupsDead = old.groups.every((g) => {
-        const identity = processIdentity(g.pid);
-        return identity === null
-          ? liveGroup(g.pid) === false
-          : typeof identity === 'string' && identity !== g.identity;
-      });
+      const groupsDead = old.groups.every(groupTerminated);
       const retryRelease =
         old.kind === 'active' &&
         old.pid === process.pid &&
         old.identity === ownerIdentity &&
-        !old.groups.length &&
+        groupsDead &&
         pendingReleases.get(out) === old.token;
       if (
         !matching &&
@@ -344,6 +362,8 @@ export async function acquireLease(
   pendingReleases.delete(out);
   const update = async (
     fn: (record: LeaseRecord) => LeaseRecord | null,
+    signal?: AbortSignal,
+    once?: boolean,
   ): Promise<void> => {
     await transact((db) => {
       const row = db.prepare('SELECT value FROM lease WHERE id=1').get();
@@ -357,11 +377,11 @@ export async function acquireLease(
           JSON.stringify(next),
         );
       else db.prepare('DELETE FROM lease WHERE id=1').run();
-    });
+    }, signal, once);
   };
   return {
     token,
-    updateGroups: (groups) => update((r) => ({ ...r, groups })),
+    updateGroups: (groups, signal) => update((r) => ({ ...r, groups }), signal),
     reserve: async () => {
       await update((r) => ({
         ...r,
@@ -370,9 +390,13 @@ export async function acquireLease(
       }));
       return token;
     },
-    release: async () => {
+    release: async (once = immediate) => {
       try {
-        await update((r) => (r.groups.length ? r : null));
+        await update(
+          (record) => record.groups.every(groupTerminated) ? null : record,
+          undefined,
+          once,
+        );
       } catch (error) {
         if (!(error instanceof OutputBusyError))
           pendingReleases.set(out, token);

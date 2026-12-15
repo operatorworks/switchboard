@@ -155,21 +155,36 @@ test('TS.api_abort_and_observer_isolation', async (t) => {
     join(s.state, '.agent-run-coordination.sqlite'),
   );
   try {
-    const timeout = await b.api.runTask(
+    let unlockAt;
+    const completed = await b.api.runTask(
       { ...input, timeout: '2s' },
       {
         environment: s.env,
         onEvent(event) {
-          if (event.kind === 'attempt-end')
+          if (event.kind === 'starting') unlockAt = performance.now() + 2300;
+          if (event.kind === 'attempt-end') {
             coordination.exec('BEGIN EXCLUSIVE');
+            setTimeout(() => coordination.exec('ROLLBACK'), unlockAt - performance.now());
+          }
         },
       },
     );
-    assert.equal(timeout.exitCode, 124);
-    assert.match(
-      readFileSync(join(input.out, '.end'), 'utf8'),
-      /reason=run timeout budget used/,
+    assert.equal(completed.exitCode, 0);
+    assert.equal(s.jsonl('runs.jsonl').at(-1).result, 'ok');
+    assert.match(readFileSync(join(input.out, '.end'), 'utf8'), /\nDONE\n/);
+    const started = performance.now();
+    const stuck = await b.api.runTask(
+      { ...input, timeout: '2s' },
+      {
+        environment: s.env,
+        onEvent(event) {
+          if (event.kind === 'attempt-end') coordination.exec('BEGIN EXCLUSIVE');
+        },
+      },
     );
+    assert.equal(stuck.exitCode, 124);
+    assert(performance.now() - started < 8000);
+    assert.match(readFileSync(join(input.out, '.end'), 'utf8'), /reason=run timeout budget used/);
   } finally {
     coordination.close();
   }
@@ -253,5 +268,75 @@ test('TS.root_and_launcher_import_isolation', async () => {
     assert.equal(s.calls()[0].cli, 'codex');
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test('TS.The finished observer sees the published terminal decision', async (t) => {
+  const s = new Sandbox(t, b);
+  const out = join(s.dir, 'finished');
+  const abort = new AbortController();
+  let published;
+  const result = await b.api.runTask(
+    { task: 'fix', repo: s.repo, prompt: { kind: 'inline', text: 'fixture' }, model: 'sol', out },
+    { environment: s.env, signal: abort.signal, onEvent(event) {
+      if (event.kind === 'finished') {
+        published = existsSync(join(out, '.end'));
+        abort.abort();
+      }
+    } },
+  );
+  assert.equal(published, true);
+  assert.equal(result.exitCode, 0);
+});
+
+test('TS.routing_and_log_fifos_return_terminal_evidence', async (t) => {
+  const s = new Sandbox(t, b);
+  const out = join(s.dir, 'fifo-out');
+  const routing = join(s.dir, 'routing');
+  assert.equal(spawnSync('mkfifo', [routing]).status, 0);
+  assert.equal((await s.run('fix', ['--routing', routing], { out })).status, 2);
+  assert.equal(s.calls().length, 0);
+  s.stubScript('codex', `rm "${out}/run.log" && mkfifo "${out}/run.log"\n`);
+  assert.equal((await s.run('fix', ['--model', 'sol'], { out })).status, 1);
+  assert.match(readFileSync(join(out, '.end'), 'utf8'), /reason=io/);
+});
+
+test('TS.settled_group_storage_failure_allows_same_host_recovery', async (t) => {
+  const s = new Sandbox(t, b);
+  const out = join(s.dir, 'settlement');
+  const input = { task: 'fix', repo: s.repo, prompt: { kind: 'inline', text: 'fixture' }, model: 'sol', out };
+  const sidecar = join(out, '.agent-run-lease.sqlite-wal');
+  s.stubScript('codex', `ln -s missing "${sidecar}"\n`);
+  assert.equal((await b.api.runTask(input, { environment: s.env })).exitCode, 1);
+  rmSync(sidecar);
+  s.installStub('codex', b.stub);
+  assert.equal((await b.api.runTask(input, { environment: s.env })).exitCode, 0);
+});
+
+test('TS.cancel_before_native_authorization_does_not_wait_for_the_lease_lock', async (t) => {
+  const s = new Sandbox(t, b);
+  const out = join(s.dir, 'locked-anchor');
+  const controller = new AbortController();
+  let lock;
+  let watchdog;
+  let unlocked = false;
+  try {
+    const result = await b.api.runTask(
+      { task: 'fix', repo: s.repo, out, model: 'sol', prompt: { kind: 'inline', text: 'fixture' } },
+      { environment: s.env, signal: controller.signal, onEvent(event) {
+        if (event.kind === 'attempt-start') {
+          lock = new DatabaseSync(join(out, '.agent-run-lease.sqlite'));
+          lock.exec('BEGIN EXCLUSIVE');
+          setTimeout(() => controller.abort(), 300);
+          watchdog = setTimeout(() => { lock.exec('ROLLBACK'); unlocked = true; }, 3000);
+        }
+      } },
+    );
+    assert.equal(result.exitCode, 143);
+    assert(!unlocked);
+    assert.deepEqual(s.calls(), []);
+  } finally {
+    clearTimeout(watchdog);
+    lock?.close();
   }
 });

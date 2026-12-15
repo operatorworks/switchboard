@@ -28,7 +28,7 @@ else if (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true') {
   process.exitCode = 2;
 } else {
   const scratch = mkdtempSync(join(tmpdir(), 'agent-run-live-'));
-  const cliPath = realpathSync(
+  const source = realpathSync(
     resolve(
       args.includes('--artifact')
         ? args[args.indexOf('--artifact') + 1]
@@ -50,6 +50,9 @@ else if (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true') {
       p.once('exit', (code) => res({ code, stdout, stderr }));
     });
   try {
+    const cliPath = join(scratch, 'agent-run.mjs');
+    const bytes = readFileSync(source);
+    writeFileSync(cliPath, bytes, { flag: 'wx', mode: 0o400 });
     const identity = JSON.parse(
       (
         await run(
@@ -171,7 +174,7 @@ else if (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true') {
         );
       }
       console.log(
-        `artifact_sha256=${createHash('sha256').update(readFileSync(cliPath)).digest('hex')}`,
+        `artifact_sha256=${createHash('sha256').update(bytes).digest('hex')}`,
       );
     }
   } catch {

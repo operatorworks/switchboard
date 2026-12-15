@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { isManagedArtifact } from './artifact-names.js';
 import { createHash } from 'node:crypto';
 import { join, relative, isAbsolute } from 'node:path';
 export interface Member {
@@ -60,7 +61,7 @@ export function digestFromStatus(
 ): string {
   const hash = createHash('sha1').update(head);
   const entries = status.split('\0');
-  if (skip && inside(skip, root)) skip = undefined;
+  if (skip && skip !== root && inside(skip, root)) skip = undefined;
   for (
     let i = 0, count = 0;
     i < entries.length && count <= 5000;
@@ -71,7 +72,8 @@ export function digestFromStatus(
     const name = e.slice(3);
     const full = join(root, name);
     if (e.slice(0, 2).includes('R') || e.slice(0, 2).includes('C')) i++;
-    if (skip && inside(skip, full)) continue;
+    if (skip === root && isManagedArtifact(name.split('/')[0]!)) continue;
+    if (skip && skip !== root && inside(skip, full)) continue;
     try {
       const s = statSync(full, { bigint: true });
       hash.update(`${e.slice(0, 2)}${name}:${s.size}:${s.mtimeNs};`);

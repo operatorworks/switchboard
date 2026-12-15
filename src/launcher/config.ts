@@ -4,6 +4,9 @@ import {
   constants,
   lstatSync,
   readFileSync,
+  openSync,
+  closeSync,
+  fstatSync,
   realpathSync,
   statSync,
 } from 'node:fs';
@@ -424,7 +427,13 @@ async function loadRoutingUnchecked(
     : choices.find((p) => configExists(p));
   const read = (path: string): Table => {
     try {
-      return parseRouting(readFileSync(path, 'utf8'), redact(path, env));
+      const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+      try {
+        if (!fstatSync(fd).isFile()) return fail('invalid routing file');
+        return parseRouting(readFileSync(fd, 'utf8'), redact(path, env));
+      } finally {
+        closeSync(fd);
+      }
     } catch (error) {
       if (error instanceof LauncherConfigError) throw error;
       return fail('cannot read routing file');

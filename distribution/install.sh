@@ -58,7 +58,8 @@ stage=
 link_stage=
 runtime_stage=
 activation_lock=
-cleanup() { [ -z "$activation_lock" ] || rmdir "$activation_lock"; [ -z "$runtime_stage" ] || rm -rf "$runtime_stage"; [ -z "$stage" ] || rm -rf "$stage"; [ -z "$link_stage" ] || rm -rf "$link_stage"; rm -rf "$manifest_tmpdir"; }
+bin_lock=
+cleanup() { [ -z "$bin_lock" ] || rmdir "$bin_lock"; [ -z "$activation_lock" ] || rmdir "$activation_lock"; [ -z "$runtime_stage" ] || rm -rf "$runtime_stage"; [ -z "$stage" ] || rm -rf "$stage"; [ -z "$link_stage" ] || rm -rf "$link_stage"; rm -rf "$manifest_tmpdir"; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 fetch "$manifest_url" "$manifest_tmpdir/manifest" || fail 'manifest download failed'
@@ -88,6 +89,8 @@ digest=$(field 9)
 [ "$version" = latest ] || [ "$tag" = "$version" ] || fail 'pinned version mismatch'
 [ "$asset_url" = "$base/download/$tag/agent-run.mjs" ] || fail 'asset origin mismatch'
 [ "${#digest}" = 64 ] || fail 'invalid digest'
+while [ "$data" != / ] && [ "${data%/}" != "$data" ]; do data=${data%/}; done
+[ ! -L "$data" ] || fail 'foreign release root'
 mkdir -p "$data"
 data=$(cd "$data" && pwd -P)
 chmod 700 "$data"
@@ -102,7 +105,7 @@ if [ -e "$bin" ] || [ -L "$bin" ]; then
  target=$(readlink -f "$bin" 2>/dev/null || true)
  case "$target" in "$data"/*/agent-run)
    prior=${target%/agent-run}
-   [ "${prior%/*}" = "$data" ] && valid_version "${prior##*/}" && [ -f "$prior/.agent-run-owned" ] && [ -f "$target" ] || fail 'foreign release link';;
+   [ "${prior%/*}" = "$data" ] && valid_version "${prior##*/}" && [ -f "$prior/.agent-run-owned" ] && [ ! -L "$prior/.agent-run-owned" ] && [ -f "$target" ] || fail 'foreign release link';;
   *)
    [ -n "$replace_source" ] || fail 'foreign/source link preserved; explicit transition required'
    [ "$target" = "$AGENT_RUN_REPLACED_CHECKOUT/bin/agent-run" ] || fail 'source link authorization mismatch';;
@@ -134,13 +137,25 @@ chmod 755 "$stage/agent-run"
 printf '%s\n' "$digest" > "$stage/.agent-run-owned"
 printf '%s\n' "$node_path" > "$stage/node-path"
 # Serialize publication across pins. A killed installer leaves a visible lock for owner recovery.
-tries=0
-until mkdir "$data/.activation-lock" 2>/dev/null; do
- tries=$((tries + 1))
- [ "$tries" -lt 30 ] || fail 'release activation busy'
- sleep 1
-done
+# Defer handled signals until the acquired directory is recorded for cleanup.
+interrupted=0
+trap 'interrupted=1' HUP INT TERM
+lock() {
+ tries=0
+ until mkdir "$1" 2>/dev/null; do
+  [ "$interrupted" = 0 ] || exit 1
+  tries=$((tries + 1))
+  [ "$tries" -lt 30 ] || fail 'release activation busy'
+  sleep 1
+ done
+}
+lock "$data/.activation-lock"
 activation_lock=$data/.activation-lock
+[ "$interrupted" = 0 ] || exit 1
+lock "$install_dir/.agent-run-bin-lock"
+bin_lock=$install_dir/.agent-run-bin-lock
+trap 'exit 1' HUP INT TERM
+[ "$interrupted" = 0 ] || exit 1
 check_bin
 if [ ! -e "$final" ] && [ ! -L "$final" ] &&
  "$node_path" -e 'require("node:fs").renameSync(process.argv[1], process.argv[2])' "$stage" "$final" 2>/dev/null; then
