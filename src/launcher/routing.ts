@@ -47,7 +47,7 @@ export async function prepare(input: RunTaskInput, options: LauncherOptions = {}
   const out = resolve(input.out || join(stateDir(env),'runs',runId));
   for (const cli of CLIS) resolveExecutable(cli,cfg,env);
   const selection = candidates(cfg,input,0);
-  return { input, env, cfg, task, repo, cwd: repo, timeout, stall, maxWait, prompt, runId, out, bot, state: stateDir(env), usesRotation: !!task.rotate?.length && !input.model && !task.seats, ...selection };
+  return { input, env, cfg, task, repo, cwd: repo, timeout, stall, maxWait, prompt, runId, out, bot, state: stateDir(env), started: new Date().toISOString().replace(/\.\d{3}Z$/,'Z'), usesRotation: !!task.rotate?.length && !input.model && !task.seats, ...selection };
 }
 export type Prepared = Awaited<ReturnType<typeof prepare>>;
 export const publicPath = (value: string, env: Environment): string => redact(value,env);
