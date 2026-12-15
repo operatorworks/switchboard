@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 
 // Deliberately independent of machine.ts: bitsets name two renderer generations;
 // receipts, volatile scope identity and durable evidence have separate lifetimes.
-export const initial = (sideband = false) => ({ sideband, clearAck: false, current: false, phase: 'idle', unknown: false, waiting: false, response: 0, epoch: 0,
+export const initial = (sideband = false) => ({ sideband, clearAck: false, awaitingCreated: false, current: false, phase: 'idle', unknown: false, waiting: false, response: 0, epoch: 0,
   issued: 0, retired: 0, owner: -1, seen: 0, pending: false, targets: 0, acks: 0,
   deadline: false, handle: 'none', permit: false, buffer: false, fenced: false, closed: false });
-export const actions = ['input', 'prepare', 'invoke', 'created', 'render', 'done', 'cancelled', 'clear0', 'clear1', 'plan',
+export const actions = ['input', 'prepare', 'invoke', 'created', 'created-late', 'render', 'done', 'cancelled', 'clear0', 'clear1', 'plan',
   'ack0', 'ack1', 'finish0', 'finish1', 'expire', 'timeout', 'clone', 'context', 'audio', 'buffer-cleared', 'buffer-drained', 'restart', 'replace', 'close'];
 export function step(s, action, mutation = '') {
   if (s.closed) return null;
@@ -16,7 +16,7 @@ export function step(s, action, mutation = '') {
     if ((s.acks & s.targets) !== s.targets && !(mutation === 'first-truncate' && s.acks)) return false;
     if (s.sideband && s.buffer && !s.clearAck) return false;
     n.retired |= s.issued; n.phase = s.waiting ? 'preparing' : 'idle'; n.waiting = false;
-    n.owner = -1; n.targets = 0; n.acks = 0; n.buffer = false; n.unknown = false;
+    n.awaitingCreated = false; n.owner = -1; n.targets = 0; n.acks = 0; n.buffer = false; n.unknown = false;
     n.handle = n.phase === 'preparing' ? 'live' : 'none'; n.permit = n.phase === 'preparing';
     effects.push('finish'); return true;
   };
@@ -28,12 +28,16 @@ export function step(s, action, mutation = '') {
       break;
     case 'prepare': if (s.phase !== 'preparing' || s.deadline || s.handle !== 'live') return null; n.phase = 'creating'; n.handle = 'none'; n.permit = false; break;
     case 'invoke': if (s.phase !== 'creating' || s.permit) return null; n.permit = true; break;
-    case 'created': if (s.phase !== 'creating') return null; n.phase = 'active'; n.current = true; n.deadline = false; n.buffer = s.sideband; n.fenced = false; break;
+    case 'created': if (s.phase !== 'creating') return null; n.phase = 'active'; n.awaitingCreated = false; n.current = true; n.deadline = false; n.buffer = s.sideband; n.fenced = false; break;
+    case 'created-late':
+      if (s.phase !== 'interrupting' || !s.awaitingCreated) return null;
+      n.awaitingCreated = false; n.current = true; n.buffer = s.sideband; effects.push('cancel'); if (s.sideband) effects.push('buffer-clear'); break;
     case 'render': if (s.phase !== 'active' || s.issued & (1 << s.response)) return null; n.issued |= 1 << s.response; break;
     case 'done': if (s.phase !== 'active') return null; n.phase = 'idle'; n.response = 1 - s.response; n.current = false; n.deadline = false; n.permit = false; break;
-    case 'cancelled': if (s.phase !== 'interrupting' || !s.current) return null; n.current = false; break;
+    case 'cancelled': if (s.phase !== 'interrupting' || !s.current || s.awaitingCreated) return null; n.current = false; n.awaitingCreated = false; break;
     case 'clear0': case 'clear1': {
       const id = Number(action.at(-1)); if (s.seen & (1 << id)) return null;
+      if (s.phase === 'creating' && s.permit) { n.current = true; n.awaitingCreated = true; }
       n.phase = 'interrupting'; n.pending = true; n.owner = id; n.seen |= 1 << id;
       n.fenced = mutation !== 'clear-fence'; n.clearAck = s.phase === 'interrupting' && s.clearAck; n.handle = 'none'; n.permit = false; break;
     }
@@ -54,7 +58,7 @@ export function step(s, action, mutation = '') {
     case 'audio': if ((!s.fenced && s.phase === 'active') || (mutation === 'clear-fence' && s.phase === 'interrupting' && !s.fenced)) effects.push('audio'); else return null; break;
     case 'restart': if (s.unknown && s.handle === 'none' && !s.permit) return null; n.unknown = s.phase !== 'idle'; n.handle = 'none'; n.permit = false; break;
     case 'replace': if (s.epoch) return null; return { state: { ...initial(s.sideband), epoch: 1, retired: s.retired | s.issued }, effects: ['replace'] };
-    case 'close': return { state: { ...s, closed: true, handle: 'none', permit: false, buffer: false, waiting: false }, effects: ['close'] };
+    case 'close': return { state: { ...s, closed: true, awaitingCreated: false, handle: 'none', permit: false, buffer: false, waiting: false }, effects: ['close'] };
     default: throw new Error('unknown model action');
   }
   if (JSON.stringify(n) === JSON.stringify(s) && effects.length === 0) return null;
@@ -71,6 +75,7 @@ export function invariant(before, action, result) {
     assert.equal(before.acks & before.targets, before.targets, 'all truncations');
     assert.equal(s.retired & before.issued, before.issued, 'captured retirement');
   }
+  if (result.effects.includes('buffer-clear')) assert(s.sideband && s.phase === 'interrupting' && s.buffer, 'late buffer owner');
   if (s.closed) assert(!s.permit && s.handle === 'none' && !s.buffer && !s.waiting);
 }
 export const key = s => JSON.stringify(s);

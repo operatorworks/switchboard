@@ -5,7 +5,7 @@ import type { VoiceJson, VoiceReadState } from '../contracts.js';
 import type { VoiceCallFields } from '../records.js';
 import type { RealtimeSnapshot, RealtimeEvent, ResponseRef } from './state.js';
 export interface AdapterRequest {
-  readonly kind: 'fault' | 'initialize' | 'attach' | 'capture' | 'policy' | 'promote' | 'prepared' | 'invoked' | 'write-failed' | 'cancel' | 'clear' | 'truncate' | 'finish' | 'function-output' | 'no-execution' | 'reconcile-output' | 'reconcile' | 'complete' | 'tick' | 'provider';
+  readonly kind: 'fault' | 'initialize' | 'attach' | 'capture' | 'policy' | 'promote' | 'prepared' | 'invoked' | 'write-failed' | 'write-completed' | 'cancel' | 'overflow' | 'clear' | 'truncate' | 'finish' | 'function-output' | 'no-execution' | 'reconcile-output' | 'reconcile' | 'complete' | 'tick' | 'provider';
   readonly input: VoiceJson;
 }
 export type AdapterWork =
@@ -29,11 +29,12 @@ export interface EngineState {
   readonly publisher: string | null; readonly media: readonly { readonly id: string; readonly generation: number; readonly responseId: string; readonly bytes: number; readonly requestId: string; readonly frame: VoiceJson; readonly published: boolean }[];
   readonly finishes: readonly { readonly id: string; readonly requestId: string }[];
   readonly preparing: readonly { readonly requestId: string; readonly ref: string; readonly generation: number; readonly launched: boolean }[];
-  readonly policies: readonly { readonly requestId: string; readonly item: string }[];
+  readonly policies: readonly { readonly requestId: string; readonly item: string; readonly launched?: boolean; readonly decision?: 'accepted' | 'overflow' | 'duplicate' }[];
   readonly toolLaunches: readonly { readonly requestId: string; readonly callId: string; readonly generation: number; readonly launched: boolean }[];
 }
 export type EngineInput =
   | { readonly kind: 'ProviderExpired'; readonly token: string }
+  | { readonly kind: 'WriterParkRequested'; readonly id: string }
   | { readonly kind: 'WriterEntryDeferred'; readonly id: string }
   | { readonly kind: 'PublicationDeferred'; readonly id: string; readonly requestId: string }
   | { readonly kind: 'PolicyFinished'; readonly requestId: string; readonly item: string; readonly decision: 'accepted' | 'overflow' | 'duplicate' }
@@ -61,11 +62,11 @@ export type EngineEffect =
   | { readonly kind: 'CancelTool'; readonly requestId: string; readonly callId: string }
   | { readonly kind: 'CancelPolicy'; readonly requestId: string; readonly item: string }
   | { readonly kind: 'CancelPreparation'; readonly requestId: string }
-  | { readonly kind: 'WriterTimer'; readonly id: string; readonly stage: 'entry' | 'completion' }
+  | { readonly kind: 'WriterTimer'; readonly delay?: number; readonly id: string; readonly stage: 'entry' | 'completion' }
   | { readonly kind: 'RunWork'; readonly requestId: string; readonly work: AdapterWork; readonly generation: number }
   | { readonly kind: 'EnterWriter'; readonly id: string; readonly frame: VoiceJson }
   | { readonly kind: 'PublishMedia'; readonly id: string; readonly requestId: string; readonly frame: VoiceJson }
-  | { readonly kind: 'RequestTimer'; readonly requestId: string; readonly token: string }
+  | { readonly kind: 'RequestTimer'; readonly delay?: number; readonly requestId: string; readonly token: string }
   | { readonly kind: 'CancelRequestTimer'; readonly requestId: string }
   | { readonly kind: 'Cleanup' }
   | { readonly kind: 'Decision'; readonly allowed: boolean };

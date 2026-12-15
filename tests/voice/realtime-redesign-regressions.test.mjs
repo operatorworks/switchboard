@@ -118,7 +118,7 @@ test('public interruption retires drained and playing turns once and admits the 
 
 test('traceability inventory has every round-4, triage, refinement and original-root source exactly once', async () => {
   const { regressionMap } = await import('./fixtures/realtime-regression-map.mjs');
-  assert.equal(regressionMap.length, 181); assert.equal(new Set(regressionMap.map(row => row.source)).size, 181);
+  assert.equal(regressionMap.length, 213); assert.equal(new Set(regressionMap.map(row => row.source)).size, 213);
   for (const [prefix, count] of [['round4-', 13], ['TRIAGE.md#', 22], ['TRIAGE2.md#', 8], ['TRIAGE3.md#', 9], ['prior-roots.json#', 109], ['refinement#', 13]]) {
     assert.equal(regressionMap.filter(row => row.source.startsWith(prefix)).length, count, prefix);
   }
@@ -127,7 +127,7 @@ test('traceability inventory has every round-4, triage, refinement and original-
   for (const [file, count] of [['round4-opus.json', 1], ['round4-sol.json', 7], ['round4-agy.json', 5]]) for (let i = 0; i < count; i++) expected.push(`${file}#${i}`);
   for (const [file, count] of [['TRIAGE.md', 22], ['TRIAGE2.md', 8], ['TRIAGE3.md', 9]]) for (let i = 1; i <= count; i++) expected.push(`${file}#${i}`);
   assert.deepEqual(regressionMap.filter(row => !row.source.startsWith('redesign-c1#')).map(row => row.source).sort(), expected.sort());
-  const c1 = ["agy-12", "agy-4", "agy1-11", "agy1-2", "agy1-6", "sol-2", "sol-3"];
+  const c1 = ["agy-0", "agy-1", "agy-10", "agy-11", "agy-12", "agy-13", "agy-2", "agy-3", "agy-4", "agy-5", "agy-6", "agy-7", "agy-8", "agy-9", "agy1-0", "agy1-1", "agy1-10", "agy1-11", "agy1-12", "agy1-13", "agy1-2", "agy1-3", "agy1-4", "agy1-5", "agy1-6", "agy1-7", "agy1-8", "agy1-9", "opus-0", "sol-0", "sol-1", "sol-2", "sol-3", "sol-4", "sol-5", "sol-6", "sol-7", "sol-8", "sol-9"];
   assert.deepEqual(regressionMap.filter(row => row.source.startsWith('redesign-c1#')).map(row => row.source.slice(12)).sort(), c1);
   for (const row of regressionMap) { assert(row.cases.length > 0); assert(!row.cases.some(c => /^(?:GAP|SKIP)$/.test(c.test))); }
   // Checkout-only inventory compares the independently maintained source plan;

@@ -16,7 +16,7 @@ function live(state: RealtimeState, entry: CapabilityRegistration, event: Realti
 /** Contract transitions; lifecycle transitions are added by the reducer/queue work package. */
 export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): RealtimeReduction {
   if (event.epoch !== previous.epoch || event.fence !== previous.fence) return { state: previous, effects: [] };
-  let state: RealtimeState = { ...previous, preparedProofs: previous.preparedProofs.filter(proof => !elapsedReached(event.time.elapsed, proof.expiresAt)), providerTime: estimateProviderTime(previous.providerTime, { utc: event.time.provider, elapsed: event.time.elapsed }) };
+  let state: RealtimeState = { ...previous, providerTime: estimateProviderTime(previous.providerTime, { utc: event.time.provider, elapsed: event.time.elapsed }) };
   const expired = state.capabilities.filter(entry => elapsedReached(event.time.elapsed, entry.expiresAt));
   if (expired.length) state = { ...state, safetyGeneration: state.safetyGeneration + 1, capabilities: state.capabilities.filter(entry => !expired.includes(entry)) };
   event = { ...event, time: { ...event.time, provider: state.providerTime!.utc } };
@@ -54,13 +54,13 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
       const fault = event.kind === 'JournalFailed' && event.reason !== 'admission-refused' && !retry;
       state = { ...state, pending: null, ...(event.kind === 'JournalFailed' && fault ? { capabilities: [], preparedProofs: [],
         reconciliation: { kind: 'required' as const, reason: `journal-${event.reason}`, responseRef: null, priorPhase: state.phase.kind } } : {}) };
-      if (retry) state = { ...state, backlog: [...state.backlog, retry] };
+      if (retry) state = { ...state, backlog: [retry, ...state.backlog] };
       const context = event.kind === 'JournalCommitted' && event.value === true && pendingEvent?.kind === 'ContextRequested' ? pendingEvent : null;
       const effects: RealtimeEffect[] = retry || context ? [] : [event.kind === 'JournalCommitted'
         ? { kind: 'Resolve', requestId: event.requestId, value: event.value }
         : { kind: 'Reject', requestId: event.requestId, reason: event.reason, error: event.error }];
       if (context) {
-        const reduced = reduceRealtime(state, { ...context, kind: 'ContextWriteRequested', scope: context.object });
+        const reduced = reduceRealtime(state, { ...context, kind: 'ContextWriteRequested', scope: context.object, time: event.time });
         state = reduced.state; effects.push(...reduced.effects);
       }
       if (event.kind === 'JournalFailed' && fault) effects.push({ kind: 'AuthorityFault', reason: event.reason === 'lease-lost' ? 'lease-lost' : 'storage' });
@@ -75,7 +75,7 @@ export function reduceRealtime(previous: RealtimeState, event: RealtimeEvent): R
     case 'PreparationCompleted': {
       const entry = state.capabilities.find(entry => entry.object === event.object);
       if (!entry || entry.kind !== 'preparation' || state.closed || event.time.elapsed >= entry.expiresAt || state.phase.kind !== 'preparing' || state.phase.attempt.attemptId !== entry.binding.id) return { state, effects: [{ kind: 'Reject', requestId: 'preparation', reason: 'Preparation proof expired.' }] };
-      state = { ...state, preparedProofs: [...state.preparedProofs.filter(proof => proof.responseRef !== entry.responseRef).slice(-31), { responseRef: entry.responseRef, expiresAt: entry.expiresAt }] };
+      state = { ...state, preparedProofs: [...state.preparedProofs.filter(proof => proof.responseRef !== entry.responseRef).slice(-31), { responseRef: entry.responseRef }] };
       return result();
     }
     case 'PreparationProofRequested':

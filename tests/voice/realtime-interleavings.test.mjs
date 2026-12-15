@@ -145,3 +145,22 @@ test('scheduler minimizes a failing choice trace by deterministic replay', async
   const disabled = await minimizeChoices(trace, async removed => !removed.has('provider:2'));
   assert.deepEqual([...disabled], ['provider:1', 'stale:3']);
 });
+
+// Keep the causal receipt at the head while varying safety ingress and the
+// terminal's queue position. Every seed must finish under the newest owner.
+test('seeded receipt retries preserve FIFO across superseding clears and terminal ingress', async () => {
+  for (let seed = 1; seed <= 16; seed++) {
+    const s = new RealtimeScheduler(seed); const f = makeRealtimeFixture({ clock: s.clock }); await f.commit('input');
+    const entered = deferred(); const held = deferred(); const original = f.store.journal.transactGuarded; let once = true;
+    f.store.journal.transactGuarded = async (...args) => { if (once) { once = false; entered.release(); await held.promise; } return original(...args); };
+    const created = f.created('input'); await entered.promise; const pending = [created];
+    const clearIds = seed % 2 ? ['first', 'second'] : ['second', 'first'];
+    pending.push(f.r.connection.clear(clearIds[0]));
+    s.add('terminal', () => { pending.push(f.done('r', 'cancelled')); });
+    s.add('supersede', () => { pending.push(f.r.connection.clear(clearIds[1])); });
+    await s.releaseAll(); held.release(); await Promise.all(pending);
+    await f.r.connection.finishInterrupt(clearIds[1]);
+    const state = await f.store.journal.read(); assert.equal(state.providerState.interruptPlan, null, `seed=${seed}`);
+    assert.equal(state.operations['response:1:input'].result.status, 'cancelled'); await f.r.connection.close();
+  }
+});

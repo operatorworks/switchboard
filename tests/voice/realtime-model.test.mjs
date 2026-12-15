@@ -27,7 +27,7 @@ function explore(mutation = '') {
 // means enabled journal/receipt/finish actions eventually run; failures/restarts
 // and elapsed expiry are environment alternatives, not promised successes.
 function fairComponents(states, edges) {
-  const success = new Set(['plan', 'ack0', 'ack1', 'buffer-cleared', 'cancelled', 'finish0', 'finish1']);
+  const success = new Set(['created-late', 'plan', 'ack0', 'ack1', 'buffer-cleared', 'cancelled', 'finish0', 'finish1']);
   const out = states.map(() => []); const back = states.map(() => []);
   for (const [a, b, action] of edges) if (success.has(action)) { out[a].push(b); back[b].push(a); }
   const visited = new Set(); const order = [];
@@ -140,4 +140,15 @@ test('source reducer seam preserves inputs and terminal close clears permits wai
   const timers = new Set(); const f = makeRealtimeFixture({ schedule: (_ms, cb) => { timers.add(cb); return () => timers.delete(cb); } });
   await f.commit('input'); await f.r.connection.close(); assert.equal(timers.size, 0);
   assert.throws(() => f.r.drained(2), /Invalid drain/); await assert.rejects(f.commit('late'));
+});
+
+test('late sideband response creation follows the model through exact clear evidence', async () => {
+  const f = makeRealtimeFixture({ mode: 'sideband' }); let model = initial(true);
+  const take = action => { const result = step(model, action); assert(result, action); invariant(model, action, result); model = result.state; return result.effects; };
+  take('input'); take('prepare'); take('invoke'); await f.commit('input');
+  take('clear0'); await f.r.connection.clear('stop'); take('plan');
+  assert.deepEqual(take('created-late'), ['cancel', 'buffer-clear']); await f.created('input');
+  take('cancelled'); await f.done('r', 'cancelled'); assert.equal(step(model, 'finish0'), null);
+  take('buffer-cleared'); await f.r.receive({ type: 'output_audio_buffer.cleared', response_id: 'r' });
+  take('finish0'); await f.r.connection.finishInterrupt('stop'); assert.equal((await f.store.journal.read()).providerState.phase, model.phase); await f.r.connection.close();
 });

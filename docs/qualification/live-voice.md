@@ -249,3 +249,25 @@ runs. Earlier live observations above do not qualify the redesigned adapter.
 Sideband delivery, physical rendering and acoustic timing remain outside these
 relay workloads. No raw audio, transcripts, frames or credential values are
 retained as qualification evidence.
+
+
+## Redesign correctness review C1
+
+Offline regressions now cover FIFO retry across clear and terminal ingress,
+monotonic physical invocation evidence, stale-generation plan confirmation,
+refused clear rollback, and exact late sideband buffer ownership. Superseding
+session controls reuse frozen truncate receipts. Providers without the Realtime
+finish protocol retain session-fenced, bounded clear/truncate invocation.
+
+Request expiry while waiting for journal progress is epoch-fatal and emits
+`realtime-request-timeout-replace-epoch`. An expired queued or pending command
+cannot become a later provider effect. Overflow persists unknown response state;
+a matching terminal resolves it. Completion narration requires successful result
+context transmission and a boundary without an active interrupt. Preparation
+context writes retain the original scope deadline while parked; completed
+preparation proofs last until invocation within their process and epoch.
+
+The traceability map includes all 39 C1 finding IDs, merged into 19 roots. Seeded
+receipt/clear/terminal schedules and the independent statechart include late
+response creation during an interruption. These are offline ordering proofs;
+they do not add live provider or acoustic qualification.

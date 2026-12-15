@@ -2187,6 +2187,246 @@ export const regressionMap = [
     ]
   },
   {
+    "source": "redesign-c1#sol-0",
+    "id": "C1-FIFO",
+    "observation": "FIFO preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "stale receipt retry preserves created before terminal and latest clear ownership"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "clear as first call initializes before taking the durable barrier"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-0",
+    "id": "C1-FIFO",
+    "observation": "FIFO preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "stale receipt retry preserves created before terminal and latest clear ownership"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "clear as first call initializes before taking the durable barrier"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-0",
+    "id": "C1-FIFO",
+    "observation": "FIFO preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "stale receipt retry preserves created before terminal and latest clear ownership"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "clear as first call initializes before taking the durable barrier"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-2",
+    "id": "C1-invocation",
+    "observation": "invocation preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "a committed passive snapshot cannot erase physical create invocation evidence"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "invocation evidence survives an unrelated commit before the invoked receipt"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-1",
+    "id": "C1-invocation",
+    "observation": "invocation preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "a committed passive snapshot cannot erase physical create invocation evidence"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "invocation evidence survives an unrelated commit before the invoked receipt"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-3",
+    "id": "C1-clear-merge",
+    "observation": "clear merge preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "clear confirmation and release survive a safety generation advance"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "admission refusal removes the speculative local clear barrier"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-3",
+    "id": "C1-clear-merge",
+    "observation": "clear merge preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "clear confirmation and release survive a safety generation advance"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "admission refusal removes the speculative local clear barrier"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#sol-4",
+    "id": "C1-request-expiry",
+    "observation": "request expiry preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "expired queued and pending commands never acquire a later writer permit"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-1",
+    "id": "C1-request-expiry",
+    "observation": "request expiry preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "expired queued and pending commands never acquire a later writer permit"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-4",
+    "id": "C1-request-expiry",
+    "observation": "request expiry preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "expired queued and pending commands never acquire a later writer permit"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#opus-0",
+    "id": "C1-reconciliation",
+    "observation": "reconciliation preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "overflow terminal clears reconciliation and preserves the next input"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "matching terminal resolves provider expiry without unrelated active frames reopening admission"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "active reconciliation during clear cancels and clears the discovered response"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "expired queued and pending commands never acquire a later writer permit"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#sol-8",
+    "id": "C1-reconciliation",
+    "observation": "reconciliation preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "overflow terminal clears reconciliation and preserves the next input"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "matching terminal resolves provider expiry without unrelated active frames reopening admission"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "active reconciliation during clear cancels and clears the discovered response"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "expired queued and pending commands never acquire a later writer permit"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-9",
+    "id": "C1-reconciliation",
+    "observation": "reconciliation preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "overflow terminal clears reconciliation and preserves the next input"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "matching terminal resolves provider expiry without unrelated active frames reopening admission"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "active reconciliation during clear cancels and clears the discovered response"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "expired queued and pending commands never acquire a later writer permit"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#sol-1",
+    "id": "C1-sideband",
+    "observation": "sideband preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "late sideband response owner requires its exact buffer clear receipt"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-6",
+    "id": "C1-sideband",
+    "observation": "sideband preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "late sideband response owner requires its exact buffer clear receipt"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-5",
+    "id": "C1-sideband",
+    "observation": "sideband preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "late sideband response owner requires its exact buffer clear receipt"
+      }
+    ]
+  },
+  {
     "source": "redesign-c1#sol-2",
     "id": "C1-session-fence",
     "observation": "session fence preserves causal evidence and admission boundaries.",
@@ -2242,6 +2482,180 @@ export const regressionMap = [
     ]
   },
   {
+    "source": "redesign-c1#sol-5",
+    "id": "C1-cancel-preparation",
+    "observation": "cancel preparation preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "plain cancel cannot be undone by a late preparation callback"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-5",
+    "id": "C1-prepared-proof",
+    "observation": "prepared proof preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "completed preparation proof survives its callback deadline while interrupted"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-7",
+    "id": "C1-prepared-proof",
+    "observation": "prepared proof preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "completed preparation proof survives its callback deadline while interrupted"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-8",
+    "id": "C1-context-parking",
+    "observation": "context parking preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "preparation context parks at clear and retains the original deadline expire=false"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "preparation context parks at clear and retains the original deadline expire=true"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-13",
+    "id": "C1-context-parking",
+    "observation": "context parking preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "preparation context parks at clear and retains the original deadline expire=false"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "preparation context parks at clear and retains the original deadline expire=true"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-8",
+    "id": "C1-context-parking",
+    "observation": "context parking preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "preparation context parks at clear and retains the original deadline expire=false"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "preparation context parks at clear and retains the original deadline expire=true"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-10",
+    "id": "C1-preparation-refusal",
+    "observation": "preparation refusal preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "overflow terminal clears reconciliation and preserves the next input"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "refused preparation cannot become a successful scope-free callback"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-10",
+    "id": "C1-preparation-refusal",
+    "observation": "preparation refusal preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "overflow terminal clears reconciliation and preserves the next input"
+      },
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "refused preparation cannot become a successful scope-free callback"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-12",
+    "id": "C1-grant-settlement",
+    "observation": "grant settlement preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "preparation expiry reports an already committed grant truthfully"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#sol-7",
+    "id": "C1-input-order",
+    "observation": "input order preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "policy callbacks admit turns in provider commit order"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#sol-6",
+    "id": "C1-completion-context",
+    "observation": "completion context preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "completion narration waits for successful context and refuses an interrupt boundary"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-7",
+    "id": "C1-completion-context",
+    "observation": "completion context preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "completion narration waits for successful context and refuses an interrupt boundary"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-9",
+    "id": "C1-completion-context",
+    "observation": "completion context preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "completion narration waits for successful context and refuses an interrupt boundary"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy1-13",
+    "id": "C1-reconcile-interrupt",
+    "observation": "reconcile interrupt preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "active reconciliation during clear cancels and clears the discovered response"
+      }
+    ]
+  },
+  {
     "source": "redesign-c1#agy-12",
     "id": "C1-nullable-error",
     "observation": "nullable error preserves causal evidence and admission boundaries.",
@@ -2260,6 +2674,28 @@ export const regressionMap = [
       {
         "file": "tests/voice/realtime-c1-protocol.test.mjs",
         "test": "nullable provider error fields produce a provider gap"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#agy-11",
+    "id": "C1-context-time",
+    "observation": "context time preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "context continuation uses commit time rather than rewinding the provider clock"
+      }
+    ]
+  },
+  {
+    "source": "redesign-c1#sol-9",
+    "id": "C1-drain-credit",
+    "observation": "drain credit preserves causal evidence and admission boundaries.",
+    "cases": [
+      {
+        "file": "tests/voice/realtime-c1-regressions.test.mjs",
+        "test": "drain cannot spend reserved unpublished audio"
       }
     ]
   }

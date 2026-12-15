@@ -82,7 +82,7 @@ export interface RealtimeState {
   readonly epoch: number; readonly fence: number; readonly incarnation: string;
   readonly providerTime: ProviderTimeSample | null; readonly closed: boolean;
   readonly capabilities: readonly CapabilityRegistration[];
-  readonly preparedProofs: readonly { readonly responseRef: string; readonly expiresAt: ElapsedTimestamp }[];
+  readonly preparedProofs: readonly { readonly responseRef: string }[];
   readonly pending: { readonly effectId: EffectId; readonly safetyGeneration: number; readonly event?: RealtimeEvent } | null;
   readonly backlog: readonly RealtimeEvent[]; readonly retainedBytes: number; readonly retainedCount: number; readonly audioBytes: number;
 }

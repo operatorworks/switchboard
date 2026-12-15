@@ -73,7 +73,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
   const authority = createRealtimeAuthority({ ...options, incarnation, sessionId: () => state.engine.sessionId,
     port: { dispatch: decide, submit } });
   function cancel(id: string) { timers.get(id)?.(); timers.delete(id); }
-  function timer(id: string, callback: () => void) { cancel(id); timers.set(id, schedule(2000, callback)); }
+  function timer(id: string, callback: () => void, delay = 2000) { cancel(id); timers.set(id, schedule(delay, callback)); }
   function settled(requestId: string, error?: unknown) { dispatch({ kind: 'AdapterSettled', requestId, ...(error ? { error: error instanceof Error ? error.message : 'Effect failed.' } : {}) }); }
   function request(action: AdapterRequest): Promise<VoiceJson> {
     if (!initialized) { initialized = true; void submit({ kind: 'AdapterRequested', requestId: 'initialize', action: { kind: 'initialize', input: {} } }).catch(() => {}); }
@@ -108,6 +108,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
     void options.journal.withFence(options.fence, current => {
       if (!current) throw new Error('Realtime requires current-state fenced writer context.');
       if (!decide({ kind: 'WriterEntryRequested', id, current, bufferedAmount: options.transport.bufferedAmount })) {
+        if (decide({ kind: 'WriterParkRequested', id })) return;
         cancel(`writer:${id}`); writerPayloads.delete(id); dispatch({ kind: 'WriterSettled', id, outcome: 'refused' }); dispatch({ kind: 'WriterAdvanced', id }); return;
       }
       const serialized = writerPayloads.get(id);
@@ -143,7 +144,7 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
       case 'Preparation': {
         const ref = `response:${options.epoch}:${work.response.ref}`;
         const done = (scope: object | null, success: boolean) => dispatch({ kind: 'PreparationFinished', requestId, scope, success });
-        if (!decide({ kind: 'WorkAdmissionRequested', requestId, generation, work })) { done(null, true); return; }
+        if (!decide({ kind: 'WorkAdmissionRequested', requestId, generation, work })) { done(null, false); return; }
         if (work.response.origin !== 'input' || !options.prepareResponse || authority.isPrepared(ref)) { done(null, true); return; }
         const scope = authority.prepare(ref);
         timer(`prepare:${requestId}`, () => done(scope, false));
@@ -170,8 +171,8 @@ export function createRealtimeRuntime(options: RealtimeOptions) {
       case 'CancelTool': cancel(`tool:${effect.requestId}:${effect.callId}`); break;
       case 'CancelPolicy': cancel(`policy:${effect.requestId}:${effect.item}`); break;
       case 'CancelPreparation': cancel(`prepare:${effect.requestId}`); break;
-      case 'WriterTimer': timer(`writer:${effect.id}`, () => { writerPayloads.delete(effect.id); dispatch({ kind: 'WriterExpired', id: effect.id, stage: effect.stage }); }); break;
-      case 'RequestTimer': timer(effect.requestId, () => dispatch({ kind: 'RequestExpired', requestId: effect.requestId, token: effect.token })); break;
+      case 'WriterTimer': timer(`writer:${effect.id}`, () => { writerPayloads.delete(effect.id); dispatch({ kind: 'WriterExpired', id: effect.id, stage: effect.stage }); }, effect.delay); break;
+      case 'RequestTimer': timer(effect.requestId, () => dispatch({ kind: 'RequestExpired', requestId: effect.requestId, token: effect.token }), effect.delay); break;
       case 'CancelRequestTimer': cancel(effect.requestId); break;
       case 'StopRenderer': options.stopRenderer(); break;
       case 'Gap': options.onGap(effect.reason); break;
