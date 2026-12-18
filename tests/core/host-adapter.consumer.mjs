@@ -11,7 +11,7 @@ const variants = {
 };
 
 test('host conformance names its contracts', () => {
-  assert.deepEqual(Object.keys(hostAdapterContracts), ['segments', 'interaction', 'history', 'interrupt', 'host-launcher']);
+  assert.deepEqual(Object.keys(hostAdapterContracts), ['segments', 'interaction', 'history', 'interrupt', 'host-launcher', 'observations', 'observation-validation']);
   assert.equal(Object.isFrozen(hostAdapterContracts), true);
 });
 

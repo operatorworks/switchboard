@@ -1,5 +1,5 @@
 import {
-  hostImagesRequested, createDispatchOperation, createEventStream, parseCheckpointReference, parseInteractionContinuation, parseSessionReference,
+  emitObservation, emitRunStarted, isOptionalObservationListener, segmentTerminal, hostImagesRequested, createDispatchOperation, createEventStream, parseCheckpointReference, parseInteractionContinuation, parseSessionReference,
 } from '../index.js';
 import type {
   CheckpointReference, DispatchEvidence, DispatchTarget, HostAdapter, HostAdapterCapabilities, HostAdapterError, HostAdapterEvent,
@@ -156,11 +156,23 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
     }
     async function dispatch(request: HostSegmentRequest, native: (accepted: DispatchEvidence) => HostSegmentResult) {
       const target: DispatchTarget = current === undefined ? { kind: 'new-session', binding } : { kind: 'session', reference: current.reference };
+      let onObservation;
+      let started = false;
       let operation;
       try {
+        onObservation = request.onObservation;
+        if (!isOptionalObservationListener(onObservation)) return failed(invalid('onObservation must be a function.'));
+        const listener = onObservation;
         operation = createDispatchOperation<HostSegmentResult>({
           mode: 'fresh', signal: request.signal, recordIntent: request.recordIntent,
           identity: { hostOperationId: request.hostOperationId, target },
+          events: { publish({ phase }) {
+            if (phase === 'dispatching') {
+              started = true;
+              emitRunStarted(listener);
+            }
+            return { kind: 'published', enqueued: 0, disconnected: 0 };
+          } },
           dispatchNative: (canonical) => {
             const accepted: DispatchEvidence = { identity: canonical, source: 'native-acknowledgement',
               nativeOperation: { namespace, id: `turn-${++operations}` }, observation: evidence };
@@ -171,8 +183,13 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
         return failed(invalid('The segment request is malformed.'));
       }
       const { observation } = await operation.run();
-      if (observation.kind === 'conclusive') return observation.result;
-      return failed({ code: 'native-failure', message: 'The segment did not complete.' }, observation);
+      const result = observation.kind === 'conclusive' ? observation.result
+        : failed({ code: 'native-failure', message: 'The segment did not complete.' }, observation);
+      if (started && onObservation) {
+        const cancelled = observation.kind === 'not-dispatched' && observation.reason === 'aborted';
+        emitObservation(onObservation, segmentTerminal(result, cancelled ? 'cancelled' : 'failed'));
+      }
+      return result;
     }
     async function answer(input: HostContinueInput): Promise<HostSegmentResult> {
       if (closing !== undefined) return failed(closedError);

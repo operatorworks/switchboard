@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import { parseCheckpointReference } from '../index.js';
 import type {
   DispatchIdentity, HostAdapter, HostAdapterEvent, HostAdapterRegistration, HostLaunch, HostOpenOptions,
-  HostSegmentResult, HostToolCall, HostToolDeclaration, InteractionContinuation, Outcome,
+  HostSegmentResult, HostToolCall, HostToolDeclaration, InteractionContinuation, Outcome, RunObservation,
 } from '../index.js';
 
 export interface HostConformanceSubject {
@@ -24,7 +24,7 @@ export interface HostConformanceSubject {
 export type HostConformanceFactory = () => HostConformanceSubject | PromiseLike<HostConformanceSubject>;
 export type HostConformanceContract = (factory: HostConformanceFactory, signal: AbortSignal) => Promise<void>;
 export type HostConformanceContracts = Readonly<Record<
-  'segments' | 'interaction' | 'history' | 'interrupt' | 'host-launcher', HostConformanceContract
+  'segments' | 'interaction' | 'history' | 'interrupt' | 'host-launcher' | 'observations' | 'observation-validation', HostConformanceContract
 >>;
 
 interface Harness {
@@ -191,6 +191,80 @@ async function segments(factory: HostConformanceFactory, signal: AbortSignal) {
     const closed = kind(await harness.segment(adapter, harness.subject.prompts.text), 'failed');
     assert.equal(closed.error.code, 'closed');
     assert.deepEqual(closed.write, { kind: 'not-attempted' });
+  });
+}
+
+function assertObservationSequence(events: readonly RunObservation[], terminal: Extract<RunObservation, { kind: 'terminal' }>) {
+  assert.equal(events[0]?.kind, 'run-started', 'run-started is the first observation');
+  assert.equal(events.filter(event => event.kind === 'run-started').length, 1, 'each segment starts once');
+  assert.equal(events.filter(event => event.kind === 'terminal').length, 1, 'each segment has one terminal observation');
+  assert.deepEqual(events.at(-1), terminal, 'the last observation reports the segment result');
+}
+
+async function observations(factory: HostConformanceFactory, signal: AbortSignal) {
+  await withSubject(factory, signal, async ({ open, subject }) => {
+    const adapter = await open();
+    function throwingListener(events: RunObservation[]) {
+      return (event: RunObservation) => {
+        events.push(event);
+        throw new Error('Listener failure must not change dispatch.');
+      };
+    }
+    const text: RunObservation[] = [];
+    kind(await adapter.run({ hostOperationId: 'observe-text', signal, prompt: subject.prompts.text,
+      recordIntent() {}, onObservation: event => { text.push(event); } }), 'complete');
+    assertObservationSequence(text, { kind: 'terminal', outcome: 'success' });
+
+    const run: RunObservation[] = [];
+    const pending = kind(await adapter.run({ hostOperationId: 'observe-run', signal, prompt: subject.prompts.toolCall,
+      recordIntent() {}, onObservation: throwingListener(run) }), 'pending');
+    const terminal = { kind: 'terminal', outcome: 'success', pendingTools: pending.calls.map(call => call.pending.target.nativeToolCallId) } as const;
+    assertObservationSequence(run, terminal);
+    const count = run.length;
+    const next: RunObservation[] = [];
+    kind(await adapter.continue({ hostOperationId: 'observe-answer', signal, answers: pending.calls.map(answer),
+      recordIntent() {}, onObservation: throwingListener(next) }), 'complete');
+    assertObservationSequence(next, { kind: 'terminal', outcome: 'success' });
+    assert.equal(run.length, count, 'the continuation uses only its own listener');
+
+    if (adapter.capabilities.maxPendingPerMessage < 2) {
+      const overflow: RunObservation[] = [];
+      const result = kind(await adapter.run({ hostOperationId: 'observe-overflow', signal, prompt: subject.prompts.twoToolCalls,
+        recordIntent() {}, onObservation: event => { overflow.push(event); } }), 'failed');
+      assert.equal(result.error.code, 'pending-limit');
+      assertObservationSequence(overflow, { kind: 'terminal', outcome: 'failed' });
+    }
+  });
+}
+
+async function observationValidation(factory: HostConformanceFactory, signal: AbortSignal) {
+  await withSubject(factory, signal, async (harness) => {
+    const { subject } = harness;
+    const adapter = await harness.open();
+    const before = subject.nativeRequests?.();
+    let intents = 0;
+    const invalid = { signal, recordIntent() { intents++; }, onObservation: null };
+    const refused = kind(await Reflect.apply(adapter.run, adapter, [{ ...invalid, hostOperationId: 'bad-run', prompt: subject.prompts.text }]), 'failed');
+    assert.equal(refused.error.code, 'invalid-input');
+    assert.equal(refused.write.kind, 'not-attempted');
+    assert.equal(intents, 0);
+    assert.equal(subject.nativeRequests?.(), before);
+
+    const events: RunObservation[] = [];
+    const denied = kind(await adapter.run({ signal, hostOperationId: 'denied-intent', prompt: subject.prompts.text,
+      recordIntent() { throw new Error('Intent refused.'); }, onObservation: event => { events.push(event); } }), 'failed');
+    assert.deepEqual(denied.write, { kind: 'not-dispatched', reason: 'intent-failed' });
+    assert.deepEqual(events, [], 'a refused intent opens no observation stream');
+
+    const pending = kind(await harness.segment(adapter, subject.prompts.toolCall), 'pending');
+    const answers = pending.calls.map(answer);
+    const held = subject.nativeRequests?.();
+    const rejected = kind(await Reflect.apply(adapter.continue, adapter, [{ ...invalid, hostOperationId: 'bad-answer', answers }]), 'failed');
+    assert.equal(rejected.error.code, 'invalid-input');
+    assert.equal(rejected.write.kind, 'not-attempted');
+    assert.equal(intents, 0);
+    assert.equal(subject.nativeRequests?.(), held);
+    kind(await harness.answer(adapter, answers), 'complete');
   });
 }
 
@@ -363,5 +437,5 @@ async function hostLauncher(factory: HostConformanceFactory, signal: AbortSignal
 }
 
 export const hostAdapterContracts: HostConformanceContracts = Object.freeze({
-  segments, interaction, history, interrupt, 'host-launcher': hostLauncher,
+  segments, interaction, history, interrupt, 'host-launcher': hostLauncher, observations, 'observation-validation': observationValidation,
 });
