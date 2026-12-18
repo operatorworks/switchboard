@@ -1,5 +1,5 @@
 import {
-  emitObservation, emitRunStarted, isOptionalObservationListener, segmentTerminal, hostImagesRequested, createDispatchOperation, createEventStream, parseCheckpointReference, parseInteractionContinuation, parseSessionReference,
+  declaredToolObservations, emitObservation, emitRunStarted, isOptionalObservationListener, segmentTerminal, hostImagesRequested, createDispatchOperation, createEventStream, parseCheckpointReference, parseInteractionContinuation, parseSessionReference,
 } from '../index.js';
 import type {
   CheckpointReference, DispatchEvidence, DispatchTarget, HostAdapter, HostAdapterCapabilities, HostAdapterError, HostAdapterEvent,
@@ -107,6 +107,7 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
     const toolKey = JSON.stringify(declared ?? []);
     let current = resumed;
     let active = false;
+    const lifetime = new AbortController();
     let closing: Promise<Outcome<void>> | undefined;
     const stream = createEventStream<HostAdapterEvent>({ maxObservers: 4, capacity: 64 });
     const usage = (): HostUsage => Object.freeze({ scope: 'segment', native: { namespace, schemaVersion: 1, data: { tokens: 1 } } });
@@ -164,12 +165,12 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
         if (!isOptionalObservationListener(onObservation)) return failed(invalid('onObservation must be a function.'));
         const listener = onObservation;
         operation = createDispatchOperation<HostSegmentResult>({
-          mode: 'fresh', signal: request.signal, recordIntent: request.recordIntent,
+          mode: 'fresh', signal: AbortSignal.any([request.signal, lifetime.signal]), recordIntent: request.recordIntent,
           identity: { hostOperationId: request.hostOperationId, target },
           events: { publish({ phase }) {
             if (phase === 'dispatching') {
               started = true;
-              emitRunStarted(listener);
+              emitRunStarted(listener, ['usage', 'reasoning']);
             }
             return { kind: 'published', enqueued: 0, disconnected: 0 };
           } },
@@ -186,6 +187,15 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
       const result = observation.kind === 'conclusive' ? observation.result
         : failed({ code: 'native-failure', message: 'The segment did not complete.' }, observation);
       if (started && onObservation) {
+        if (result.kind === 'pending') {
+          for (const call of result.calls) {
+            for (const event of declaredToolObservations(call.pending.target.nativeToolCallId, call.name, call.arguments)) {
+              emitObservation(onObservation, event);
+            }
+          }
+        } else if (result.kind === 'complete' && observation.kind === 'conclusive') {
+          emitObservation(onObservation, { kind: 'text', messageId: `item-${observation.evidence.identity.hostOperationId}`, mode: 'snapshot', text: result.text });
+        }
         const cancelled = observation.kind === 'not-dispatched' && observation.reason === 'aborted';
         emitObservation(onObservation, segmentTerminal(result, cancelled ? 'cancelled' : 'failed'));
       }
@@ -263,6 +273,7 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
       }),
       close: () => {
         if (closing === undefined) {
+          lifetime.abort();
           if (current !== undefined && current.holder === holder) current.segmentOpen = false;
           stream.close();
           closing = Promise.resolve(Object.freeze({ kind: 'ok', value: undefined }));

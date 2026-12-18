@@ -67,3 +67,21 @@ test('a failing scenario still disposes its subject', async (t) => {
   await assert.rejects(hostAdapterContracts['host-launcher'](factory, t.signal));
   assert.equal(disposed, 1);
 });
+
+test('closing the fake from run-started prevents native entry and ends the stream', async (t) => {
+  const subject = createFakeHostSubject();
+  const { value: adapter } = await subject.registration.open({ tools: [subject.tool] }, t.signal);
+  try {
+    const events = [];
+    const result = await adapter.run({ hostOperationId: 'close-at-start', signal: t.signal, prompt: subject.prompts.toolCall,
+      recordIntent() {}, onObservation(event) {
+        events.push(event);
+        if (event.kind === 'run-started') void adapter.close();
+      } });
+    assert.deepEqual(result.write, { kind: 'not-dispatched', reason: 'aborted' });
+    assert.deepEqual(events.filter(event => event.kind === 'terminal'), [{ kind: 'terminal', outcome: 'cancelled' }]);
+  } finally {
+    await adapter.close();
+    await subject.dispose();
+  }
+});

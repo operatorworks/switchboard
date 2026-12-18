@@ -215,9 +215,12 @@ async function observations(factory: HostConformanceFactory, signal: AbortSignal
       recordIntent() {}, onObservation: event => { text.push(event); } }), 'complete');
     assertObservationSequence(text, { kind: 'terminal', outcome: 'success' });
 
+    const textCount = text.length;
     const run: RunObservation[] = [];
-    const pending = kind(await adapter.run({ hostOperationId: 'observe-run', signal, prompt: subject.prompts.toolCall,
+    const batch = adapter.capabilities.maxPendingPerMessage >= 2;
+    const pending = kind(await adapter.run({ hostOperationId: 'observe-run', signal, prompt: batch ? subject.prompts.twoToolCalls : subject.prompts.toolCall,
       recordIntent() {}, onObservation: throwingListener(run) }), 'pending');
+    assert.equal(pending.calls.length, batch ? 2 : 1);
     const terminal = { kind: 'terminal', outcome: 'success', pendingTools: pending.calls.map(call => call.pending.target.nativeToolCallId) } as const;
     assertObservationSequence(run, terminal);
     const count = run.length;
@@ -227,13 +230,28 @@ async function observations(factory: HostConformanceFactory, signal: AbortSignal
     assertObservationSequence(next, { kind: 'terminal', outcome: 'success' });
     assert.equal(run.length, count, 'the continuation uses only its own listener');
 
-    if (adapter.capabilities.maxPendingPerMessage < 2) {
+    const nextCount = next.length;
+    if (!batch) {
       const overflow: RunObservation[] = [];
       const result = kind(await adapter.run({ hostOperationId: 'observe-overflow', signal, prompt: subject.prompts.twoToolCalls,
         recordIntent() {}, onObservation: event => { overflow.push(event); } }), 'failed');
       assert.equal(result.error.code, 'pending-limit');
       assertObservationSequence(overflow, { kind: 'terminal', outcome: 'failed' });
     }
+    const fresh = await open();
+    const control = new AbortController();
+    const stopped: RunObservation[] = [];
+    kind(await fresh.run({ signal: AbortSignal.any([signal, control.signal]), hostOperationId: 'stop-at-start',
+      prompt: subject.prompts.text, recordIntent() {}, onObservation(event) {
+        stopped.push(event);
+        if (event.kind === 'run-started') control.abort();
+      } }), 'failed');
+    const last = stopped.at(-1);
+    assert(last?.kind === 'terminal' && (last.outcome === 'failed' || last.outcome === 'cancelled' || last.outcome === 'outcome-unknown'));
+    assertObservationSequence(stopped, last);
+    assert.equal(text.length, textCount);
+    assert.equal(run.length, count);
+    assert.equal(next.length, nextCount);
   });
 }
 
@@ -254,7 +272,16 @@ async function observationValidation(factory: HostConformanceFactory, signal: Ab
     const denied = kind(await adapter.run({ signal, hostOperationId: 'denied-intent', prompt: subject.prompts.text,
       recordIntent() { throw new Error('Intent refused.'); }, onObservation: event => { events.push(event); } }), 'failed');
     assert.deepEqual(denied.write, { kind: 'not-dispatched', reason: 'intent-failed' });
-    assert.deepEqual(events, [], 'a refused intent opens no observation stream');
+    assert.equal(events.length, 0, 'a refused intent opens no observation stream');
+
+    const control = new AbortController();
+    const aborted = kind(await adapter.run({ signal: AbortSignal.any([signal, control.signal]), hostOperationId: 'abort-in-intent',
+      prompt: subject.prompts.text, async recordIntent() {
+        await setImmediate(undefined, { signal });
+        control.abort();
+      }, onObservation: event => { events.push(event); } }), 'failed');
+    assert.deepEqual(aborted.write, { kind: 'not-dispatched', reason: 'aborted' });
+    assert.deepEqual(events, [], 'an abort during asynchronous intent recording opens no observation stream');
 
     const pending = kind(await harness.segment(adapter, subject.prompts.toolCall), 'pending');
     const answers = pending.calls.map(answer);
