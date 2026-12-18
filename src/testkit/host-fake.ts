@@ -1,5 +1,5 @@
 import {
-  hostImagesRequested, createDispatchOperation, createEventStream, parseCheckpointReference, parseInteractionContinuation, parseSessionReference,
+  declaredToolObservations, emitObservation, emitRunStarted, isOptionalObservationListener, segmentTerminal, hostImagesRequested, createDispatchOperation, createEventStream, parseCheckpointReference, parseInteractionContinuation, parseSessionReference,
 } from '../index.js';
 import type {
   CheckpointReference, DispatchEvidence, DispatchTarget, HostAdapter, HostAdapterCapabilities, HostAdapterError, HostAdapterEvent,
@@ -107,6 +107,7 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
     const toolKey = JSON.stringify(declared ?? []);
     let current = resumed;
     let active = false;
+    const lifetime = new AbortController();
     let closing: Promise<Outcome<void>> | undefined;
     const stream = createEventStream<HostAdapterEvent>({ maxObservers: 4, capacity: 64 });
     const usage = (): HostUsage => Object.freeze({ scope: 'segment', native: { namespace, schemaVersion: 1, data: { tokens: 1 } } });
@@ -156,11 +157,23 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
     }
     async function dispatch(request: HostSegmentRequest, native: (accepted: DispatchEvidence) => HostSegmentResult) {
       const target: DispatchTarget = current === undefined ? { kind: 'new-session', binding } : { kind: 'session', reference: current.reference };
+      let onObservation;
+      let started = false;
       let operation;
       try {
+        onObservation = request.onObservation;
+        if (!isOptionalObservationListener(onObservation)) return failed(invalid('onObservation must be a function.'));
+        const listener = onObservation;
         operation = createDispatchOperation<HostSegmentResult>({
-          mode: 'fresh', signal: request.signal, recordIntent: request.recordIntent,
+          mode: 'fresh', signal: AbortSignal.any([request.signal, lifetime.signal]), recordIntent: request.recordIntent,
           identity: { hostOperationId: request.hostOperationId, target },
+          events: { publish({ phase }) {
+            if (phase === 'dispatching') {
+              started = true;
+              emitRunStarted(listener, ['usage', 'reasoning']);
+            }
+            return { kind: 'published', enqueued: 0, disconnected: 0 };
+          } },
           dispatchNative: (canonical) => {
             const accepted: DispatchEvidence = { identity: canonical, source: 'native-acknowledgement',
               nativeOperation: { namespace, id: `turn-${++operations}` }, observation: evidence };
@@ -171,8 +184,22 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
         return failed(invalid('The segment request is malformed.'));
       }
       const { observation } = await operation.run();
-      if (observation.kind === 'conclusive') return observation.result;
-      return failed({ code: 'native-failure', message: 'The segment did not complete.' }, observation);
+      const result = observation.kind === 'conclusive' ? observation.result
+        : failed({ code: 'native-failure', message: 'The segment did not complete.' }, observation);
+      if (started && onObservation) {
+        if (result.kind === 'pending') {
+          for (const call of result.calls) {
+            for (const event of declaredToolObservations(call.pending.target.nativeToolCallId, call.name, call.arguments)) {
+              emitObservation(onObservation, event);
+            }
+          }
+        } else if (result.kind === 'complete' && observation.kind === 'conclusive') {
+          emitObservation(onObservation, { kind: 'text', messageId: `item-${observation.evidence.identity.hostOperationId}`, mode: 'snapshot', text: result.text });
+        }
+        const cancelled = observation.kind === 'not-dispatched' && observation.reason === 'aborted';
+        emitObservation(onObservation, segmentTerminal(result, cancelled ? 'cancelled' : 'failed'));
+      }
+      return result;
     }
     async function answer(input: HostContinueInput): Promise<HostSegmentResult> {
       if (closing !== undefined) return failed(closedError);
@@ -246,6 +273,7 @@ export function createFakeHostSubject(options: FakeHostOptions = {}): HostConfor
       }),
       close: () => {
         if (closing === undefined) {
+          lifetime.abort();
           if (current !== undefined && current.holder === holder) current.segmentOpen = false;
           stream.close();
           closing = Promise.resolve(Object.freeze({ kind: 'ok', value: undefined }));

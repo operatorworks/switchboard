@@ -191,8 +191,8 @@ function subject(configure = () => {}) {
 test('the Codex host adapter satisfies the host contract', async () => {
   assert.equal(CODEX_HOST_NATIVE_VERSION, '0.169.0');
   const signal = AbortSignal.timeout(20000);
-  for (const name of ['segments', 'interaction', 'history', 'interrupt', 'host-launcher']) {
-    await hostAdapterContracts[name](subject, signal);
+  for (const contract of Object.values(hostAdapterContracts)) {
+    await contract(subject, signal);
   }
 });
 
