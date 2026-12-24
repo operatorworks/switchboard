@@ -67,6 +67,7 @@ try {
   const installedManifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
   assert.deepEqual(installedManifest.exports, {
     '.': { types: './dist/index.d.ts', import: './dist/index.js' },
+    ...Object.fromEntries(['image','llama','registry'].map(name => ['./spark/'+name, { types: './dist/spark/'+name+'.d.ts', import: './dist/spark/'+name+'.js' }])),
     './agui': { types: './dist/agui/index.d.ts', import: './dist/agui/index.js' },
     './testkit': { types: './dist/testkit/index.d.ts', import: './dist/testkit/index.js' },
     './pi': { types: './dist/pi/index.d.ts', import: './dist/pi/index.js' },
