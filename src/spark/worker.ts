@@ -16,7 +16,8 @@ export function validOptions(options:WorkerOptions):boolean {
 }
 export class WorkerConnection {
   private readonly stopped=new AbortController();
-  constructor(private readonly options:WorkerOptions) {}
+  private readonly options:WorkerOptions;
+  constructor(options:WorkerOptions) { this.options=options; }
   async close():Promise<Outcome<void>> {
     this.stopped.abort();
     return {kind:'ok',value:undefined};
@@ -24,13 +25,14 @@ export class WorkerConnection {
   async send(method:string,id:string,suffix:string,body:Buffer,signal:AbortSignal):Promise<Reply> {
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id)) return failure('invalid-input');
     if (this.stopped.signal.aborted) return failure('closed');
+    if (signal.aborted) return failure('cancelled');
     const timeout=AbortSignal.timeout(30_000);
     const combined=AbortSignal.any([signal,timeout,this.stopped.signal]);
     const binary=suffix==='/result';
     try {
       return await new Promise<Reply>((resolve,reject)=>{
         const req=request(this.options.origin+'/operations/'+id+suffix,{
-          ...this.options, method, signal:combined, rejectUnauthorized:true, agent:false,
+          ca:this.options.ca,cert:this.options.cert,key:this.options.key, method, signal:combined, rejectUnauthorized:true, agent:false,
           headers:{'content-length':body.length,'content-type':'application/octet-stream'},
         },async res=>{
           try {
