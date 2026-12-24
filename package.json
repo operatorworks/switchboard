@@ -79,6 +79,18 @@
     "./voice/browser/worklet": {
       "types": "./dist/voice/browser/worklet.d.ts",
       "import": "./dist/voice/browser/worklet.js"
+    },
+    "./spark/image": {
+      "types": "./dist/spark/image.d.ts",
+      "import": "./dist/spark/image.js"
+    },
+    "./spark/llama": {
+      "types": "./dist/spark/llama.d.ts",
+      "import": "./dist/spark/llama.js"
+    },
+    "./spark/registry": {
+      "types": "./dist/spark/registry.d.ts",
+      "import": "./dist/spark/registry.js"
     }
   },
   "imports": {
